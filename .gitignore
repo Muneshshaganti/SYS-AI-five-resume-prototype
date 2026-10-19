@@ -1,0 +1,32 @@
+# Secrets and environment variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials
+secrets/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Local configuration
+.DS_Store
+.vscode/
+.idea/
+
+# Candidate data and generated reports
+reports/
+*.pdf
+*.docx
+*.xlsx
+*.csv
+
+# Logs
+*.log

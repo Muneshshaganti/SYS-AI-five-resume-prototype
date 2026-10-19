@@ -1,0 +1,15 @@
+# Secrets and local environment
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Candidate data and local reports
+test_resumes/*.pdf
+reports/*
+!reports/.gitkeep
+
+# OS/editor files
+.DS_Store
+.vscode/
