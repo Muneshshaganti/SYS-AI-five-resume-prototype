@@ -1,0 +1,51 @@
+from typing import Any
+
+
+REQUIRED_FIELDS = {
+    "match_score_0_to_100",
+    "matched_skills",
+    "missing_or_weak_skills",
+    "relevant_experience",
+    "evidence_based_reasoning",
+    "recommendation",
+}
+
+
+def validate_screening_result(data: Any) -> dict[str, Any]:
+    """Validate the structure and score of a resume-screening result."""
+
+    if not isinstance(data, dict):
+        raise ValueError("Gemini response must be a JSON object.")
+
+    missing_fields = REQUIRED_FIELDS - data.keys()
+    if missing_fields:
+        raise ValueError(
+            "Gemini response is missing required fields: "
+            + ", ".join(sorted(missing_fields))
+        )
+
+    score = data["match_score_0_to_100"]
+
+    # Reject booleans, even though Python treats bool as a numeric subtype.
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        raise ValueError("Match score must be a number between 0 and 100.")
+
+    if not 0 <= score <= 100:
+        raise ValueError("Match score must be between 0 and 100.")
+
+    for field in ("matched_skills", "missing_or_weak_skills"):
+        if not isinstance(data[field], list):
+            raise ValueError(f"{field} must be a JSON array.")
+
+        if not all(isinstance(item, str) for item in data[field]):
+            raise ValueError(f"Every item in {field} must be a string.")
+
+    for field in (
+        "relevant_experience",
+        "evidence_based_reasoning",
+        "recommendation",
+    ):
+        if not isinstance(data[field], str) or not data[field].strip():
+            raise ValueError(f"{field} must be a non-empty string.")
+
+    return data
