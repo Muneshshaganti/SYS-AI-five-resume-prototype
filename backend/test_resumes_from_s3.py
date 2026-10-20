@@ -21,6 +21,7 @@ from dotenv import load_dotenv
 from docx import Document
 from google import genai
 from pypdf import PdfReader
+from response_validator import validate_screening_result
 
 BASE_DIR = Path(__file__).resolve().parent
 REPORT_DIR = BASE_DIR / "reports"
@@ -283,6 +284,7 @@ RESUME TEXT:
 
             gemini_started = time.perf_counter()
             metrics["gemini_requests_attempted"] += 1
+            row["gemini_status"] = "IN_PROGRESS"
             response = gemini.models.generate_content(model=GEMINI_MODEL, contents=prompt)
             gemini_elapsed = round(time.perf_counter() - gemini_started, 3)
             row["gemini_latency_seconds"] = gemini_elapsed
@@ -299,15 +301,11 @@ RESUME TEXT:
 
             if not getattr(response, "text", None):
                 raise ValueError("Gemini returned an empty text response.")
-            result = parse_json_response(response.text)
-            score = result.get("match_score_0_to_100", "")
-            try:
-                score_num = float(score)
-                if not 0 <= score_num <= 100:
-                    raise ValueError("match score must be between 0 and 100")
-                row["match_score_0_to_100"] = round(score_num, 1)
-            except (TypeError, ValueError):
-                row["match_score_0_to_100"] = ""
+            result = validate_screening_result(
+                parse_json_response(response.text)
+            )
+            score_num = float(result["match_score_0_to_100"])
+            row["match_score_0_to_100"] = round(score_num, 1)
 
             for field in ("matched_skills", "missing_or_weak_skills"):
                 value = result.get(field, [])
@@ -325,6 +323,8 @@ RESUME TEXT:
                 f"tokens={row['total_tokens']}"
             )
         except Exception as exc:
+            if row["gemini_status"] == "IN_PROGRESS":
+                row["gemini_status"] = "FAILED"
             row["error"] = f"{type(exc).__name__}: {exc}"
             print(f"FAILED {filename}: {row['error']}")
         rows.append(row)
