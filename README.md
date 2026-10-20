@@ -1,4 +1,4 @@
-# SYS-AI Five-Resume Prototype
+# SYS-AI Multi-Resume Prototype
 
 Open `backend/README.md` for setup and execution instructions.
 
