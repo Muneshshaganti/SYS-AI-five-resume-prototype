@@ -1,0 +1,60 @@
+# Job Title: DevOps Engineer Intern
+
+**Location:** Hyderabad, Telangana  
+**Experience:** 0–6 Months  
+**Qualification:** B.Tech, B.E, BCA, MCA, B.Sc. (Computer Science), or a related field  
+**Duration:** 6 Months Internship  
+**Employment Type:** Internship
+
+## About the Role
+
+We are looking for a motivated and enthusiastic DevOps Engineer Intern to join our technology team. The intern will gain practical experience in cloud infrastructure, automation, application deployment, monitoring, and CI/CD practices. This opportunity is suitable for freshers who want to build a career in DevOps and Cloud Engineering.
+
+## Key Responsibilities
+
+- Assist in configuring and maintaining cloud infrastructure.
+- Learn and support AWS services such as EC2, S3, IAM, and CloudWatch.
+- Work with Linux commands, shell scripting, and system administration basics.
+- Assist in containerizing applications using Docker.
+- Support CI/CD pipeline development using Jenkins or GitHub Actions.
+- Learn Infrastructure as Code using Terraform.
+- Assist with application deployment, troubleshooting, and environment configuration.
+- Monitor application health, logs, and system metrics.
+- Follow security best practices for access management and credentials.
+- Maintain technical documentation and collaborate with developers.
+
+## Required Skills
+
+- Basic understanding of Linux and operating system fundamentals.
+- Familiarity with Git and GitHub.
+- Basic knowledge of cloud computing concepts.
+- Understanding of networking fundamentals such as IP addresses, DNS, ports, and HTTP/HTTPS.
+- Basic programming or scripting knowledge using Python or Bash.
+- Analytical thinking and problem-solving skills.
+- Willingness to learn and collaborate with a technical team.
+
+## Preferred Skills
+
+- Familiarity with AWS or another cloud platform.
+- Basic knowledge of Docker and containerization.
+- Exposure to Jenkins, GitHub Actions, or other CI/CD tools.
+- Awareness of Terraform or other Infrastructure as Code tools.
+- Basic knowledge of Kubernetes, monitoring, and logging.
+- Experience with academic projects or personal cloud labs.
+
+## What You Will Learn
+
+- AWS cloud infrastructure fundamentals.
+- Linux and shell scripting.
+- Docker and application deployment.
+- CI/CD pipeline implementation.
+- Infrastructure automation with Terraform.
+- Monitoring, troubleshooting, and DevOps best practices.
+
+## Benefits
+
+- Hands-on project experience.
+- Mentorship from experienced engineers.
+- Internship completion certificate.
+- Exposure to real-world cloud and deployment workflows.
+- Opportunity for full-time employment based on performance.

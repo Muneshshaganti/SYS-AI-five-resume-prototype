@@ -1,0 +1,53 @@
+# Job Title: Manual & Automation Testing Intern
+
+**Location:** Hyderabad (On-site)  
+**Experience:** 0–6 Months  
+**Qualification:** B.Tech, B.E, BCA, MCA, B.Sc (Computer Science), M.Tech, or related field  
+**Duration:** 6 Months Internship  
+**Employment Type:** Internship
+
+## About the Role
+We are looking for a passionate and detail-oriented Manual & Automation Testing Intern to join our Quality Assurance team. This internship provides hands-on experience in software testing, test case execution, bug reporting, and automation testing. It is an excellent opportunity for freshers and students who want to build a career in Software Testing and Quality Assurance.
+
+## Key Responsibilities
+- Understand software requirements and specifications.
+- Create and execute test cases and test scenarios.
+- Perform manual testing of web and mobile applications.
+- Identify, document, and track software defects.
+- Conduct functional, regression, integration, and user acceptance testing.
+- Assist in automation testing using tools such as Selenium.
+- Work closely with developers to resolve issues.
+- Prepare test reports and maintain testing documentation.
+- Participate in Agile/Scrum meetings and testing activities.
+
+## Required Skills
+- Basic understanding of software testing concepts.
+- Knowledge of SDLC and STLC.
+- Understanding of manual testing methodologies.
+- Good analytical and problem-solving skills.
+- Strong communication and documentation skills.
+- Attention to detail and a quality-oriented mindset.
+- Basic knowledge of SQL and databases.
+
+## Preferred Skills
+- Familiarity with Selenium, TestNG, or other automation tools.
+- Basic knowledge of Java or Python.
+- Understanding of bug-tracking tools such as Jira.
+- Knowledge of Agile methodology is an advantage.
+
+## What You Will Learn
+- Manual testing techniques.
+- Automation testing with Selenium.
+- Test case design and execution.
+- Defect tracking and reporting.
+- Software quality assurance best practices.
+- Agile testing methodologies.
+- Real-time project exposure.
+
+## Benefits
+- Hands-on experience with live projects.
+- Internship completion certificate.
+- Letter of recommendation for top performers.
+- Mentorship from experienced QA professionals.
+- Opportunity for full-time employment based on performance.
+- Career growth in software testing and automation.
