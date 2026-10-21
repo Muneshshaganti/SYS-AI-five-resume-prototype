@@ -1,0 +1,234 @@
+Job Title: Manual & Automation Testing Intern
+
+
+
+
+
+📍 Location: Hyderabad (On-site)\
+
+
+💼 Experience: 0–6 Months\
+
+
+🎓 Qualification: B.Tech, B.E, BCA, MCA, B.Sc (Computer Science), M.Tech, or related field\
+
+
+📅 Duration: 6 Months Internship\
+
+
+💼 Employment Type: Internship\
+
+
+
+
+About the Role
+
+
+
+We are looking for a passionate and detail-oriented Manual & Automation Testing Intern to join our Quality Assurance team. This internship provides hands-on experience in software testing, test case execution, bug reporting, and automation testing. It is an excellent opportunity for freshers and students who want to build a career in Software Testing and Quality Assurance.\
+
+
+Key Responsibilities
+
+
+
+- Understand software requirements and specifications.\
+
+- Create and execute test cases and test scenarios.\
+
+- Perform Manual Testing of web and mobile applications.\
+
+- Identify, document, and track software defects.\
+
+- Conduct Functional, Regression, Integration, and User Acceptance Testing.\
+
+- Assist in Automation Testing using tools such as Selenium.\
+
+- Work closely with developers to resolve issues.\
+
+- Prepare test reports and maintain testing documentation.\
+
+- Participate in Agile/Scrum meetings and testing activities.\
+
+
+Required Skills
+
+
+
+- Basic understanding of Software Testing concepts.\
+
+- Knowledge of SDLC and STLC.\
+
+- Understanding of Manual Testing methodologies.\
+
+- Good analytical and problem-solving skills.\
+
+- Strong communication and documentation skills.\
+
+- Attention to detail and quality-oriented mindset.\
+
+- Basic knowledge of SQL and databases.\
+
+
+Preferred Skills
+
+
+
+- Familiarity with Selenium, TestNG, or other automation tools.\
+
+- Basic knowledge of Java or Python.\
+
+- Understanding of Bug Tracking Tools such as Jira.\
+
+- Knowledge of Agile methodology is an advantage.\
+
+
+What You Will Learn
+
+
+
+- Manual Testing Techniques\
+
+- Automation Testing with Selenium\
+
+- Test Case Design and Execution\
+
+- Defect Tracking and Reporting\
+
+- Software Quality Assurance Best Practices\
+
+- Agile Testing Methodologies\
+
+- Real-Time Project Exposure\
+
+
+Benefits
+
+
+
+- Hands-on experience with live projects.\
+
+- Internship Completion Certificate.\
+
+- Letter of Recommendation for top performers.\
+
+- Mentorship from experienced QA professionals.\
+
+- Opportunity for full-time employment based on performance.\
+
+- Career growth in Software Testing and Automation.\
+
+
+
+
+
+
+Job Title: AI Tester Intern
+
+
+
+
+
+📍 Location: Hyderabad (On-site)\
+
+
+💼 Experience: 0–6 Months\
+
+
+🎓 Qualification: B.Tech, B.E, BCA, MCA, B.Sc (Computer Science), M.Tech, MBA (Analytics), or related field\
+
+
+📅 Duration: 6 Months Internship\
+
+
+💼 Employment Type: Internship\
+
+
+
+
+About the Role
+
+
+
+We are looking for a motivated and detail-oriented AI Tester Intern to join our team. This internship offers hands-on experience in testing AI-powered applications, validating AI-generated outputs, identifying issues, and ensuring the quality of AI systems. This role is ideal for freshers and students who are passionate about Artificial Intelligence and Quality Assurance.\
+
+
+Key Responsibilities
+
+
+
+- Test AI and Generative AI applications.\
+
+- Validate AI-generated responses for accuracy and consistency.\
+
+- Execute test cases and document results.\
+
+- Identify, report, and track defects.\
+
+- Perform functional, regression, and usability testing.\
+
+- Collaborate with developers and AI teams to resolve issues.\
+
+- Verify data quality and AI model outputs.\
+
+- Prepare testing reports and documentation.\
+
+
+Required Skills
+
+
+
+- Basic understanding of Software Testing concepts.\
+
+- Interest in AI, Machine Learning, and Generative AI.\
+
+- Strong analytical and problem-solving skills.\
+
+- Good communication and documentation skills.\
+
+- Attention to detail.\
+
+- Basic knowledge of SQL is a plus.\
+
+
+Preferred Skills
+
+
+
+- Familiarity with ChatGPT, Gemini, Copilot, or other AI tools.\
+
+- Knowledge of Manual Testing concepts.\
+
+- Basic understanding of Python is an advantage.\
+
+
+What You Will Learn
+
+
+
+- AI Application Testing\
+
+- Generative AI Validation\
+
+- Test Case Design and Execution\
+
+- Defect Tracking and Reporting\
+
+- AI Quality Assurance Best Practices\
+
+- Real-world AI Project Exposure\
+
+
+Benefits
+
+
+
+- Hands-on experience with cutting-edge AI technologies.\
+
+- Internship Completion Certificate.\
+
+- Letter of Recommendation for top performers.\
+
+- Mentorship from experienced AI and QA professionals.\
+
+- Opportunity for full-time employment based on performance.
