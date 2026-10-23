@@ -30,3 +30,6 @@ reports/
 
 # Logs
 *.log
+
+# Local job description version registry
+backend/jd_versions.json
