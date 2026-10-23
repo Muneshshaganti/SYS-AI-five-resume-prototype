@@ -161,3 +161,95 @@ def get_or_create_jd_version(
 
     save_jd_version(registry_path, version)
     return version
+
+def approve_jd_version(
+    registry_path: Path,
+    role: str,
+    version_number: int,
+    approver: str,
+) -> dict[str, Any]:
+    """Approve a draft JD version and archive any prior approved version."""
+    registry_path = Path(registry_path)
+    normalized_role = role.strip()
+    normalized_approver = approver.strip()
+
+    if not normalized_role:
+        raise ValueError("Role must not be empty.")
+    if not normalized_approver:
+        raise ValueError("Approver must not be empty.")
+    if (
+        isinstance(version_number, bool)
+        or not isinstance(version_number, int)
+        or version_number < 1
+    ):
+        raise ValueError("Version number must be a positive integer.")
+    if not registry_path.exists():
+        raise ValueError("JD registry does not exist.")
+
+    try:
+        versions = json.loads(registry_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError("JD registry contains invalid JSON.") from exc
+
+    if not isinstance(versions, list):
+        raise ValueError("JD registry must contain a JSON array.")
+    if not all(isinstance(item, dict) for item in versions):
+        raise ValueError("JD registry entries must be JSON objects.")
+
+    matches = [
+        item for item in versions
+        if item.get("role") == normalized_role
+        and type(item.get("version_number")) is int
+        and item.get("version_number") == version_number
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            "Expected exactly one matching JD version in the registry."
+        )
+
+    selected = matches[0]
+    content = selected.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Selected JD version has invalid content.")
+
+    expected_hash = calculate_content_hash(content)
+    if selected.get("content_sha256") != expected_hash:
+        raise ValueError(
+            "JD content hash mismatch; approval has been blocked."
+        )
+
+    if selected.get("status") == "archived":
+        raise ValueError("Archived JD versions cannot be approved.")
+    if selected.get("status") == "approved":
+        return selected
+    if selected.get("status") != "draft":
+        raise ValueError("Only draft JD versions can be approved.")
+
+    approved_at = datetime.now(timezone.utc).isoformat()
+
+    for item in versions:
+        if (
+            item is not selected
+            and item.get("role") == normalized_role
+            and item.get("status") == "approved"
+        ):
+            item["status"] = "archived"
+            item["archived_at"] = approved_at
+            item["archived_by"] = normalized_approver
+
+    selected["status"] = "approved"
+    selected["approved_at"] = approved_at
+    selected["approved_by"] = normalized_approver
+
+    temp_path = registry_path.with_name(registry_path.name + ".tmp")
+    try:
+        temp_path.write_text(
+            json.dumps(versions, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        temp_path.replace(registry_path)
+    finally:
+        if temp_path.exists():
+            temp_path.unlink()
+
+    return selected

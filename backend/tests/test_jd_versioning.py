@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from jd_versioning import (
+    approve_jd_version,
     build_jd_version,
     calculate_content_hash,
     get_or_create_jd_version,
@@ -132,6 +133,59 @@ class TestJDVersioning(unittest.TestCase):
                 saved[1]["content"],
                 "AWS and Kubernetes required",
             )
+
+
+    def test_approval_records_approver_and_timestamp(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            registry = Path(temp_dir) / "jd_versions.json"
+            get_or_create_jd_version(
+                registry, "devops", "AWS required"
+            )
+
+            approved = approve_jd_version(
+                registry, "devops", 1, "HR Reviewer"
+            )
+
+            self.assertEqual(approved["status"], "approved")
+            self.assertEqual(approved["approved_by"], "HR Reviewer")
+            self.assertIn("approved_at", approved)
+
+    def test_approving_new_version_archives_previous_approval(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            registry = Path(temp_dir) / "jd_versions.json"
+
+            get_or_create_jd_version(
+                registry, "devops", "AWS required"
+            )
+            approve_jd_version(registry, "devops", 1, "Reviewer A")
+
+            get_or_create_jd_version(
+                registry, "devops", "AWS and Kubernetes required"
+            )
+            approve_jd_version(registry, "devops", 2, "Reviewer B")
+
+            saved = json.loads(registry.read_text(encoding="utf-8"))
+            self.assertEqual(saved[0]["status"], "archived")
+            self.assertEqual(saved[0]["archived_by"], "Reviewer B")
+            self.assertEqual(saved[1]["status"], "approved")
+            self.assertEqual(saved[1]["approved_by"], "Reviewer B")
+
+    def test_approval_rejects_content_hash_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            registry = Path(temp_dir) / "jd_versions.json"
+            get_or_create_jd_version(
+                registry, "devops", "AWS required"
+            )
+
+            saved = json.loads(registry.read_text(encoding="utf-8"))
+            saved[0]["content"] = "Tampered JD content"
+            registry.write_text(
+                json.dumps(saved, indent=2),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                approve_jd_version(registry, "devops", 1, "HR Reviewer")
 
 if __name__ == "__main__":
     unittest.main()
