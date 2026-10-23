@@ -22,9 +22,11 @@ from docx import Document
 from google import genai
 from pypdf import PdfReader
 from response_validator import validate_screening_result
+from jd_versioning import get_or_create_jd_version
 
 BASE_DIR = Path(__file__).resolve().parent
 REPORT_DIR = BASE_DIR / "reports"
+JD_REGISTRY_PATH = BASE_DIR / "jd_versions.json"
 
 load_dotenv(BASE_DIR / ".env")
 
@@ -146,8 +148,27 @@ def main() -> None:
     if not S3_PREFIX.endswith("/"):
         raise ValueError("S3_PREFIX should end with '/'; default is resume-tests/.")
 
-    # Validate job descriptions before making any Gemini requests.
+    # Register or reuse versions before making external API requests.
     job_descriptions = load_job_descriptions()
+    jd_versions = {
+        role: get_or_create_jd_version(
+            JD_REGISTRY_PATH, role, content
+        )
+        for role, content in job_descriptions.items()
+    }
+
+    unapproved_roles = [
+        role
+        for role, version in jd_versions.items()
+        if version.get("status") != "approved"
+    ]
+    if unapproved_roles:
+        raise ValueError(
+            "Resume screening blocked: JD versions must be approved "
+            "before use. Review the local registry at "
+            f"{JD_REGISTRY_PATH}. Unapproved roles: "
+            + ", ".join(unapproved_roles)
+        )
 
     session = (
         boto3.Session(profile_name=AWS_PROFILE, region_name=AWS_REGION)
@@ -218,6 +239,9 @@ def main() -> None:
         row: dict[str, Any] = {
             "filename": filename,
             "role_jd": "",
+            "jd_version_number": "",
+            "jd_content_sha256": "",
+            "jd_status": "",
             "s3_key": key,
             "file_type": Path(filename).suffix.casefold(),
             "s3_listed_size_bytes": int(obj.get("Size", 0)),
@@ -241,6 +265,10 @@ def main() -> None:
         try:
             role = detect_role(filename)
             row["role_jd"] = role
+            jd_version = jd_versions[role]
+            row["jd_version_number"] = jd_version["version_number"]
+            row["jd_content_sha256"] = jd_version["content_sha256"]
+            row["jd_status"] = jd_version["status"]
 
             s3_started = time.perf_counter()
             response = s3.get_object(Bucket=S3_BUCKET, Key=key)
@@ -276,7 +304,7 @@ Return valid JSON only with this schema:
 The score is an AI-generated screening estimate, not a validated ATS score. Base it on required skills, relevant experience, and evidence from the resume. Be consistent and conservative; do not treat missing evidence as proof that a skill is absent.
 
 JOB DESCRIPTION:
-{job_descriptions[role]}
+{jd_versions[role]['content']}
 
 RESUME TEXT:
 {resume_text}
