@@ -1,0 +1,86 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+import lambda_function
+
+
+def sqs_event(body, message_id="msg-1"):
+    return {
+        "Records": [
+            {
+                "messageId": message_id,
+                "body": json.dumps(body),
+            }
+        ]
+    }
+
+
+def s3_event(key, event_name="ObjectCreated:Put"):
+    return {
+        "Records": [
+            {
+                "eventName": event_name,
+                "s3": {
+                    "bucket": {"name": "sys-ai-resumes"},
+                    "object": {"key": key},
+                },
+            }
+        ]
+    }
+
+
+class TestLambdaHandler(unittest.TestCase):
+
+    @patch.object(lambda_function, "screen_resume")
+    def test_processes_s3_upload(self, mock_screen):
+        event = sqs_event(s3_event("Devops_resumes/resume1.pdf"))
+
+        result = lambda_function.lambda_handler(event, None)
+
+        mock_screen.assert_called_once_with(
+            "sys-ai-resumes", "Devops_resumes/resume1.pdf"
+        )
+        self.assertEqual(result, {"batchItemFailures": []})
+
+    @patch.object(lambda_function, "screen_resume")
+    def test_decodes_url_encoded_s3_key(self, mock_screen):
+        event = sqs_event(s3_event("Devops_resumes/John+Resume.pdf"))
+
+        result = lambda_function.lambda_handler(event, None)
+
+        mock_screen.assert_called_once_with(
+            "sys-ai-resumes", "Devops_resumes/John Resume.pdf"
+        )
+        self.assertEqual(result, {"batchItemFailures": []})
+
+    @patch.object(lambda_function, "screen_resume")
+    def test_ignores_non_upload_events(self, mock_screen):
+        event = sqs_event(s3_event("Devops_resumes/resume1.pdf",
+                                   "ObjectRemoved:Delete"))
+
+        result = lambda_function.lambda_handler(event, None)
+
+        mock_screen.assert_not_called()
+        self.assertEqual(result, {"batchItemFailures": []})
+
+    @patch.object(lambda_function, "screen_resume",
+                  side_effect=ValueError("Test failure"))
+    def test_reports_failed_sqs_message(self, mock_screen):
+        event = sqs_event(s3_event("Devops_resumes/resume1.pdf"))
+
+        result = lambda_function.lambda_handler(event, None)
+
+        self.assertEqual(
+            result,
+            {"batchItemFailures": [{"itemIdentifier": "msg-1"}]},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,3 +33,20 @@ reports/
 
 # Local job description version registry
 backend/jd_versions.json
+
+# Build and deployment artifacts
+build/
+dist/
+*.zip
+
+# Backups
+*.bak
+*.bak.*
+
+# Test and local environments
+.pytest_cache/
+.venv/
+venv/
+
+# Local AWS and application files
+.aws/
