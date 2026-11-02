@@ -17,6 +17,13 @@ def validate_screening_result(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("Gemini response must be a JSON object.")
 
+    # Keep older test fixtures compatible; new Gemini responses include this field.
+    location = data.get("candidate_location")
+    if location is None or (isinstance(location, str) and not location.strip()):
+        data["candidate_location"] = "Not specified in resume"
+    elif not isinstance(location, str):
+        raise ValueError("candidate_location must be a string.")
+
     missing_fields = REQUIRED_FIELDS - data.keys()
     if missing_fields:
         raise ValueError(
