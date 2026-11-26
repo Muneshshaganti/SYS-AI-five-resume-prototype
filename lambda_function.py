@@ -219,6 +219,25 @@ def _mark_complete(resume_id, owner_token):
     )
 
 
+def _complete_recovered_result(resume_id, result_key, saved):
+    # Reconcile the result table and idempotency state when S3 already has a
+    # validated completed result. This recovery path is intentionally claim-free.
+    save_screening_result(resume_id, result_key, saved)
+    try:
+        idempotency_table.update_item(
+            Key={"resume_id": resume_id},
+            UpdateExpression="SET #s=:completed, updated_at=:now REMOVE lease_until",
+            ConditionExpression="#s <> :processing OR attribute_not_exists(owner_token)",
+            ExpressionAttributeNames={"#s": "state"},
+            ExpressionAttributeValues={":completed": "COMPLETED", ":processing": "PROCESSING", ":now": int(time.time())},
+        )
+    except ClientError as exc:
+        # Do not overwrite an active worker's claim. Result persistence has
+        # succeeded; the active owner will complete its own claim.
+        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            raise
+
+
 def _release_claim(resume_id, owner_token):
     try:
         idempotency_table.update_item(
@@ -240,7 +259,7 @@ def screen_resume(bucket, key, version_id=None, etag=None):
 
     saved = _read_saved_result(result_key, resume_id, bucket, key)
     if saved:
-        save_screening_result(resume_id, result_key, saved)
+        _complete_recovered_result(resume_id, result_key, saved)
         print(json.dumps({"status": "RECOVERED_EXISTING_RESULT", "result_key": result_key}))
         return
 
@@ -248,7 +267,7 @@ def screen_resume(bucket, key, version_id=None, etag=None):
     if not owner_token:
         saved = _read_saved_result(result_key, resume_id, bucket, key)
         if saved:
-            save_screening_result(resume_id, result_key, saved)
+            _complete_recovered_result(resume_id, result_key, saved)
             return
         raise RuntimeError("Idempotency state is complete but result is unavailable; investigate record.")
 
@@ -337,22 +356,32 @@ def lambda_handler(event, context):
     failures = []
     for record in event.get("Records", []):
         message_id = record.get("messageId")
+        failed = False
         try:
             body = json.loads(record["body"])
             s3_records = body.get("Records", [])
             if not s3_records:
                 print(json.dumps({"status": "IGNORED_MESSAGE", "message_id": message_id, "event": body.get("Event")}))
                 continue
+            # Isolate each embedded S3 event. Continue processing later records
+            # even if one fails; the SQS message is retried as a whole and
+            # successful records are protected by idempotency.
             for s3_record in s3_records:
-                if not s3_record.get("eventName", "").startswith("ObjectCreated:"):
-                    continue
-                s3_info = s3_record["s3"]
-                bucket = s3_info["bucket"]["name"]
-                obj = s3_info["object"]
-                key = urllib.parse.unquote_plus(obj["key"])
-                if key.startswith(RESULT_PREFIX):
-                    continue
-                screen_resume(bucket, key, obj.get("versionId"), obj.get("eTag"))
+                try:
+                    if not s3_record.get("eventName", "").startswith("ObjectCreated:"):
+                        continue
+                    s3_info = s3_record["s3"]
+                    bucket = s3_info["bucket"]["name"]
+                    obj = s3_info["object"]
+                    key = urllib.parse.unquote_plus(obj["key"])
+                    if key.startswith(RESULT_PREFIX):
+                        continue
+                    screen_resume(bucket, key, obj.get("versionId"), obj.get("eTag"))
+                except Exception as exc:
+                    failed = True
+                    print(json.dumps({"status": "S3_RECORD_FAILED", "message_id": message_id, "error_type": type(exc).__name__, "error": str(exc), "traceback": traceback.format_exc(limit=8)}))
+            if failed and message_id:
+                failures.append({"itemIdentifier": message_id})
         except Exception as exc:
             print(json.dumps({"status": "FAILED", "message_id": message_id, "error_type": type(exc).__name__, "error": str(exc), "traceback": traceback.format_exc(limit=8)}))
             if message_id:
