@@ -36,6 +36,19 @@ def s3_event(key, event_name="ObjectCreated:Put"):
 
 
 class TestLambdaHandler(unittest.TestCase):
+    def test_parse_plain_json(self):
+        payload = {"match_score_0_to_100": 75, "matched_skills": ["Python"], "missing_or_weak_skills": [], "relevant_experience": "Relevant experience", "evidence_based_reasoning": "Evidence", "recommendation": "Review manually"}
+        self.assertEqual(lambda_function.parse_response(json.dumps(payload))["match_score_0_to_100"], 75)
+
+    def test_parse_markdown_fenced_json(self):
+        payload = {"match_score_0_to_100": 75, "matched_skills": ["Python"], "missing_or_weak_skills": [], "relevant_experience": "Relevant experience", "evidence_based_reasoning": "Evidence", "recommendation": "Review manually"}
+        wrapped = " ```json\\n" + json.dumps(payload) + "\\n``` "
+        self.assertEqual(lambda_function.parse_response(wrapped)["match_score_0_to_100"], 75)
+
+    def test_parse_malformed_json_fails(self):
+        with self.assertRaises(json.JSONDecodeError):
+            lambda_function.parse_response(" ```json\\n{invalid}\\n``` ")
+
 
     @patch.object(lambda_function, "screen_resume")
     def test_processes_s3_upload(self, mock_screen):
