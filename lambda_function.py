@@ -5,6 +5,7 @@ import re
 import traceback
 import urllib.parse
 import time
+import uuid
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -116,8 +117,10 @@ def extract_text(filename, raw_bytes):
 
 def parse_response(text):
     text = text.strip()
-    text = re.sub(r"^\`\`\`(?:json)?\\s*", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"\\s*\`\`\`$", "", text)
+    # Accept plain JSON and JSON wrapped in Markdown code fences.
+    fence_match = re.match(r"^\`\`\`(?:json)?\\s*(.*?)\\s*\`\`\`$", text, flags=re.IGNORECASE | re.DOTALL)
+    if fence_match:
+        text = fence_match.group(1).strip()
     data = json.loads(text)
     from backend.response_validator import validate_screening_result
     return validate_screening_result(data)
@@ -173,12 +176,13 @@ def save_screening_result(resume_id, result_s3_key, output):
 
 def _claim(resume_id):
     now = int(time.time())
+    owner_token = str(uuid.uuid4())
     try:
         idempotency_table.put_item(
-            Item={"resume_id": resume_id, "state": "PROCESSING", "lease_until": now + LEASE_SECONDS, "updated_at": now},
+            Item={"resume_id": resume_id, "state": "PROCESSING", "owner_token": owner_token, "lease_until": now + LEASE_SECONDS, "updated_at": now},
             ConditionExpression="attribute_not_exists(resume_id)",
         )
-        return True
+        return owner_token
     except ClientError as exc:
         if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
             raise
@@ -192,12 +196,12 @@ def _claim(resume_id):
         try:
             idempotency_table.update_item(
                 Key={"resume_id": resume_id},
-                UpdateExpression="SET #s=:processing, lease_until=:lease, updated_at=:now",
+                UpdateExpression="SET #s=:processing, owner_token=:owner, lease_until=:lease, updated_at=:now",
                 ConditionExpression="lease_until < :now OR attribute_not_exists(lease_until)",
                 ExpressionAttributeNames={"#s": "state"},
-                ExpressionAttributeValues={":processing": "PROCESSING", ":lease": now + LEASE_SECONDS, ":now": now},
+                ExpressionAttributeValues={":processing": "PROCESSING", ":owner": owner_token, ":lease": now + LEASE_SECONDS, ":now": now},
             )
-            return True
+            return owner_token
         except ClientError as claim_exc:
             if claim_exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                 raise RuntimeError("Resume is already being processed; retry later.")
@@ -205,22 +209,24 @@ def _claim(resume_id):
     raise RuntimeError("Resume is already being processed; retry later.")
 
 
-def _mark_complete(resume_id):
+def _mark_complete(resume_id, owner_token):
     idempotency_table.update_item(
         Key={"resume_id": resume_id},
         UpdateExpression="SET #s=:completed, updated_at=:now REMOVE lease_until",
+        ConditionExpression="owner_token = :owner",
         ExpressionAttributeNames={"#s": "state"},
-        ExpressionAttributeValues={":completed": "COMPLETED", ":now": int(time.time())},
+        ExpressionAttributeValues={":completed": "COMPLETED", ":now": int(time.time()), ":owner": owner_token},
     )
 
 
-def _release_claim(resume_id):
+def _release_claim(resume_id, owner_token):
     try:
         idempotency_table.update_item(
             Key={"resume_id": resume_id},
             UpdateExpression="SET #s=:failed, updated_at=:now REMOVE lease_until",
+            ConditionExpression="owner_token = :owner",
             ExpressionAttributeNames={"#s": "state"},
-            ExpressionAttributeValues={":failed": "FAILED", ":now": int(time.time())},
+            ExpressionAttributeValues={":failed": "FAILED", ":now": int(time.time()), ":owner": owner_token},
         )
     except Exception as exc:
         print(json.dumps({"status": "CLAIM_RELEASE_FAILED", "error": str(exc)}))
@@ -235,12 +241,11 @@ def screen_resume(bucket, key, version_id=None, etag=None):
     saved = _read_saved_result(result_key, resume_id, bucket, key)
     if saved:
         save_screening_result(resume_id, result_key, saved)
-        _mark_complete(resume_id)
         print(json.dumps({"status": "RECOVERED_EXISTING_RESULT", "result_key": result_key}))
         return
 
-    claimed = _claim(resume_id)
-    if not claimed:
+    owner_token = _claim(resume_id)
+    if not owner_token:
         saved = _read_saved_result(result_key, resume_id, bucket, key)
         if saved:
             save_screening_result(resume_id, result_key, saved)
@@ -321,10 +326,10 @@ RESUME TEXT:
         }
         s3.put_object(Bucket=BUCKET, Key=result_key, Body=json.dumps(output, ensure_ascii=False).encode("utf-8"), ContentType="application/json")
         save_screening_result(resume_id, result_key, output)
-        _mark_complete(resume_id)
+        _mark_complete(resume_id, owner_token)
         print(json.dumps({"status": "SUCCESS", "source_key": key, "result_key": result_key, "score": output["match_score_0_to_100"]}))
     except Exception:
-        _release_claim(resume_id)
+        _release_claim(resume_id, owner_token)
         raise
 
 
