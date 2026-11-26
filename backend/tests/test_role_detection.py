@@ -31,6 +31,9 @@ class TestRoleDetection(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(lambda_function.detect_role(key), expected)
 
+    def test_whitespace_normalization(self):
+        self.assertEqual(lambda_function.detect_role("Java   Resumes/a.pdf"), "java_developer_intern")
+
     def test_unknown_role_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "Cannot identify JD role"):
             lambda_function.detect_role("resume-tests/unknown-role.pdf")
