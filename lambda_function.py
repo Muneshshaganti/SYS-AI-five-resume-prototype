@@ -38,7 +38,7 @@ results_table = boto3.resource(
 def detect_role(key):
     """Map a resume object key to a supported JD role, failing closed."""
     normalized = key.lower().replace("_", " ").replace("-", " ")
-    normalized = re.sub(r"\\s+", " ", normalized)
+    normalized = re.sub(r"\s+", " ", normalized)
 
     # Prefer explicit folder prefixes; filename matching is a fallback.
     folder = normalized.split("/", 1)[0]
