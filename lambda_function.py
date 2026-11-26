@@ -38,7 +38,7 @@ idempotency_table = boto3.resource("dynamodb", region_name=REGION).Table(IDEMPOT
 
 
 def detect_role(key):
-    normalized = re.sub(r"\\s+", " ", key.lower().replace("_", " ").replace("-", " "))
+    normalized = re.sub(r"\s+", " ", key.lower().replace("_", " ").replace("-", " "))
     folder = normalized.split("/", 1)[0]
     patterns = (
         (r"^(devops resumes?|dev ops resumes?)$", "devops_engineer_intern"),
