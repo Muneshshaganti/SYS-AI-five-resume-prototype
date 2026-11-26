@@ -36,13 +36,37 @@ results_table = boto3.resource(
 ).Table(RESULTS_TABLE)
 
 def detect_role(key):
-    name = key.lower().replace("_", " ").replace("-", " ")
+    """Map a resume object key to a supported JD role, failing closed."""
+    normalized = key.lower().replace("_", " ").replace("-", " ")
+    normalized = re.sub(r"\\s+", " ", normalized)
 
-    if name.startswith("devops resumes/") or "devops" in name or "dev ops" in name:
+    # Prefer explicit folder prefixes; filename matching is a fallback.
+    folder = normalized.split("/", 1)[0]
+    candidates = (folder, normalized)
+
+    role_patterns = (
+        (r"^(devops resumes?|dev ops resumes?)$", "devops_engineer_intern"),
+        (r"^(ai tester resumes?|ai testing resumes?)$", "ai_tester_intern"),
+        (r"^(manual automation resumes?|manual and automation resumes?)$",
+         "manual_automation_testing_intern"),
+        (r"^(java resumes?|java developer resumes?)$", "java_developer_intern"),
+        (r"^(ui ux resumes?|ui ux designer resumes?)$", "ui_ux_designer_intern"),
+    )
+    for candidate in candidates:
+        for pattern, role in role_patterns:
+            if re.search(pattern, candidate):
+                return role
+
+    # Filename fallback: require recognizable role phrases, not generic skills.
+    if "java developer" in normalized or "java backend engineer" in normalized:
+        return "java_developer_intern"
+    if "ui ux" in normalized or "ui/ux" in normalized:
+        return "ui_ux_designer_intern"
+    if "devops" in normalized or "dev ops" in normalized:
         return "devops_engineer_intern"
-    if "ai tester" in name or "ai testing" in name:
+    if "ai tester" in normalized or "ai testing" in normalized:
         return "ai_tester_intern"
-    if "manual" in name and "automation" in name:
+    if "manual" in normalized and "automation" in normalized:
         return "manual_automation_testing_intern"
 
     raise ValueError(

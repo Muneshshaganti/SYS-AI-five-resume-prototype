@@ -9,7 +9,7 @@ on:
       - main
 
 jobs:
-  validator-tests:
+  python-tests:
     runs-on: ubuntu-latest
 
     steps:
@@ -20,7 +20,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements_s3.txt
 
-      - name: Run response validator tests
+      - name: Install dependencies
+        run: python -m pip install -r backend/requirements_s3.txt
+
+      - name: Run tests
         working-directory: backend
         run: python -m unittest discover -s tests -v
