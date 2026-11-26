@@ -118,7 +118,7 @@ def extract_text(filename, raw_bytes):
 def parse_response(text):
     text = text.strip()
     # Accept plain JSON and JSON wrapped in Markdown code fences.
-    fence_match = re.match(r"^\`\`\`(?:json)?\\s*(.*?)\\s*\`\`\`$", text, flags=re.IGNORECASE | re.DOTALL)
+    fence_match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.IGNORECASE | re.DOTALL)
     if fence_match:
         text = fence_match.group(1).strip()
     data = json.loads(text)
