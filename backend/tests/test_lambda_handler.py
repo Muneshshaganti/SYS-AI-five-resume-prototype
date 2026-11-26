@@ -44,7 +44,7 @@ class TestLambdaHandler(unittest.TestCase):
         result = lambda_function.lambda_handler(event, None)
 
         mock_screen.assert_called_once_with(
-            "sys-ai-resumes", "Devops_resumes/resume1.pdf"
+            "sys-ai-resumes", "Devops_resumes/resume1.pdf", None, None
         )
         self.assertEqual(result, {"batchItemFailures": []})
 
@@ -55,7 +55,7 @@ class TestLambdaHandler(unittest.TestCase):
         result = lambda_function.lambda_handler(event, None)
 
         mock_screen.assert_called_once_with(
-            "sys-ai-resumes", "Devops_resumes/John Resume.pdf"
+            "sys-ai-resumes", "Devops_resumes/John Resume.pdf", None, None
         )
         self.assertEqual(result, {"batchItemFailures": []})
 
