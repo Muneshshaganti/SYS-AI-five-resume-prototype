@@ -20,13 +20,12 @@ interface CandidateProfile {
   years: string;
   cat: 'Strong' | 'Good' | 'Moderate' | 'Low';
   hasScore: boolean;
-  status: 'Screened' | 'Invited' | 'Completed' | 'Shortlisted' | 'Rejected';
+  hasBreakdown: boolean;
+  status: 'Applied' | 'Screened' | 'Invited' | 'Completed' | 'Shortlisted' | 'Rejected';
   matchedSkills: string[];
   missingSkills: string[];
   aiRationale: string;
 }
-
-const DEFAULT_CANDIDATES: CandidateProfile[] = [];
 
 export default function CandidatesList() {
   const navigate = useNavigate();
@@ -64,7 +63,7 @@ export default function CandidatesList() {
             : rawStatus.includes('SELECT') || rawStatus.includes('SHORTLIST') ? 'Shortlisted'
             : rawStatus.includes('INVIT') ? 'Invited'
             : rawStatus.includes('COMPLETE') || rawStatus.includes('EVALUAT') ? 'Completed'
-            : 'Screened';
+            : 'Applied';
           const toSkillNames = (items: any[]) => items
             .map((item) => typeof item === 'string' ? item : item?.name)
             .filter((item): item is string => Boolean(item));
@@ -78,6 +77,7 @@ export default function CandidatesList() {
             phone: candidate.phone || '—',
             score,
             hasScore,
+            hasBreakdown: Object.keys(scoreBreakdown).length > 0,
             skills: Number(scoreBreakdown.skills ?? candidate.skills_score ?? 0),
             exp: Number(scoreBreakdown.experience ?? candidate.experience_score ?? 0),
             edu: Number(scoreBreakdown.education ?? candidate.education_score ?? 0),
@@ -169,6 +169,30 @@ export default function CandidatesList() {
     }
   };
 
+  const exportCsv = () => {
+    const headers = ['Name', 'Email', 'Phone', 'ATS Score', 'Status', 'Location', 'Matched Skills', 'Missing Skills'];
+    const rows = candidates.map((candidate) => [
+      candidate.name,
+      candidate.email,
+      candidate.phone,
+      candidate.hasScore ? String(candidate.score) : '',
+      candidate.status,
+      candidate.loc,
+      candidate.matchedSkills.join('; '),
+      candidate.missingSkills.join('; '),
+    ]);
+    const csv = [headers, ...rows]
+      .map((row) => row.map((value) => '"' + String(value).replace(/"/g, '""') + '"').join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'candidate-pipeline.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="w-full">
       {/* Page Header */}
@@ -178,7 +202,7 @@ export default function CandidatesList() {
           <div className="sub">{candidates.length} candidate records returned by the recruitment API. Scores and evidence are shown only when supplied by the backend.</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={() => toast.success('Candidate CSV export generated!')}>
+          <button className="btn btn-outline" onClick={exportCsv}>
             📥 Export CSV
           </button>
           <button className="btn btn-gold" onClick={() => navigate('/assessment')}>
@@ -194,25 +218,25 @@ export default function CandidatesList() {
       <div className="grid-4 mb-20">
         <div className="card card-pad stripe-green" style={{ cursor: 'pointer' }} onClick={() => setActiveFilter('strong')}>
           <div className="val mono" style={{ fontSize: '22px' }}>
-            {candidates.filter(c => c.cat === 'Strong').length}
+            {candidates.filter(c => c.hasScore && c.cat === 'Strong').length}
           </div>
           <div className="lbl">Strong Match (80–100)</div>
           <div className="delta up">Top Recommended</div>
         </div>
         <div className="card card-pad stripe-gold" style={{ cursor: 'pointer' }} onClick={() => setActiveFilter(activeFilter === 'good' ? 'all' : 'good')}>
           <div className="val mono" style={{ fontSize: '22px' }}>
-            {candidates.filter(c => c.cat === 'Good').length}
+            {candidates.filter(c => c.hasScore && c.cat === 'Good').length}
           </div>
           <div className="lbl">Good Match (60–79)</div>
         </div>
         <div className="card card-pad stripe-amber">
           <div className="val mono" style={{ fontSize: '22px' }}>
-            {candidates.filter(c => c.cat === 'Moderate').length}
+            {candidates.filter(c => c.hasScore && c.cat === 'Moderate').length}
           </div>
           <div className="lbl">Moderate (40–59)</div>
         </div>
         <div className="card card-pad stripe-red">
-          <div className="val mono" style={{ fontSize: '22px' }}>0</div>
+          <div className="val mono" style={{ fontSize: '22px' }}>{candidates.filter(c => c.hasScore && c.cat === 'Low').length}</div>
           <div className="lbl">Low / Disqualified</div>
         </div>
       </div>
@@ -503,11 +527,11 @@ export default function CandidatesList() {
                       fontWeight: 700
                     }}
                   >
-                    {c.score}/100
+                    {c.hasScore ? c.score + '/100' : 'Pending'}
                   </span>
                 </td>
-                <td className="mono">{c.skills}%</td>
-                <td className="mono">{c.exp}%</td>
+                <td className="mono">{c.hasBreakdown ? c.skills + "%" : "—"}</td>
+                <td className="mono">{c.hasBreakdown ? c.exp + "%" : "—"}</td>
                 <td>
                   <span
                     style={{
@@ -537,7 +561,7 @@ export default function CandidatesList() {
                   </span>
                 </td>
                 <td>{c.years}</td>
-                <td dangerouslySetInnerHTML={{ __html: legacyHelpers.catBadge(c.cat) }} />
+                <td>{c.hasScore ? <span dangerouslySetInnerHTML={{ __html: legacyHelpers.catBadge(c.cat) }} /> : <span className="badge badge-gray">Pending Score</span>}</td>
                 <td>
                   <span className={`badge ${c.status === 'Invited' ? 'badge-gold' : c.status === 'Shortlisted' ? 'badge-green' : 'badge-indigo'}`}>
                     {c.status}
@@ -561,11 +585,11 @@ export default function CandidatesList() {
       <div className="flex justify-between mt-12 text-sm text-slate">
         <span>Showing {filteredCandidates.length} of {candidates.length} candidates</span>
         <div className="flex gap-8">
-          <button className="btn btn-outline btn-sm">← Prev</button>
+          <button className="btn btn-outline btn-sm" disabled>← Prev</button>
           <span style={{ padding: '5px 12px', background: '#fff', border: '1px solid var(--hairline)', borderRadius: '6px', fontSize: '12px' }}>
             1 / 1
           </span>
-          <button className="btn btn-outline btn-sm">Next →</button>
+          <button className="btn btn-outline btn-sm" disabled>Next →</button>
         </div>
       </div>
 
@@ -659,10 +683,10 @@ export default function CandidatesList() {
                     AI ATS Evaluation Score
                   </div>
                   <div style={{ fontSize: '32px', fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, marginTop: '4px' }}>
-                    {selectedCandidate.score} <span style={{ fontSize: '16px', color: 'rgba(255,255,255,0.6)' }}>/ 100</span>
+                    {selectedCandidate.hasScore ? selectedCandidate.score : 'Pending'} <span style={{ fontSize: '16px', color: 'rgba(255,255,255,0.6)' }}>{selectedCandidate.hasScore ? '/ 100' : ' score'}</span>
                   </div>
                   <div style={{ fontSize: '12px', color: '#CBD5E1', marginTop: '4px' }}>
-                    Match Category: <b>{selectedCandidate.cat} Match</b> ({selectedCandidate.years} relevant experience)
+                    Match Category: <b>{selectedCandidate.hasScore ? selectedCandidate.cat + ' Match' : 'Awaiting screening'}</b> ({selectedCandidate.years} experience)
                   </div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
@@ -677,7 +701,7 @@ export default function CandidatesList() {
                       fontWeight: 700
                     }}
                   >
-                    ✓ Shortlist Recommended
+                    {selectedCandidate.hasScore && selectedCandidate.score >= 80 ? 'Shortlist recommended' : selectedCandidate.hasScore ? 'HR review required' : 'Awaiting ATS score'}
                   </span>
                   <div style={{ marginTop: '8px', fontSize: '12px', color: '#94A3B8' }}>
                     Certification: <b style={{ color: '#fff' }}>{selectedCandidate.cert}</b>
@@ -686,8 +710,9 @@ export default function CandidatesList() {
               </div>
 
               {/* Weight Distribution Breakdown */}
-              <div className="card card-pad mb-20">
-                <div className="section-title">ATS Scoring Weights Breakdown</div>
+              <div className="card card-pad mb-20" style={{display: selectedCandidate.hasBreakdown ? "block" : "none"}}>
+                <div className="section-title">ATS Scoring Evidence</div>
+                {!selectedCandidate.hasBreakdown && <p className="text-sm text-slate">Category-level scoring evidence has not been returned by the API for this candidate.</p>}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div>
                     <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
@@ -743,7 +768,7 @@ export default function CandidatesList() {
 
               {/* Skills Analysis */}
               <div className="card card-pad mb-20">
-                <div className="section-title">Verified Skills & Competency Analysis</div>
+                <div className="section-title">Skill Evidence</div>
                 <div style={{ marginBottom: '14px' }}>
                   <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--green)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
                     <span>✓ Matched Skills in Resume ({selectedCandidate.matchedSkills.length})</span>
@@ -802,9 +827,9 @@ export default function CandidatesList() {
                   {selectedCandidate.aiRationale}
                 </p>
                 <div className="flex gap-16 mt-12 pt-12" style={{ borderTop: '1px solid var(--hairline)', fontSize: '11.5px', color: 'var(--slate)' }}>
-                  <span>Verified Contact: <b>Active</b></span>
-                  <span>Duplicate Profile Check: <b>Clean (0 matches)</b></span>
-                  <span>Notice Period: <b>30 Days</b></span>
+                  <span>Contact verification: <b>Not provided</b></span>
+                  <span>Duplicate check: <b>Not provided</b></span>
+                  <span>Notice period: <b>Not provided</b></span>
                 </div>
               </div>
             </div>
@@ -821,16 +846,16 @@ export default function CandidatesList() {
                 className="btn btn-outline btn-sm"
                 onClick={() => {
                   navigate('/hr-interviews');
-                  toast.success(`Redirecting to HR Interview scheduler for ${selectedCandidate.name}`);
+                  
                 }}
               >
-                📅 Schedule Interview
+                📅 Open Interview Scheduler
               </button>
               <button
                 className="btn btn-primary btn-sm"
                 onClick={() => handleSendInvite(selectedCandidate)}
               >
-                📤 Send Assessment Invite
+                📤 Prepare Assessment Invite
               </button>
             </div>
           </div>
