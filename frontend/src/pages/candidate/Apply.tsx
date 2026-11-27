@@ -47,8 +47,24 @@ export default function Apply() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedJobId) {
+      toast.error('Please select an active job opening.');
+      return;
+    }
     if (!resume) {
       toast.error('Please upload your resume (PDF or DOCX).');
+      return;
+    }
+    if (!photo) {
+      toast.error('Please upload the reference photo required for the assessment identity check.');
+      return;
+    }
+    if (resume.size > 10 * 1024 * 1024) {
+      toast.error('Resume must be 10MB or smaller.');
+      return;
+    }
+    if (photo.size > 5 * 1024 * 1024) {
+      toast.error('Reference photo must be 5MB or smaller.');
       return;
     }
 
@@ -59,10 +75,10 @@ export default function Apply() {
       formData.append('full_name', `${firstName.trim()} ${lastName.trim()}`);
       formData.append('email', email.trim());
       formData.append('phone', phone.trim());
+      formData.append('location', location.trim());
+      formData.append('experience', experience.trim());
       formData.append('resume', resume);
-      if (photo) {
-        formData.append('photo', photo);
-      }
+      formData.append('photo', photo);
 
       await api.post('/candidates/applications/submit', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
