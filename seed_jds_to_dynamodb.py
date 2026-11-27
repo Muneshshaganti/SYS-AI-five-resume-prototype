@@ -1,11 +1,12 @@
 import hashlib
+import os
 from pathlib import Path
 
 import boto3
 from botocore.exceptions import ClientError
 
-REGION = "ap-south-1"
-TABLE_NAME = "sys-ai-jd-versions"
+REGION = os.getenv("AWS_REGION", "ap-south-1")
+TABLE_NAME = os.getenv("JD_TABLE_NAME", "sys-ai-jd-versions")
 
 ROOT = Path(__file__).resolve().parent
 
@@ -19,7 +20,7 @@ JDS = {
 }
 
 session = boto3.Session(
-    profile_name="sysai",
+    profile_name=os.getenv("AWS_PROFILE") or None,
     region_name=REGION,
 )
 table = session.resource("dynamodb").Table(TABLE_NAME)
@@ -47,7 +48,9 @@ for role, path in JDS.items():
     })
 
 print(f"Target table: {TABLE_NAME} ({REGION})")
+print(f"AWS profile: {os.getenv(\"AWS_PROFILE\", \"default credential chain\")}")
 print(f"Validated {len(items)} non-empty JD files.")
+print("Roles in this seed run: " + ", ".join(sorted(JDS)))
 
 for item in items:
     key = {"PK": item["PK"], "SK": item["SK"]}
