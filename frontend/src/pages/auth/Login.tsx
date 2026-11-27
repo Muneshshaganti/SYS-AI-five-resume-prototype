@@ -98,13 +98,13 @@ export default function Login() {
           </button>
         </form>
 
-        {import.meta.env.DEV && <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--hairline, #e2e8f0)', textAlign: 'center' }}>
+        <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--hairline, #e2e8f0)', textAlign: 'center' }}>
           <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.8px', color: '#64748b', fontWeight: 600, marginBottom: '12px' }}>
-            Instant Test Mode (No Docker / Backend Required)
+            {import.meta.env.DEV ? 'Development Test Mode' : 'Candidate Portal'}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <button
+            {import.meta.env.DEV && <button
               type="button"
               onClick={() => {
                 login('demo-token-hr', { id: 'demo-hr', email: 'admin@sysai.com', full_name: 'SysIntelli HR Admin', role: 'HR_ADMIN' });
@@ -127,8 +127,8 @@ export default function Login() {
                 boxShadow: '0 2px 6px rgba(0,163,224,0.25)'
               }}
             >
-              <span>💼</span> Launch HR Portal (ATS, Questions, Candidates)
-            </button>
+              <span>💼</span> Launch HR Demo (Development Only)
+            </button>}
 
             <button
               type="button"
@@ -151,7 +151,7 @@ export default function Login() {
                 gap: '8px'
               }}
             >
-              <span>🎓</span> Launch Candidate Experience (Proctoring & Code Sandbox)
+              <span>🎓</span> Open Candidate Application Portal
             </button>
           </div>
         </div>
