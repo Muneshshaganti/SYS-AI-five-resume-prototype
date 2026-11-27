@@ -1,45 +1,53 @@
-# Lambda reliability changes and deployment checklist
+# Lambda reliability and deployment checklist
 
-This branch changes the resume-processing Lambda code. **Do not deploy until the prerequisites below are completed and verified.**
+This repository contains the S3 → SQS → Lambda resume-screening processor. **Review this checklist before deploying a changed Lambda package.** Code changes in this branch do not deploy or modify AWS resources.
 
 ## Required infrastructure
 
-- DynamoDB table `sys-ai-resume-idempotency` (partition key `resume_id`, String). The Lambda execution role needs GetItem, PutItem, UpdateItem.
-- The Lambda role must also have the existing S3, JD table, result table, and Secrets Manager permissions.
-- Configure S3 versioning if source object versions are intended to distinguish reuploads. S3 ETags are also included in the identity, but multipart ETags are not content hashes.
-- Keep the SQS visibility timeout comfortably above the Lambda timeout and any retry window. Validate this with the actual timeout and workload.
-- The processing lease (`PROCESSING_LEASE_SECONDS`) must exceed the Lambda timeout. If not, concurrent workers could reclaim work while the original is still active.
+- DynamoDB table `sys-ai-resume-idempotency` with a String partition key named `processing_id`. The Lambda execution role needs `GetItem`, `PutItem`, and `UpdateItem`.
+- The Lambda role must also have the required S3, JD table, results table, and Secrets Manager permissions.
+- The configured secret (`GEMINI_SECRET_ID`, default `sys-ai/gemini-api-key`) must contain either the raw Gemini API key or JSON with `GEMINI_API_KEY` / `api_key`.
+- Configure S3 versioning when source object versions should distinguish reuploads. ETags are also included in the processing identity, but multipart ETags are not content hashes.
+- Keep the SQS visibility timeout compatible with the Lambda timeout and redrive policy. Verify these values together in the deployed environment; this code does not change queue settings.
+- `PROCESSING_LEASE_SECONDS` must be longer than the configured Lambda timeout. The code default is 1,200 seconds, which is above Lambda's 900-second maximum. A worker killed before it releases its claim can remain blocked until the lease expires.
 
 ## Environment variables
 
+- `AWS_REGION` (default: `ap-south-1`)
+- `S3_BUCKET_NAME` (default: `sys-ai-resumes`)
+- `JD_TABLE_NAME` (default: `sys-ai-jd-versions`)
+- `RESULTS_TABLE_NAME` (default: `sys-ai-screening-results`)
 - `IDEMPOTENCY_TABLE_NAME` (default: `sys-ai-resume-idempotency`)
-- `PROCESSING_LEASE_SECONDS` (default: 900)
+- `GEMINI_SECRET_ID` (default: `sys-ai/gemini-api-key`)
+- `GEMINI_MODEL` (default: `gemini-2.5-flash`)
+- `RESULT_PREFIX` (default: `screening-results/`)
+- `PROCESSING_LEASE_SECONDS` (default: `1200`)
 - `MAX_RESUME_BYTES` (default: 10 MiB)
 - `MAX_PDF_PAGES` (default: 100)
+- `MAX_TEXT_CHARS` (default: 30,000)
 - `GEMINI_RETRY_ATTEMPTS` (default: 3)
 
-## Behavior changes
+## Screening behavior
 
 - Resume identity uses bucket, key, S3 version ID (when present), and event ETag.
-- A DynamoDB conditional claim prevents simultaneous duplicate work and permits recovery after expired leases.
-- A saved result is checked before JD retrieval and validated against its source identity.
-- Transient Gemini failures receive bounded retries.
-- PDF/DOCX size and page bounds are applied; scanned PDFs remain unsupported and are reported as text-extraction failures.
-- AI scoring remains a decision-support estimate; human review is required.
+- A DynamoDB conditional claim prevents simultaneous duplicate work and permits recovery after an expired or released claim.
+- A previously saved result is checked before JD retrieval and validated against its source identity before reuse.
+- Gemini retries are bounded and use structured HTTP/API status codes and recognized transport timeout/connection exceptions. Ordinary validation or configuration errors are not retried.
+- PDF/DOCX size and page bounds are applied. Scanned/image-only PDFs are not OCR-processed and fail with a clear extraction error.
+- Model scores are estimates for decision support, not validated ATS measurements. Every result requires human review.
 
-## Operational caution
+## Job-description coverage
 
-The idempotency table is new infrastructure and must be provisioned before deploying this code. Results-table writes and S3 writes are not a cross-service transaction; monitor and reconcile partial writes. Candidate same-role 60-day cooldown is an application/portal rule and is not implemented in this resume-processing Lambda.
+The Lambda role detector recognizes these role keys: `devops_engineer_intern`, `ai_tester_intern`, `manual_automation_testing_intern`, `java_developer_intern`, and `ui_ux_designer_intern`.
 
+The repository seeding script currently supplies only the first three roles. The Java Developer and UI/UX Designer role detectors do not create or seed approved JDs. Before uploading those roles, confirm that a valid approved JD version already exists in DynamoDB. Otherwise, processing will fail with a missing-approved-JD error.
 
-## GitHub Actions maintenance
+The JD seeding script writes records with `status=approved`. Run it only after the supplied JD text has been reviewed and approved by the authorized HR owner. It never overwrites a differing existing version.
 
-- CI uses the supported Node.js 24-compatible major releases of `actions/checkout` and `actions/setup-python` to avoid the Node.js 20 deprecation warning.
-- Keep action versions reviewed and updated periodically; CI success validates unit tests, not live AWS integration.
+## Operational cautions and validation
 
-## Known follow-up reliability work
-
-- Processing leases currently have no heartbeat/renewal. Set the lease longer than the Lambda timeout and monitor processing duration; duplicate work may be possible if a lease expires while a worker is still running.
-- Gemini transient retry classification currently uses exception-message matching. Prefer structured SDK/API status codes when the SDK exposes them.
-- S3 result writes and DynamoDB writes are separate operations; reconcile partial writes and monitor inconsistent states.
-- Validate the full S3 → SQS → Lambda → Gemini → S3/DynamoDB flow in a controlled AWS test before production rollout.
+- S3 result writes and DynamoDB writes are separate operations, not one cross-service transaction. Monitor and reconcile partial writes.
+- The processing lease has no heartbeat. Keep it longer than the Lambda timeout and review the SQS visibility timeout / redrive policy as one system.
+- CI runs unit tests only. It does not verify IAM policies, deployed handler settings, network access, Gemini credentials, or live AWS integration.
+- Validate the full S3 → SQS → Lambda → Gemini → S3/DynamoDB flow in a controlled test before production rollout.
+- Candidate same-role 60-day cooldown is an application/portal rule; it is not implemented in this Lambda.
