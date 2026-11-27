@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
@@ -16,7 +16,30 @@ type WeightKey = keyof typeof DEFAULT_WEIGHTS;
 export default function ATSConfig() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const jobId = searchParams.get('jobId');
+  const queryJobId = searchParams.get('jobId');
+  const [jobs, setJobs] = useState<Array<{id: string; title: string}>>([]);
+  const [selectedJobId, setSelectedJobId] = useState(queryJobId || '');
+  const [jobsLoading, setJobsLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    const loadJobs = async () => {
+      try {
+        const response = await api.get('/jobs');
+        const rows = Array.isArray(response.data) ? response.data : response.data?.jobs || response.data?.items || [];
+        if (active) {
+          setJobs(rows);
+          setSelectedJobId((current) => rows.some((job: any) => String(job.id) === current) ? current : String(rows[0]?.id || ''));
+        }
+      } catch (error) {
+        console.error('Failed to load jobs for ATS configuration', error);
+      } finally {
+        if (active) setJobsLoading(false);
+      }
+    };
+    void loadJobs();
+    return () => { active = false; };
+  }, []);
+
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
   const [minimumScore, setMinimumScore] = useState(60);
   const [loading, setLoading] = useState(false);
@@ -41,7 +64,7 @@ export default function ATSConfig() {
   };
 
   const handleSave = async () => {
-    if (!jobId) {
+    if (!selectedJobId) {
       toast.error('Create or select a job before saving ATS configuration.');
       return;
     }
@@ -52,8 +75,8 @@ export default function ATSConfig() {
 
     setLoading(true);
     try {
-      await api.post(`/jobs/${encodeURIComponent(jobId)}/ats-config`, {
-        job_id: jobId,
+      await api.post(`/jobs/${encodeURIComponent(selectedJobId)}/ats-config`, {
+        job_id: selectedJobId,
         weights,
         thresholds: { minimum_score: minimumScore },
       });
@@ -71,21 +94,21 @@ export default function ATSConfig() {
       <div className="page-header">
         <div>
           <h1>ATS Configuration</h1>
-          <div className="sub">Configure role-specific scoring weights. The total must equal 100%.</div>
+          <div className="sub">Configure role-specific scoring weights. Proposed defaults require HR approval; the total must equal 100%.</div>
         </div>
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={handleReset} disabled={loading}>Reset Defaults</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={loading || !jobId || !isValid}>
+          <button className="btn btn-primary" onClick={handleSave} disabled={loading || !selectedJobId || !isValid}>
             {loading ? 'Saving…' : 'Save Configuration'}
           </button>
         </div>
       </div>
 
-      {!jobId && (
+      {!selectedJobId && (
         <div className="alert alert-amber mb-20">
           <span className="alert-icon">⚠️</span>
           <span>
-            No job is selected. <Link to="/jobs/new" style={{fontWeight: 700, textDecoration: 'underline'}}>Create a job first</Link>, then return here to configure its ATS weights.
+            No job is selected. <Link to="/jobs/new" style={{fontWeight: 700, textDecoration: 'underline'}}>Create a job first</Link> or select an existing job below.
           </span>
         </div>
       )}
@@ -98,6 +121,17 @@ export default function ATSConfig() {
         <div className="step"><div className="step-num">3</div>Screening</div>
         <div className="step-line"></div>
         <div className="step"><div className="step-num">4</div>Assessment</div>
+      </div>
+
+      <div className="card card-pad mb-16">
+        <div className="field" style={{marginBottom: 0}}>
+          <label htmlFor="ats-job-select">Job Opening</label>
+          <select id="ats-job-select" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)} disabled={jobsLoading || jobs.length === 0}>
+            {jobs.length === 0 && <option value="">No jobs available</option>}
+            {jobs.map((job) => <option key={job.id} value={job.id}>{job.title || job.id}</option>)}
+          </select>
+          <div className="text-xs text-slate mt-6">Select the job whose ATS configuration you are editing. Existing saved weights need a backend GET endpoint before they can load automatically.</div>
+        </div>
       </div>
 
       <div className="grid-2">
