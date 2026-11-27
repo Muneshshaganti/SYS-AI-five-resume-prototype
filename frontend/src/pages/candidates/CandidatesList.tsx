@@ -221,20 +221,20 @@ export default function CandidatesList() {
           <div className="val mono" style={{ fontSize: '22px' }}>
             {candidates.filter(c => c.hasScore && c.cat === 'Strong').length}
           </div>
-          <div className="lbl">Strong Match (80–100)</div>
+          <div className="lbl">High ATS Score (80+)</div>
           <div className="delta up">High ATS score band</div>
         </div>
         <div className="card card-pad stripe-gold" style={{ cursor: 'pointer' }} onClick={() => setActiveFilter(activeFilter === 'good' ? 'all' : 'good')}>
           <div className="val mono" style={{ fontSize: '22px' }}>
             {candidates.filter(c => c.hasScore && c.cat === 'Good').length}
           </div>
-          <div className="lbl">Good Match (60–79)</div>
+          <div className="lbl">Mid ATS Score (60–79)</div>
         </div>
         <div className="card card-pad stripe-amber">
           <div className="val mono" style={{ fontSize: '22px' }}>
             {candidates.filter(c => c.hasScore && c.cat === 'Moderate').length}
           </div>
-          <div className="lbl">Moderate (40–59)</div>
+          <div className="lbl">Moderate ATS Score (40–59)</div>
         </div>
         <div className="card card-pad stripe-red">
           <div className="val mono" style={{ fontSize: '22px' }}>{candidates.filter(c => c.hasScore && c.cat === 'Low').length}</div>
@@ -649,13 +649,13 @@ export default function CandidatesList() {
               >
                 <div>
                   <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--sys-cyan)', fontWeight: 700 }}>
-                    AI ATS Evaluation Score
+                    ATS Screening Score
                   </div>
                   <div style={{ fontSize: '32px', fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, marginTop: '4px' }}>
                     {selectedCandidate.hasScore ? selectedCandidate.score : 'Pending'} <span style={{ fontSize: '16px', color: 'rgba(255,255,255,0.6)' }}>{selectedCandidate.hasScore ? '/ 100' : ' score'}</span>
                   </div>
                   <div style={{ fontSize: '12px', color: '#CBD5E1', marginTop: '4px' }}>
-                    Match Category: <b>{selectedCandidate.hasScore ? selectedCandidate.cat + ' Match' : 'Awaiting screening'}</b> ({selectedCandidate.years} experience)
+                    Score band: <b>{selectedCandidate.hasScore ? selectedCandidate.cat : 'Awaiting screening'}</b> ({selectedCandidate.years} experience)
                   </div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
@@ -670,7 +670,7 @@ export default function CandidatesList() {
                       fontWeight: 700
                     }}
                   >
-                    {selectedCandidate.hasScore && selectedCandidate.score >= 80 ? 'Shortlist recommended' : selectedCandidate.hasScore ? 'HR review required' : 'Awaiting ATS score'}
+                    {selectedCandidate.hasScore && selectedCandidate.score >= 80 ? 'High score band · HR review required' : selectedCandidate.hasScore ? 'HR review required' : 'Awaiting ATS score'}
                   </span>
                   <div style={{ marginTop: '8px', fontSize: '12px', color: '#94A3B8' }}>
                     Certification: <b style={{ color: '#fff' }}>{selectedCandidate.cert}</b>
@@ -685,7 +685,7 @@ export default function CandidatesList() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   <div>
                     <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Core Skills & Competencies (Weight: 30%)</span>
+                      <span>Skills Match Score</span>
                       <span className="mono">{selectedCandidate.skills}%</span>
                     </div>
                     <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
@@ -695,7 +695,7 @@ export default function CandidatesList() {
 
                   <div>
                     <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Domain & Industry Experience (Weight: 25%)</span>
+                      <span>Experience Match Score</span>
                       <span className="mono">{selectedCandidate.exp}%</span>
                     </div>
                     <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
@@ -705,7 +705,7 @@ export default function CandidatesList() {
 
                   <div>
                     <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Education & Background (Weight: 20%)</span>
+                      <span>Education Match Score</span>
                       <span className="mono">{selectedCandidate.edu}%</span>
                     </div>
                     <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
@@ -715,7 +715,7 @@ export default function CandidatesList() {
 
                   <div>
                     <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Project Case Studies & Impact (Weight: 15%)</span>
+                      <span>Project Match Score</span>
                       <span className="mono">{selectedCandidate.proj}%</span>
                     </div>
                     <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
@@ -725,7 +725,7 @@ export default function CandidatesList() {
 
                   <div>
                     <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Professional Certifications (Weight: 10%)</span>
+                      <span>Certification Match Score</span>
                       <span className="mono">{selectedCandidate.certScore}%</span>
                     </div>
                     <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
@@ -740,7 +740,7 @@ export default function CandidatesList() {
                 <div className="section-title">Skill Evidence</div>
                 <div style={{ marginBottom: '14px' }}>
                   <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--green)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span>✓ Matched Skills in Resume ({selectedCandidate.matchedSkills.length})</span>
+                    <span>✓ Skills Matched by Screening ({selectedCandidate.matchedSkills.length})</span>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                     {selectedCandidate.matchedSkills.map((sk, idx) => (
@@ -764,7 +764,7 @@ export default function CandidatesList() {
 
                 <div>
                   <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--amber)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span>⚠️ Identified Skill Gaps / Nice-to-Have</span>
+                    <span>⚠️ Potential Skill Gaps Returned by Screening</span>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
                     {selectedCandidate.missingSkills.map((sk, idx) => (
