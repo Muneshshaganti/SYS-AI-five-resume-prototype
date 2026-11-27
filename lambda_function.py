@@ -41,6 +41,10 @@ idempotency_table = boto3.resource("dynamodb", region_name=REGION).Table(IDEMPOT
 
 
 def detect_role(key):
+    # Split CamelCase/acronym boundaries before lowercasing so explicit names
+    # such as JavaBackendEngineer.pdf can be recognized without guessing.
+    key = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", key)
+    key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", key)
     normalized = re.sub(r"\s+", " ", key.lower().replace("_", " ").replace("-", " "))
     folder = normalized.split("/", 1)[0]
     patterns = (
