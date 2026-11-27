@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import toast from 'react-hot-toast';
@@ -76,9 +76,9 @@ export default function HRInterviews() {
       setError((current) => current ? current + ' Interview records could not be loaded.' : 'Interview records could not be loaded.');
     }
     setLoading(false);
-  };
+  }, []);
 
-  useEffect(() => { void loadData(); }, []);
+  useEffect(() => { void loadData(); }, [loadData]);
 
   const handleSchedule = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
