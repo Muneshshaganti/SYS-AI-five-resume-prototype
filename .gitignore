@@ -50,3 +50,6 @@ venv/
 
 # Local AWS and application files
 .aws/
+
+# Node.js dependencies
+node_modules/
