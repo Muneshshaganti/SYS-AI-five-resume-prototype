@@ -30,7 +30,7 @@ MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "100"))
 MAX_RESUME_BYTES = int(os.getenv("MAX_RESUME_BYTES", str(10 * 1024 * 1024)))
 # Lambda functions can run for up to 900 seconds. Keep the default lease longer
 # than that maximum so a healthy invocation cannot be reclaimed mid-processing.
-LEASE_SECONDS = int(os.getenv("PROCESSING_LEASE_SECONDS", "1800"))
+LEASE_SECONDS = int(os.getenv("PROCESSING_LEASE_SECONDS", "1200"))
 RETRY_ATTEMPTS = int(os.getenv("GEMINI_RETRY_ATTEMPTS", "3"))
 
 s3 = boto3.client("s3", region_name=REGION)
@@ -98,6 +98,26 @@ def _is_transient_gemini_error(exc):
     exceptions. Avoid parsing exception-message text because messages are
     unstable and can contain unrelated numbers.
     """
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+
+    # The Google GenAI SDK may surface transport exceptions from its HTTP
+    # client. Inspect class names across the MRO without depending on a
+    # specific HTTP-client package being installed by the application.
+    transport_exception_names = {
+        "TimeoutException",
+        "ConnectTimeout",
+        "ReadTimeout",
+        "WriteTimeout",
+        "ConnectError",
+        "NetworkError",
+    }
+    if any(
+        base.__name__ in transport_exception_names
+        for base in type(exc).__mro__
+    ):
+        return True
+
     transient_http_codes = {408, 429, 500, 502, 503, 504}
     transient_api_statuses = {
         "DEADLINE_EXCEEDED",
