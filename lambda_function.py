@@ -2,13 +2,14 @@ import hashlib
 import json
 import os
 import re
-import traceback
-import urllib.parse
 import time
 import uuid
+import traceback
+import urllib.parse
 from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO
+
 
 import boto3
 from botocore.exceptions import ClientError
@@ -20,68 +21,253 @@ from boto3.dynamodb.conditions import Key
 REGION = os.getenv("AWS_REGION", "ap-south-1")
 BUCKET = os.getenv("S3_BUCKET_NAME", "sys-ai-resumes")
 JD_TABLE = os.getenv("JD_TABLE_NAME", "sys-ai-jd-versions")
-RESULTS_TABLE = os.getenv("RESULTS_TABLE_NAME", "sys-ai-screening-results")
-IDEMPOTENCY_TABLE = os.getenv("IDEMPOTENCY_TABLE_NAME", "sys-ai-resume-idempotency")
+RESULTS_TABLE = os.getenv(
+    "RESULTS_TABLE_NAME",
+    "sys-ai-screening-results"
+)
 SECRET_ID = os.getenv("GEMINI_SECRET_ID", "sys-ai/gemini-api-key")
 MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 RESULT_PREFIX = os.getenv("RESULT_PREFIX", "screening-results/")
 MAX_TEXT_CHARS = int(os.getenv("MAX_TEXT_CHARS", "30000"))
-MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "100"))
-MAX_RESUME_BYTES = int(os.getenv("MAX_RESUME_BYTES", str(10 * 1024 * 1024)))
-# Lambda functions can run for up to 900 seconds. Keep the default lease longer
-# than that maximum so a healthy invocation cannot be reclaimed mid-processing.
-LEASE_SECONDS = int(os.getenv("PROCESSING_LEASE_SECONDS", "1200"))
-RETRY_ATTEMPTS = int(os.getenv("GEMINI_RETRY_ATTEMPTS", "3"))
+IDEMPOTENCY_TABLE_NAME = os.getenv(
+    "IDEMPOTENCY_TABLE_NAME",
+    "sys-ai-resume-idempotency"
+)
 
 s3 = boto3.client("s3", region_name=REGION)
 secrets = boto3.client("secretsmanager", region_name=REGION)
 jd_table = boto3.resource("dynamodb", region_name=REGION).Table(JD_TABLE)
-results_table = boto3.resource("dynamodb", region_name=REGION).Table(RESULTS_TABLE)
-idempotency_table = boto3.resource("dynamodb", region_name=REGION).Table(IDEMPOTENCY_TABLE)
+results_table = boto3.resource(
+    "dynamodb",
+    region_name=REGION
+).Table(RESULTS_TABLE)
+idempotency_table = boto3.resource(
+    "dynamodb",
+    region_name=REGION
+).Table(IDEMPOTENCY_TABLE_NAME)
+
+
+LEASE_SECONDS = 960
+
+
+class ProcessingAlreadyInProgress(Exception):
+    pass
+
+
+def claim_processing(processing_id, owner_token):
+    now = int(time.time())
+
+    item = {
+        "processing_id": processing_id,
+        "status": "IN_PROGRESS",
+        "owner_token": owner_token,
+        "lease_expires_at": now + LEASE_SECONDS,
+    }
+
+    try:
+        idempotency_table.put_item(
+            Item=item,
+            ConditionExpression="attribute_not_exists(processing_id)"
+        )
+        print("IDEMPOTENCY CLAIM CREATED:", processing_id)
+        return True
+
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+
+    response = idempotency_table.get_item(
+        Key={"processing_id": processing_id},
+        ConsistentRead=True
+    )
+
+    existing = response.get("Item")
+
+    if not existing:
+        raise ProcessingAlreadyInProgress(
+            "Could not confirm the existing processing claim."
+        )
+
+    if existing.get("status") == "COMPLETED":
+        print("ALREADY COMPLETED:", processing_id)
+        return False
+
+    if (
+        existing.get("status") == "IN_PROGRESS"
+        and int(existing.get("lease_expires_at", 0)) > now
+    ):
+        raise ProcessingAlreadyInProgress(
+            f"Another worker is processing {processing_id}"
+        )
+
+    try:
+        idempotency_table.update_item(
+            Key={"processing_id": processing_id},
+            UpdateExpression=(
+                "SET #status = :in_progress, "
+                "owner_token = :owner, "
+                "lease_expires_at = :expiry"
+            ),
+            ConditionExpression=(
+                "attribute_exists(processing_id) AND "
+                "(attribute_not_exists(lease_expires_at) "
+                "OR lease_expires_at < :now "
+                "OR #status = :failed)"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status"
+            },
+            ExpressionAttributeValues={
+                ":in_progress": "IN_PROGRESS",
+                ":failed": "FAILED",
+                ":owner": owner_token,
+                ":expiry": now + LEASE_SECONDS,
+                ":now": now,
+            }
+        )
+
+        print("EXPIRED CLAIM RECOVERED:", processing_id)
+        return True
+
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise ProcessingAlreadyInProgress(
+                f"Another worker owns {processing_id}"
+            )
+        raise
+
+
+def complete_processing(processing_id, owner_token, result_key):
+    idempotency_table.update_item(
+        Key={"processing_id": processing_id},
+        UpdateExpression=(
+            "SET #status = :completed, result_s3_key = :result_key "
+            "REMOVE owner_token, lease_expires_at"
+        ),
+        ConditionExpression=(
+            "owner_token = :owner AND #status = :in_progress"
+        ),
+        ExpressionAttributeNames={
+            "#status": "status"
+        },
+        ExpressionAttributeValues={
+            ":completed": "COMPLETED",
+            ":in_progress": "IN_PROGRESS",
+            ":owner": owner_token,
+            ":result_key": result_key,
+        }
+    )
+
+    print("IDEMPOTENCY COMPLETED:", processing_id)
+
+
+def release_processing(processing_id, owner_token):
+    try:
+        idempotency_table.update_item(
+            Key={"processing_id": processing_id},
+            UpdateExpression=(
+                "SET #status = :failed "
+                "REMOVE owner_token, lease_expires_at"
+            ),
+            ConditionExpression=(
+                "owner_token = :owner AND #status = :in_progress"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status"
+            },
+            ExpressionAttributeValues={
+                ":failed": "FAILED",
+                ":in_progress": "IN_PROGRESS",
+                ":owner": owner_token,
+            }
+        )
+
+        print("IDEMPOTENCY CLAIM RELEASED:", processing_id)
+
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
 
 
 def detect_role(key):
-    # Split CamelCase/acronym boundaries before lowercasing so explicit names
-    # such as JavaBackendEngineer.pdf can be recognized without guessing.
-    key = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", key)
-    key = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", key)
-    normalized = re.sub(r"\s+", " ", key.lower().replace("_", " ").replace("-", " "))
-    folder = normalized.split("/", 1)[0]
-    patterns = (
-        (r"^(devops resumes?|dev ops resumes?)$", "devops_engineer_intern"),
-        (r"^(ai tester resumes?|ai testing resumes?)$", "ai_tester_intern"),
-        (r"^(manual automation resumes?|manual and automation resumes?)$", "manual_automation_testing_intern"),
-        (r"^(java resumes?|java developer resumes?)$", "java_developer_intern"),
-        (r"^(ui ux resumes?|ui ux designer resumes?)$", "ui_ux_designer_intern"),
-    )
-    for candidate in (folder, normalized):
-        for pattern, role in patterns:
-            if re.search(pattern, candidate):
-                return role
-    fallbacks = (
-        (("java developer", "java backend engineer"), "java_developer_intern"),
-        (("ui ux", "ui/ux"), "ui_ux_designer_intern"),
-        (("devops", "dev ops"), "devops_engineer_intern"),
-        (("ai tester", "ai testing"), "ai_tester_intern"),
-    )
-    for phrases, role in fallbacks:
-        if any(p in normalized for p in phrases):
-            return role
-    if "manual" in normalized and "automation" in normalized:
+    name = key.lower().replace("_", " ").replace("-", " ")
+
+    if name.startswith("devops resumes/") or "devops" in name or "dev ops" in name:
+        return "devops_engineer_intern"
+    if "ai tester" in name or "ai testing" in name:
+        return "ai_tester_intern"
+    if "manual" in name and "automation" in name:
         return "manual_automation_testing_intern"
-    raise ValueError("Cannot identify JD role from S3 prefix or filename. Use a role-specific prefix or filename; refusing to guess.")
+    if name.startswith("java resumes/") or "java developer" in name:
+        return "java_developer_intern"
+    if "ui ux" in key.lower() or "ui_ux" in key.lower() or "ui/ux" in key.lower():
+        return "ui_ux_designer_intern"
+
+    raise ValueError(
+        "Cannot identify JD role from S3 prefix or filename. "
+        "Use a role-specific prefix or filename; refusing to guess."
+    )
 
 
 def get_approved_jd(role):
-    response = jd_table.query(KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"))
+    partition_key = f"ROLE#{role}"
+
+    print("========== JD RETRIEVAL DEBUG ==========")
+    print("REGION:", REGION)
+    print("TABLE:", JD_TABLE)
+    print("ROLE:", role)
+    print("EXPECTED PK:", partition_key)
+
+    response = jd_table.query(
+        KeyConditionExpression=Key("PK").eq(partition_key)
+    )
+
     versions = response.get("Items", [])
+
     while response.get("LastEvaluatedKey"):
-        response = jd_table.query(KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"), ExclusiveStartKey=response["LastEvaluatedKey"])
+        response = jd_table.query(
+            KeyConditionExpression=Key("PK").eq(partition_key),
+            ExclusiveStartKey=response["LastEvaluatedKey"],
+        )
         versions.extend(response.get("Items", []))
-    approved = [x for x in versions if x.get("status") == "approved" and isinstance(x.get("content"), str) and x["content"].strip()]
+
+    print("TOTAL ITEMS FOUND:", len(versions))
+
+    for item in versions:
+        print("ACTUAL ATTRIBUTE NAMES:", [repr(k) for k in item.keys()])
+
+        print("FOUND ITEM:", {
+            "PK": item.get("PK"),
+            "SK": item.get("SK"),
+            "status": item.get("status"),
+            "version_number": item.get("version_number"),
+            "content_exists": bool(item.get("content"))
+        })
+
+    approved = [
+        item for item in versions
+        if item.get("status") == "approved"
+        and isinstance(item.get("content"), str)
+        and item["content"].strip()
+    ]
+
+    print("APPROVED ITEMS FOUND:", len(approved))
+
     if not approved:
-        raise ValueError(f"No approved JD version found for role {role}.")
-    return max(approved, key=lambda x: int(x.get("version_number", 0)))
+        raise ValueError(
+            f"No approved JD version found for role {role}."
+        )
+
+    selected_jd = max(
+        approved,
+        key=lambda item: int(item.get("version_number", 0))
+    )
+
+    print("SELECTED JD VERSION:", selected_jd.get("version_number"))
+    print("JD RETRIEVAL SUCCESSFUL")
+    print("========================================")
+
+    return selected_jd
 
 
 def get_gemini_client():
@@ -93,270 +279,363 @@ def get_gemini_client():
             raise ValueError("Secret JSON must contain GEMINI_API_KEY or api_key.")
     except json.JSONDecodeError:
         api_key = secret
+
     return genai.Client(api_key=api_key)
-
-def _is_transient_gemini_error(exc):
-    """Return True only for retryable API/transport status codes.
-
-    The Google GenAI SDK exposes HTTP codes and API status names on its API
-    exceptions. Avoid parsing exception-message text because messages are
-    unstable and can contain unrelated numbers.
-    """
-    if isinstance(exc, (TimeoutError, ConnectionError)):
-        return True
-
-    # The Google GenAI SDK may surface transport exceptions from its HTTP
-    # client. Inspect class names across the MRO without depending on a
-    # specific HTTP-client package being installed by the application.
-    transport_exception_names = {
-        "TimeoutException",
-        "ConnectTimeout",
-        "ReadTimeout",
-        "WriteTimeout",
-        "ConnectError",
-        "NetworkError",
-    }
-    if any(
-        base.__name__ in transport_exception_names
-        for base in type(exc).__mro__
-    ):
-        return True
-
-    transient_http_codes = {408, 429, 500, 502, 503, 504}
-    transient_api_statuses = {
-        "DEADLINE_EXCEEDED",
-        "INTERNAL",
-        "RESOURCE_EXHAUSTED",
-        "SERVICE_UNAVAILABLE",
-        "UNAVAILABLE",
-    }
-
-    values = [
-        getattr(exc, "code", None),
-        getattr(exc, "status_code", None),
-        getattr(exc, "status", None),
-    ]
-    response = getattr(exc, "response", None)
-    if response is not None:
-        values.append(getattr(response, "status_code", None))
-
-    for value in values:
-        if value is None:
-            continue
-        try:
-            if int(value) in transient_http_codes:
-                return True
-        except (TypeError, ValueError):
-            pass
-        normalized = str(value).strip().upper().replace(" ", "_")
-        if normalized in transient_api_statuses:
-            return True
-    return False
 
 
 def extract_text(filename, raw_bytes):
     suffix = os.path.splitext(filename.lower())[1]
     if suffix == ".pdf":
         reader = PdfReader(BytesIO(raw_bytes))
-        if len(reader.pages) > MAX_PDF_PAGES:
-            raise ValueError(f"PDF exceeds page limit ({MAX_PDF_PAGES}).")
-        parts = []
-        remaining = MAX_TEXT_CHARS
-        for page in reader.pages:
-            if remaining <= 0:
-                break
-            text = page.extract_text() or ""
-            parts.append(text[:remaining])
-            remaining -= len(text)
-        return "\n".join(parts).strip()
+        return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
     if suffix == ".docx":
         doc = Document(BytesIO(raw_bytes))
         parts = [p.text for p in doc.paragraphs]
         for table in doc.tables:
             for row in table.rows:
                 parts.append(" | ".join(cell.text for cell in row.cells))
-        return "\n".join(parts)[:MAX_TEXT_CHARS].strip()
+        return "\n".join(parts).strip()
     raise ValueError("Unsupported resume type. Only PDF and DOCX are accepted.")
 
 
 def parse_response(text):
+    """Parse and validate Gemini's six-category evaluation response."""
     text = text.strip()
-    # Accept plain JSON and JSON wrapped in Markdown code fences.
-    fence_match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.IGNORECASE | re.DOTALL)
-    if fence_match:
-        text = fence_match.group(1).strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s*```$", "", text)
     data = json.loads(text)
-    from backend.response_validator import validate_screening_result
-    return validate_screening_result(data)
+
+    required_top_level = {
+        "candidate_location",
+        "category_evaluations",
+        "matched_skills",
+        "missing_or_weak_skills",
+        "relevant_experience",
+        "evidence_based_reasoning",
+    }
+    if not isinstance(data, dict) or set(data) != required_top_level:
+        raise ValueError("Gemini response has missing or unexpected top-level fields.")
+
+    categories = {
+        "technical_skills",
+        "experience",
+        "education",
+        "projects",
+        "additional_requirements",
+        "location_suitability",
+    }
+    evaluations = data["category_evaluations"]
+    if not isinstance(evaluations, dict) or set(evaluations) != categories:
+        raise ValueError("Gemini response must contain all six evaluation categories.")
+
+    for category, evaluation in evaluations.items():
+        if not isinstance(evaluation, dict):
+            raise ValueError(f"{category} evaluation must be an object.")
+        if set(evaluation) != {"score", "evidence_status", "evidence"}:
+            raise ValueError(f"{category} must contain score, evidence_status and evidence.")
+
+        score = evaluation["score"]
+        status = evaluation["evidence_status"]
+        evidence = evaluation["evidence"]
+
+        if status not in ("available", "insufficient"):
+            raise ValueError(f"Invalid evidence_status for {category}.")
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise ValueError(f"Evidence explanation is required for {category}.")
+
+        if status == "available":
+            if isinstance(score, bool) or not isinstance(score, (int, float)):
+                raise ValueError(f"{category} score must be numeric when evidence is available.")
+            if not 0 <= score <= 100:
+                raise ValueError(f"{category} score must be between 0 and 100.")
+        else:
+            # The score is ignored when evidence is insufficient.
+            evaluation["score"] = None
+
+    for field in ("matched_skills", "missing_or_weak_skills"):
+        if not isinstance(data[field], list) or not all(
+            isinstance(item, str) for item in data[field]
+        ):
+            raise ValueError(f"{field} must be a list of strings.")
+
+    for field in ("candidate_location", "relevant_experience", "evidence_based_reasoning"):
+        if not isinstance(data[field], str):
+            raise ValueError(f"{field} must be a string.")
+
+    return data
 
 
-def _result_identity(bucket, key, version_id=None, etag=None):
-    identity = {"bucket": bucket, "key": key, "version_id": version_id or "", "etag": etag or ""}
-    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+WEIGHTS = {
+    "technical_skills": 35,
+    "experience": 20,
+    "education": 15,
+    "projects": 10,
+    "additional_requirements": 10,
+    "location_suitability": 10,
+}
+
+# These are initial business rules. Adjust them with HR after reviewing test results.
+SHORTLIST_THRESHOLD = float(os.getenv("SHORTLIST_THRESHOLD", "70"))
+LOW_MATCH_THRESHOLD = float(os.getenv("LOW_MATCH_THRESHOLD", "45"))
 
 
-def _read_saved_result(result_key, resume_id, bucket, key):
-    try:
-        obj = s3.get_object(Bucket=BUCKET, Key=result_key)
-    except ClientError as exc:
-        code = exc.response.get("Error", {}).get("Code", "")
-        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-        if code in ("404", "NoSuchKey", "NotFound") or status == 404:
-            return None
-        raise
-    body = obj["Body"]
-    try:
-        saved = json.loads(body.read().decode("utf-8"))
-    finally:
-        body.close()
-    if not isinstance(saved, dict) or saved.get("resume_id") != resume_id or saved.get("source_bucket") != bucket or saved.get("source_key") != key or saved.get("status") != "COMPLETED":
-        raise ValueError("Existing screening result failed identity/status validation.")
-    return saved
+def calculate_weighted_score(category_evaluations):
+    """Calculate a normalized score using only categories with sufficient evidence."""
+    weighted_total = 0.0
+    available_weight = 0
+    breakdown = {}
 
+    for category, weight in WEIGHTS.items():
+        evaluation = category_evaluations[category]
+        score = evaluation["score"]
+        status = evaluation["evidence_status"]
+
+        breakdown[category] = {
+            "weight_percent": weight,
+            "score": score,
+            "evidence_status": status,
+            "evidence": evaluation["evidence"],
+            "weighted_contribution": None,
+        }
+
+        if status == "available":
+            contribution = float(score) * weight / 100
+            weighted_total += contribution
+            available_weight += weight
+            breakdown[category]["weighted_contribution"] = round(contribution, 2)
+
+    if available_weight == 0:
+        return None, breakdown, True
+
+    # Normalize against the available weight so missing evidence is not treated as zero.
+    final_score = (weighted_total / available_weight) * 100
+    requires_hr_review = available_weight < 100
+    return round(final_score, 1), breakdown, requires_hr_review
+
+
+def make_recommendation(score, requires_hr_review):
+    """Produce a review recommendation, never an automatic hiring rejection."""
+    if score is None:
+        return "Review manually"
+    if requires_hr_review:
+        return "Review manually"
+    if score >= SHORTLIST_THRESHOLD:
+        return "Shortlist for human review"
+    if score < LOW_MATCH_THRESHOLD:
+        return "Low match for this JD - HR review required"
+    return "Review manually"
+
+
+def to_dynamodb_compatible(value):
+    """Convert Python floats recursively because DynamoDB rejects float values."""
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, dict):
+        return {key: to_dynamodb_compatible(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [to_dynamodb_compatible(item) for item in value]
+    return value
 
 def save_screening_result(resume_id, result_s3_key, output):
     score = output.get("match_score_0_to_100")
+
     item = {
-        "resume_id": resume_id, "resume_s3_key": output["source_key"],
-        "result_s3_key": result_s3_key, "timestamp": output["created_at"],
-        "status": "COMPLETED", "role": output["role"],
+        "resume_id": resume_id,
+        "resume_s3_key": output["source_key"],
+        "result_s3_key": result_s3_key,
+        "timestamp": output["created_at"],
+        "status": "COMPLETED",
+        "role": output["role"],
         "jd_version_number": output.get("jd_version_number"),
         "jd_content_sha256": output.get("jd_content_sha256"),
         "jd_status": output.get("jd_status"),
+        "resume_fingerprint": output.get("resume_fingerprint"),
+        "jd_fingerprint": output.get("jd_fingerprint"),
         "candidate_location": output.get("candidate_location"),
+        "category_evaluations": output.get("category_evaluations", {}),
+        "score_breakdown": output.get("score_breakdown", {}),
+        "requires_hr_review": output.get("requires_hr_review", True),
+        "available_weight_percent": output.get("available_weight_percent"),
         "matched_skills": output.get("matched_skills", []),
-        "missing_or_weak_skills": output.get("missing_or_weak_skills", []),
+        "missing_or_weak_skills": output.get(
+            "missing_or_weak_skills", []
+        ),
         "relevant_experience": output.get("relevant_experience"),
-        "evidence_based_reasoning": output.get("evidence_based_reasoning"),
-        "recommendation": output.get("recommendation"), "model": output.get("model"),
-        "input_tokens": output.get("input_tokens"), "output_tokens": output.get("output_tokens"),
+        "evidence_based_reasoning": output.get(
+            "evidence_based_reasoning"
+        ),
+        "recommendation": output.get("recommendation"),
+        "model": output.get("model"),
+        "input_tokens": output.get("input_tokens"),
+        "output_tokens": output.get("output_tokens"),
     }
+
     if score is not None:
         item["match_score_0_to_100"] = Decimal(str(score))
-    item = {k: v for k, v in item.items() if v is not None}
+
+    item = {key: value for key, value in item.items() if value is not None}
+    item = to_dynamodb_compatible(item)
+    results_table = get_results_table(output["role"])
     results_table.put_item(Item=item)
-    print(json.dumps({"status": "DYNAMODB_SAVED", "resume_id": resume_id}))
 
+    print(json.dumps({
+        "status": "DYNAMODB_SAVED",
+        "resume_id": resume_id,
+        "jd_version_number": output.get("jd_version_number")
+    }))
 
-def _claim(resume_id):
-    now = int(time.time())
-    owner_token = str(uuid.uuid4())
-    try:
-        idempotency_table.put_item(
-            Item={"processing_id": resume_id, "state": "PROCESSING", "owner_token": owner_token, "lease_until": now + LEASE_SECONDS, "updated_at": now},
-            ConditionExpression="attribute_not_exists(processing_id)",
-        )
-        return owner_token
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-            raise
-    try:
-        current = idempotency_table.get_item(Key={"processing_id": resume_id}, ConsistentRead=True).get("Item", {})
-    except Exception:
-        raise
-    if current.get("state") == "COMPLETED":
-        return False
-    if int(current.get("lease_until", 0)) < now:
-        try:
-            idempotency_table.update_item(
-                Key={"processing_id": resume_id},
-                UpdateExpression="SET #s=:processing, owner_token=:owner, lease_until=:lease, updated_at=:now",
-                ConditionExpression="lease_until < :now OR attribute_not_exists(lease_until)",
-                ExpressionAttributeNames={"#s": "state"},
-                ExpressionAttributeValues={":processing": "PROCESSING", ":owner": owner_token, ":lease": now + LEASE_SECONDS, ":now": now},
-            )
-            return owner_token
-        except ClientError as claim_exc:
-            if claim_exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
-                raise RuntimeError("Resume is already being processed; retry later.")
-            raise
-    raise RuntimeError("Resume is already being processed; retry later.")
+def get_results_table(role):
+    role_to_table = {
+        "java_developer_intern": "sys-ai-java-results",
+        "devops_engineer_intern": "sys-ai-devops-results",
+        "ai_tester_intern": "sys-ai-ai-tester-results",
+        "manual_automation_testing_intern": "sys-ai-manual-automation-results",
+        "ui_ux_designer_intern": "sys-ai-ui-ux-results",
+    }
 
-
-def _mark_complete(resume_id, owner_token):
-    idempotency_table.update_item(
-        Key={"processing_id": resume_id},
-        UpdateExpression="SET #s=:completed, updated_at=:now REMOVE lease_until",
-        ConditionExpression="owner_token = :owner",
-        ExpressionAttributeNames={"#s": "state"},
-        ExpressionAttributeValues={":completed": "COMPLETED", ":now": int(time.time()), ":owner": owner_token},
+    safe_role = re.sub(r"[^a-z0-9-]", "-", role.lower()).strip("-")
+    table_name = role_to_table.get(
+        role,
+        f"sys-ai-{safe_role}-results"
     )
 
+    dynamodb = boto3.resource("dynamodb", region_name=REGION)
+    client = dynamodb.meta.client
 
-def _complete_recovered_result(resume_id, result_key, saved):
-    # Reconcile the result table and idempotency state when S3 already has a
-    # validated completed result. This recovery path is intentionally claim-free.
-    save_screening_result(resume_id, result_key, saved)
     try:
-        idempotency_table.update_item(
-            Key={"processing_id": resume_id},
-            UpdateExpression="SET #s=:completed, updated_at=:now REMOVE lease_until",
-            ConditionExpression="#s <> :processing OR attribute_not_exists(owner_token)",
-            ExpressionAttributeNames={"#s": "state"},
-            ExpressionAttributeValues={":completed": "COMPLETED", ":processing": "PROCESSING", ":now": int(time.time())},
+        client.describe_table(TableName=table_name)
+        print(f"Results table already exists: {table_name}")
+
+    except client.exceptions.ResourceNotFoundException:
+        print(f"Creating results table: {table_name}")
+
+        client.create_table(
+            TableName=table_name,
+            AttributeDefinitions=[
+                {"AttributeName": "resume_id", "AttributeType": "S"},
+                {"AttributeName": "status", "AttributeType": "S"},
+                {"AttributeName": "timestamp", "AttributeType": "S"},
+            ],
+            KeySchema=[
+                {"AttributeName": "resume_id", "KeyType": "HASH"}
+            ],
+            BillingMode="PAY_PER_REQUEST",
+            GlobalSecondaryIndexes=[
+                {
+                    "IndexName": "status-timestamp-index",
+                    "KeySchema": [
+                        {"AttributeName": "status", "KeyType": "HASH"},
+                        {"AttributeName": "timestamp", "KeyType": "RANGE"},
+                    ],
+                    "Projection": {"ProjectionType": "ALL"},
+                }
+            ],
         )
-    except ClientError as exc:
-        # Do not overwrite an active worker's claim. Result persistence has
-        # succeeded; the active owner will complete its own claim.
-        if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
-            raise
 
-
-def _release_claim(resume_id, owner_token):
-    try:
-        idempotency_table.update_item(
-            Key={"processing_id": resume_id},
-            UpdateExpression="SET #s=:failed, updated_at=:now REMOVE lease_until",
-            ConditionExpression="owner_token = :owner",
-            ExpressionAttributeNames={"#s": "state"},
-            ExpressionAttributeValues={":failed": "FAILED", ":now": int(time.time()), ":owner": owner_token},
+        client.get_waiter("table_exists").wait(
+            TableName=table_name
         )
-    except Exception as exc:
-        print(json.dumps({"status": "CLAIM_RELEASE_FAILED", "error": str(exc)}))
 
+        print(f"Results table is ready: {table_name}")
 
-def screen_resume(bucket, key, version_id=None, etag=None):
+    return dynamodb.Table(table_name)
+
+def _screen_resume_without_claim(bucket, key):
     if bucket != BUCKET:
         raise ValueError(f"Unexpected source bucket: {bucket}")
-    resume_id = _result_identity(bucket, key, version_id, etag)
-    result_key = f"{RESULT_PREFIX.rstrip('/')}/{resume_id}.json"
 
-    saved = _read_saved_result(result_key, resume_id, bucket, key)
-    if saved:
-        _complete_recovered_result(resume_id, result_key, saved)
-        print(json.dumps({"status": "RECOVERED_EXISTING_RESULT", "result_key": result_key}))
-        return
+    role = detect_role(key)
+    jd = get_approved_jd(role)
 
-    owner_token = _claim(resume_id)
-    if not owner_token:
-        saved = _read_saved_result(result_key, resume_id, bucket, key)
-        if saved:
-            _complete_recovered_result(resume_id, result_key, saved)
-            return
-        raise RuntimeError("Idempotency state is complete but result is unavailable; investigate record.")
+    # Build a result ID from the resume object and approved JD version/content.
+    # This prevents an old result being reused after a resume or JD is updated.
+    head = s3.head_object(Bucket=BUCKET, Key=key)
+    resume_fingerprint = (
+        head.get("VersionId")
+        or head.get("ETag", "").strip('"')
+        or str(head.get("LastModified", ""))
+    )
+    jd_fingerprint = jd.get("content_sha256") or hashlib.sha256(
+        jd["content"].encode("utf-8")
+    ).hexdigest()
+    identity = f"{bucket}/{key}/{resume_fingerprint}/{jd_fingerprint}"
+    result_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    result_key = f"{RESULT_PREFIX.rstrip('/')}/{result_id}.json"
 
+    # Reuse only a complete result for this exact resume object and JD version.
     try:
-        # Claim first so duplicate invocations don't perform JD/API work.
-        role = detect_role(key)
-        jd = get_approved_jd(role)
-        response = s3.get_object(Bucket=bucket, Key=key, **({"VersionId": version_id} if version_id else {}))
+        existing_result = s3.get_object(Bucket=BUCKET, Key=result_key)
         try:
-            raw_bytes = response["Body"].read(MAX_RESUME_BYTES + 1)
+            existing_output = json.loads(
+                existing_result["Body"].read().decode("utf-8")
+            )
         finally:
-            response["Body"].close()
-        if len(raw_bytes) > MAX_RESUME_BYTES:
-            raise ValueError(f"Resume exceeds maximum file size ({MAX_RESUME_BYTES} bytes).")
-        resume_text = extract_text(key, raw_bytes)
-        if not resume_text:
-            raise ValueError("No selectable text extracted; scanned PDFs need OCR.")
+            existing_result["Body"].close()
 
-        prompt = f"""
-You are assisting with evidence-based recruitment screening. Evaluate only work-related evidence against the job description. Do not infer protected or personal characteristics, invent qualifications, or treat missing evidence as proof of absence. Return JSON only with:
-match_score_0_to_100, matched_skills, missing_or_weak_skills, relevant_experience, evidence_based_reasoning, recommendation, candidate_location.
-Choose recommendation exactly from: Shortlist for human review, Review manually, Low match for this JD.
-The score is an AI-generated estimate, not a validated ATS score; all results require human review.
-candidate_location must be extracted only from explicit resume text, no street address, and must not influence score or recommendation. If absent use Not specified in resume.
-Cite specific resume evidence and JD requirements in reasoning.
+        existing_categories = existing_output.get("category_evaluations")
+        existing_breakdown = existing_output.get("score_breakdown")
+        if (
+            isinstance(existing_categories, dict)
+            and set(existing_categories) == set(WEIGHTS)
+            and isinstance(existing_breakdown, dict)
+            and set(existing_breakdown) == set(WEIGHTS)
+        ):
+            save_screening_result(result_id, result_key, existing_output)
+            print(json.dumps({
+                "status": "ALREADY_PROCESSED_AND_DYNAMODB_SYNCED",
+                "result_key": result_key,
+            }))
+            return
+
+        print("Incomplete cached result found; reprocessing with Gemini.")
+
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        if code not in ("404", "NoSuchKey", "NotFound") and status != 404:
+            raise
+
+    response = s3.get_object(Bucket=BUCKET, Key=key)
+    try:
+        raw_bytes = response["Body"].read()
+    finally:
+        response["Body"].close()
+
+    resume_text = extract_text(key, raw_bytes)[:MAX_TEXT_CHARS]
+    if not resume_text.strip():
+        raise ValueError("No selectable text extracted; scanned PDFs need OCR.")
+
+    prompt = f"""
+You are an evidence-based recruitment screening assistant.
+Evaluate this resume only against the job description and use only work-related evidence.
+
+Evaluate each of these six categories independently:
+- technical_skills (weight 35): required languages, frameworks, tools and technical knowledge
+- experience (weight 20): relevant work experience, internships, responsibilities and duration
+- education (weight 15): required degree, qualification and relevant academic background
+- projects (weight 10): relevance, technologies used and demonstrated contribution
+- additional_requirements (weight 10): explicit certifications, domain knowledge and other job requirements
+- location_suitability (weight 10): compatibility with the JD's stated work mode, location constraints,
+  and explicit willingness/availability to relocate where required
+
+For every category return:
+- score: a number from 0 to 100 when there is sufficient resume/JD evidence; otherwise null
+- evidence_status: "available" or "insufficient"
+- evidence: concise explanation referencing resume evidence and the relevant JD requirement
+
+If evidence_status is "insufficient", score must be null.
+Do not treat missing resume information as proof that the candidate lacks a skill.
+If the JD does not state a location or work-mode requirement, mark location_suitability as insufficient.
+Do not penalize someone merely for living in another city when remote work is permitted.
+Never infer protected or personal characteristics, age, gender, religion, caste, disability,
+marital status, or other non-job-related traits.
+Do not invent qualifications or experience.
+Do not calculate an overall score or recommendation; Python will do that.
+Return valid JSON only with exactly the fields in the response schema.
+
+Extract candidate_location only from explicit resume text. Never infer it from phone numbers,
+schools, employers or other clues. Do not return a street address. If absent, use
+"Not specified in resume".
 
 JOB DESCRIPTION:
 {jd["content"]}
@@ -364,88 +643,215 @@ JOB DESCRIPTION:
 RESUME TEXT:
 {resume_text}
 """.strip()
-        client = get_gemini_client()
-        schema = {
-            "type": "object", "properties": {
-                "candidate_location": {"type": "string"},
-                "match_score_0_to_100": {"type": "number", "minimum": 0, "maximum": 100},
-                "matched_skills": {"type": "array", "items": {"type": "string"}},
-                "missing_or_weak_skills": {"type": "array", "items": {"type": "string"}},
-                "relevant_experience": {"type": "string"},
-                "evidence_based_reasoning": {"type": "string"},
-                "recommendation": {"type": "string", "enum": ["Shortlist for human review", "Review manually", "Low match for this JD"]},
+
+    client = get_gemini_client()
+    response_schema = {
+        "type": "object",
+        "properties": {
+            "candidate_location": {"type": "string"},
+            "category_evaluations": {
+                "type": "object",
+                "properties": {
+                    category: {
+                        "type": "object",
+                        "properties": {
+                            "score": {"type": "number", "nullable": True},
+                            "evidence_status": {
+                                "type": "string",
+                                "enum": ["available", "insufficient"],
+                            },
+                            "evidence": {"type": "string"},
+                        },
+                        "required": ["score", "evidence_status", "evidence"],
+                    }
+                    for category in WEIGHTS
+                },
+                "required": list(WEIGHTS.keys()),
             },
-            "required": ["candidate_location", "match_score_0_to_100", "matched_skills", "missing_or_weak_skills", "relevant_experience", "evidence_based_reasoning", "recommendation"],
-            "additionalProperties": False,
-        }
-        model_response = None
-        for attempt in range(RETRY_ATTEMPTS):
-            try:
-                model_response = client.models.generate_content(model=MODEL, contents=prompt, config={"response_mime_type": "application/json", "response_json_schema": schema})
-                break
-            except Exception as exc:
-                # Retry only SDK/API errors identified by structured status codes.
-                if not _is_transient_gemini_error(exc) or attempt == RETRY_ATTEMPTS - 1:
-                    raise
-                time.sleep(min(2 ** attempt, 8))
-        if not getattr(model_response, "text", None):
-            raise ValueError("Gemini returned an empty response.")
-        result = parse_response(model_response.text)
-        usage = getattr(model_response, "usage_metadata", None)
-        output = {
-            "status": "COMPLETED", "resume_id": resume_id, "source_bucket": bucket, "source_key": key,
-            "role": role, "jd_version_number": int(jd["version_number"]) if jd.get("version_number") is not None else None,
-            "jd_content_sha256": jd.get("content_sha256"), "jd_status": jd.get("status"),
-            "candidate_location": result["candidate_location"],
-            "match_score_0_to_100": round(float(result["match_score_0_to_100"]), 1),
-            "matched_skills": result["matched_skills"], "missing_or_weak_skills": result["missing_or_weak_skills"],
-            "relevant_experience": result["relevant_experience"], "evidence_based_reasoning": result["evidence_based_reasoning"],
-            "recommendation": result["recommendation"], "model": MODEL,
-            "input_tokens": getattr(usage, "prompt_token_count", None) if usage else None,
-            "output_tokens": getattr(usage, "candidates_token_count", None) if usage else None,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        s3.put_object(Bucket=BUCKET, Key=result_key, Body=json.dumps(output, ensure_ascii=False).encode("utf-8"), ContentType="application/json")
-        save_screening_result(resume_id, result_key, output)
-        _mark_complete(resume_id, owner_token)
-        print(json.dumps({"status": "SUCCESS", "source_key": key, "result_key": result_key, "score": output["match_score_0_to_100"]}))
-    except Exception:
-        _release_claim(resume_id, owner_token)
-        raise
+            "matched_skills": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "missing_or_weak_skills": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "relevant_experience": {"type": "string"},
+            "evidence_based_reasoning": {"type": "string"},
+        },
+        "required": [
+            "candidate_location",
+            "category_evaluations",
+            "matched_skills",
+            "missing_or_weak_skills",
+            "relevant_experience",
+            "evidence_based_reasoning",
+        ],
+        "additionalProperties": False,
+    }
+
+    model_response = client.models.generate_content(
+        model=MODEL,
+        contents=prompt,
+        config={
+            "response_mime_type": "application/json",
+            "response_json_schema": response_schema,
+        },
+    )
+    if not getattr(model_response, "text", None):
+        raise ValueError("Gemini returned an empty response.")
+
+    result = parse_response(model_response.text)
+    usage = getattr(model_response, "usage_metadata", None)
+
+    final_score, score_breakdown, requires_hr_review = calculate_weighted_score(
+        result["category_evaluations"]
+    )
+    recommendation = make_recommendation(final_score, requires_hr_review)
+
+    if set(result["category_evaluations"]) != set(WEIGHTS):
+        raise ValueError("Cannot save result: Gemini evaluation is missing one or more categories.")
+    if set(score_breakdown) != set(WEIGHTS):
+        raise ValueError("Cannot save result: score breakdown is missing one or more categories.")
+
+    output = {
+        "status": "SUCCESS",
+        "source_bucket": bucket,
+        "source_key": key,
+        "role": role,
+        "jd_version_number": (
+            int(jd["version_number"])
+            if jd.get("version_number") is not None
+            else None
+        ),
+        "jd_content_sha256": jd.get("content_sha256"),
+        "jd_status": jd.get("status"),
+        "resume_fingerprint": resume_fingerprint,
+        "jd_fingerprint": jd_fingerprint,
+        "candidate_location": result["candidate_location"],
+        "category_evaluations": result["category_evaluations"],
+        "score_breakdown": score_breakdown,
+        "available_weight_percent": sum(
+            WEIGHTS[name]
+            for name, evaluation in result["category_evaluations"].items()
+            if evaluation["evidence_status"] == "available"
+        ),
+        "match_score_0_to_100": final_score,
+        "requires_hr_review": requires_hr_review,
+        "matched_skills": result["matched_skills"],
+        "missing_or_weak_skills": result["missing_or_weak_skills"],
+        "relevant_experience": result["relevant_experience"],
+        "evidence_based_reasoning": result["evidence_based_reasoning"],
+        "recommendation": recommendation,
+        "model": MODEL,
+        "input_tokens": getattr(usage, "prompt_token_count", None) if usage else None,
+        "output_tokens": getattr(usage, "candidates_token_count", None) if usage else None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    s3.put_object(
+        Bucket=BUCKET,
+        Key=result_key,
+        Body=json.dumps(output, ensure_ascii=False).encode("utf-8"),
+        ContentType="application/json",
+    )
+    save_screening_result(result_id, result_key, output)
+
+    print(json.dumps({
+        "status": "SUCCESS",
+        "source_key": key,
+        "result_key": result_key,
+        "match_score_0_to_100": output["match_score_0_to_100"],
+        "category_names": list(output["category_evaluations"].keys()),
+        "available_weight_percent": output["available_weight_percent"],
+        "requires_hr_review": output["requires_hr_review"],
+        "recommendation": output["recommendation"],
+    }))
 
 
 def lambda_handler(event, context):
     failures = []
+
     for record in event.get("Records", []):
         message_id = record.get("messageId")
-        failed = False
         try:
             body = json.loads(record["body"])
             s3_records = body.get("Records", [])
             if not s3_records:
-                print(json.dumps({"status": "IGNORED_MESSAGE", "message_id": message_id, "event": body.get("Event")}))
+                status = (
+                    "IGNORED_S3_TEST_EVENT"
+                    if body.get("Event") == "s3:TestEvent"
+                    else "IGNORED_UNSUPPORTED_SQS_MESSAGE"
+                )
+                print(json.dumps({
+                    "status": status,
+                    "message_id": message_id,
+                    "event": body.get("Event"),
+                    "body_keys": list(body.keys()),
+                }))
+                # This message cannot become a valid S3 event by retrying.
                 continue
-            # Isolate each embedded S3 event. Continue processing later records
-            # even if one fails; the SQS message is retried as a whole and
-            # successful records are protected by idempotency.
+
             for s3_record in s3_records:
-                try:
-                    if not s3_record.get("eventName", "").startswith("ObjectCreated:"):
-                        continue
-                    s3_info = s3_record["s3"]
-                    bucket = s3_info["bucket"]["name"]
-                    obj = s3_info["object"]
-                    key = urllib.parse.unquote_plus(obj["key"])
-                    if key.startswith(RESULT_PREFIX):
-                        continue
-                    screen_resume(bucket, key, obj.get("versionId"), obj.get("eTag"))
-                except Exception as exc:
-                    failed = True
-                    print(json.dumps({"status": "S3_RECORD_FAILED", "message_id": message_id, "error_type": type(exc).__name__, "error": str(exc), "traceback": traceback.format_exc(limit=8)}))
-            if failed and message_id:
-                failures.append({"itemIdentifier": message_id})
+                if not s3_record.get("eventName", "").startswith("ObjectCreated:"):
+                    continue
+                bucket = s3_record["s3"]["bucket"]["name"]
+                key = urllib.parse.unquote_plus(
+                    s3_record["s3"]["object"]["key"]
+                )
+                if key.startswith(RESULT_PREFIX):
+                    continue
+                screen_resume(bucket, key)
+
         except Exception as exc:
-            print(json.dumps({"status": "FAILED", "message_id": message_id, "error_type": type(exc).__name__, "error": str(exc), "traceback": traceback.format_exc(limit=8)}))
+            print(json.dumps({
+                "status": "FAILED",
+                "message_id": message_id,
+                "error_type": type(exc).__name__,
+                "error": str(exc),
+                "traceback": traceback.format_exc(limit=8),
+            }))
             if message_id:
                 failures.append({"itemIdentifier": message_id})
+
     return {"batchItemFailures": failures}
+
+
+def screen_resume(bucket, key):
+    if bucket != BUCKET:
+        raise ValueError(f"Unexpected source bucket: {bucket}")
+
+    role = detect_role(key)
+    jd = get_approved_jd(role)
+
+    head = s3.head_object(Bucket=BUCKET, Key=key)
+
+    resume_fingerprint = (
+        head.get("VersionId")
+        or head.get("ETag", "").strip('"')
+        or str(head.get("LastModified", ""))
+    )
+
+    jd_fingerprint = jd.get("content_sha256") or hashlib.sha256(
+        jd["content"].encode("utf-8")
+    ).hexdigest()
+
+    identity = f"{bucket}/{key}/{resume_fingerprint}/{jd_fingerprint}"
+    processing_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    result_key = f"{RESULT_PREFIX.rstrip('/')}/{processing_id}.json"
+    owner_token = uuid.uuid4().hex
+
+    claimed = claim_processing(processing_id, owner_token)
+
+    if not claimed:
+        print("SKIPPING ALREADY COMPLETED RESUME:", key)
+        return
+
+    try:
+        _screen_resume_without_claim(bucket, key)
+        complete_processing(processing_id, owner_token, result_key)
+
+    except Exception:
+        release_processing(processing_id, owner_token)
+        raise
