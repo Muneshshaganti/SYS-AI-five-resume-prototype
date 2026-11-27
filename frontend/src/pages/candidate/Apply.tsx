@@ -18,6 +18,8 @@ export default function Apply() {
 
   const [jobs, setJobs] = useState<JobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState(queryJobId);
+  const [jobsLoading, setJobsLoading] = useState(true);
+  const [jobsError, setJobsError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const [firstName, setFirstName] = useState('');
@@ -34,13 +36,18 @@ export default function Apply() {
 
   useEffect(() => {
     const fetchJobs = async () => {
+      setJobsLoading(true);
+      setJobsError('');
       try {
         const res = await api.get('/jobs');
         const availableJobs = Array.isArray(res.data) ? res.data : res.data?.jobs || res.data?.items || [];
         setJobs(availableJobs);
-        setSelectedJobId((current) => current || availableJobs[0]?.id || '');
+        setSelectedJobId((current) => availableJobs.some((job: JobOption) => String(job.id) === String(current)) ? String(current) : String(availableJobs[0]?.id || ''));
       } catch (err) {
         console.warn("Could not fetch jobs list:", err);
+        setJobsError('Job openings could not be loaded. Please try again later.');
+      } finally {
+        setJobsLoading(false);
       }
     };
     fetchJobs();
@@ -137,7 +144,7 @@ export default function Apply() {
             </div>
           )}
 
-          {jobs.length === 0 && <div className="alert alert-amber mt-12"><span className="alert-icon">⚠️</span><span>No active job openings are available from the API. You cannot submit an application until a job is published.</span></div>}
+          {jobsLoading ? <div className="text-sm text-slate mt-12">Loading job openings…</div> : jobs.length === 0 && <div className="alert alert-amber mt-12"><span className="alert-icon">⚠️</span><span>{jobsError || 'No active job openings are available. You cannot submit an application until a job is published.'}</span></div>}
 
           <div className="form-grid" style={{marginTop: '10px'}}>
             <div className="field">
@@ -201,7 +208,7 @@ export default function Apply() {
             <span>Before production use, the organization must provide an approved privacy notice, retention policy and consent-recording process. The submission sends an identity-verification consent field; the API must persist that consent.</span>
           </div>
 
-          <button type="submit" disabled={loading || jobs.length === 0 || !identityConsent} className="btn btn-primary w-full mt-16" style={{justifyContent: 'center', padding: '12px'}}>
+          <button type="submit" disabled={loading || jobsLoading || jobs.length === 0 || !identityConsent} className="btn btn-primary w-full mt-16" style={{justifyContent: 'center', padding: '12px'}}>
             {loading ? 'Submitting...' : 'Submit Application →'}
           </button>
         </form>
