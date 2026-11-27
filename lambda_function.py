@@ -179,7 +179,7 @@ def _claim(resume_id):
     owner_token = str(uuid.uuid4())
     try:
         idempotency_table.put_item(
-            Item={"resume_id": resume_id, "state": "PROCESSING", "owner_token": owner_token, "lease_until": now + LEASE_SECONDS, "updated_at": now},
+            Item={"processing_id": resume_id, "state": "PROCESSING", "owner_token": owner_token, "lease_until": now + LEASE_SECONDS, "updated_at": now},
             ConditionExpression="attribute_not_exists(resume_id)",
         )
         return owner_token
@@ -187,7 +187,7 @@ def _claim(resume_id):
         if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
             raise
     try:
-        current = idempotency_table.get_item(Key={"resume_id": resume_id}, ConsistentRead=True).get("Item", {})
+        current = idempotency_table.get_item(Key={"processing_id": resume_id}, ConsistentRead=True).get("Item", {})
     except Exception:
         raise
     if current.get("state") == "COMPLETED":
@@ -195,7 +195,7 @@ def _claim(resume_id):
     if int(current.get("lease_until", 0)) < now:
         try:
             idempotency_table.update_item(
-                Key={"resume_id": resume_id},
+                Key={"processing_id": resume_id},
                 UpdateExpression="SET #s=:processing, owner_token=:owner, lease_until=:lease, updated_at=:now",
                 ConditionExpression="lease_until < :now OR attribute_not_exists(lease_until)",
                 ExpressionAttributeNames={"#s": "state"},
@@ -211,7 +211,7 @@ def _claim(resume_id):
 
 def _mark_complete(resume_id, owner_token):
     idempotency_table.update_item(
-        Key={"resume_id": resume_id},
+        Key={"processing_id": resume_id},
         UpdateExpression="SET #s=:completed, updated_at=:now REMOVE lease_until",
         ConditionExpression="owner_token = :owner",
         ExpressionAttributeNames={"#s": "state"},
@@ -225,7 +225,7 @@ def _complete_recovered_result(resume_id, result_key, saved):
     save_screening_result(resume_id, result_key, saved)
     try:
         idempotency_table.update_item(
-            Key={"resume_id": resume_id},
+            Key={"processing_id": resume_id},
             UpdateExpression="SET #s=:completed, updated_at=:now REMOVE lease_until",
             ConditionExpression="#s <> :processing OR attribute_not_exists(owner_token)",
             ExpressionAttributeNames={"#s": "state"},
@@ -241,7 +241,7 @@ def _complete_recovered_result(resume_id, result_key, saved):
 def _release_claim(resume_id, owner_token):
     try:
         idempotency_table.update_item(
-            Key={"resume_id": resume_id},
+            Key={"processing_id": resume_id},
             UpdateExpression="SET #s=:failed, updated_at=:now REMOVE lease_until",
             ConditionExpression="owner_token = :owner",
             ExpressionAttributeNames={"#s": "state"},
