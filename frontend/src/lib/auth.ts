@@ -20,7 +20,7 @@ interface AuthState {
 export const useAuth = create<AuthState>((set) => ({
   user: null,
   isAuthenticated: !!localStorage.getItem('access_token'),
-  isLoading: false,
+  isLoading: !!localStorage.getItem('access_token'),
   login: (token, userData) => {
     localStorage.setItem('access_token', token);
     localStorage.setItem('user_role', userData.role);
