@@ -31,6 +31,12 @@ class TestRoleDetection(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(lambda_function.detect_role(key), expected)
 
+    def test_camel_case_filename_fallback(self):
+        self.assertEqual(
+            lambda_function.detect_role("resume/JavaBackendEngineer.pdf"),
+            "java_developer_intern",
+        )
+
     def test_whitespace_normalization(self):
         self.assertEqual(lambda_function.detect_role("Java   Resumes/a.pdf"), "java_developer_intern")
 

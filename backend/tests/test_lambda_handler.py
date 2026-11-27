@@ -36,6 +36,28 @@ def s3_event(key, event_name="ObjectCreated:Put"):
 
 
 class TestLambdaHandler(unittest.TestCase):
+    def test_retries_structured_transient_http_status(self):
+        error = RuntimeError("temporary API failure")
+        error.status_code = 503
+        self.assertTrue(lambda_function._is_transient_gemini_error(error))
+
+    def test_retries_transient_api_status_name(self):
+        error = RuntimeError("temporary API failure")
+        error.status = "UNAVAILABLE"
+        self.assertTrue(lambda_function._is_transient_gemini_error(error))
+
+    def test_retries_transport_timeout(self):
+        self.assertTrue(
+            lambda_function._is_transient_gemini_error(TimeoutError("timed out"))
+        )
+
+    def test_does_not_retry_based_only_on_message_text(self):
+        self.assertFalse(
+            lambda_function._is_transient_gemini_error(
+                RuntimeError("HTTP 503 mentioned in unrelated validation text")
+            )
+        )
+
     def test_parse_plain_json(self):
         payload = {"match_score_0_to_100": 75, "matched_skills": ["Python"], "missing_or_weak_skills": [], "relevant_experience": "Relevant experience", "evidence_based_reasoning": "Evidence", "recommendation": "Review manually"}
         self.assertEqual(lambda_function.parse_response(json.dumps(payload))["match_score_0_to_100"], 75)

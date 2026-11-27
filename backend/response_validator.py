@@ -1,5 +1,12 @@
+import math
 from typing import Any
 
+
+ALLOWED_RECOMMENDATIONS = {
+    "Shortlist for human review",
+    "Review manually",
+    "Low match for this JD",
+}
 
 REQUIRED_FIELDS = {
     "match_score_0_to_100",
@@ -37,6 +44,9 @@ def validate_screening_result(data: Any) -> dict[str, Any]:
     if isinstance(score, bool) or not isinstance(score, (int, float)):
         raise ValueError("Match score must be a number between 0 and 100.")
 
+    if not math.isfinite(score):
+        raise ValueError("Match score must be a finite number.")
+
     if not 0 <= score <= 100:
         raise ValueError("Match score must be between 0 and 100.")
 
@@ -54,5 +64,10 @@ def validate_screening_result(data: Any) -> dict[str, Any]:
     ):
         if not isinstance(data[field], str) or not data[field].strip():
             raise ValueError(f"{field} must be a non-empty string.")
+
+    if data["recommendation"] not in ALLOWED_RECOMMENDATIONS:
+        raise ValueError(
+            "recommendation must be one of the supported screening outcomes."
+        )
 
     return data
