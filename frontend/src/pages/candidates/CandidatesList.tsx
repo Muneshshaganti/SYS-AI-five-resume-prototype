@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 
 interface CandidateProfile {
   id: string | number;
+  applicationId: string;
   name: string;
   email: string;
   phone: string;
@@ -21,7 +22,7 @@ interface CandidateProfile {
   cat: 'Strong' | 'Good' | 'Moderate' | 'Low';
   hasScore: boolean;
   hasBreakdown: boolean;
-  status: 'Applied' | 'Screened' | 'Invited' | 'Completed' | 'Shortlisted' | 'Rejected';
+  status: string;
   matchedSkills: string[];
   missingSkills: string[];
   aiRationale: string;
@@ -58,13 +59,8 @@ export default function CandidatesList() {
           const hasScore = rawScore !== null && rawScore !== undefined && Number.isFinite(parsedScore);
           const score = hasScore ? Math.max(0, Math.min(100, Math.round(parsedScore))) : 0;
           const rawStatus = String(candidate.status || candidate.application_status || 'APPLIED').toUpperCase();
-          const mappedStatus: CandidateProfile['status'] =
-            rawStatus.includes('REJECT') ? 'Rejected'
-            : rawStatus.includes('SELECT') || rawStatus.includes('SHORTLIST') ? 'Shortlisted'
-            : rawStatus.includes('INVIT') ? 'Invited'
-            : rawStatus.includes('COMPLETE') || rawStatus.includes('EVALUAT') ? 'Completed'
-            : 'Applied';
-          const toSkillNames = (items: any[]) => items
+          const mappedStatus = rawStatus;
+          const toSkillNames = (items: any) => (Array.isArray(items) ? items : [])
             .map((item) => typeof item === 'string' ? item : item?.name)
             .filter((item): item is string => Boolean(item));
           const matchedSkills = toSkillNames(candidate.matched_skills || candidate.ats_score?.matched_skills || []);
@@ -72,6 +68,7 @@ export default function CandidatesList() {
           const scoreBreakdown = candidate.score_breakdown || candidate.ats_score?.breakdown || {};
           return {
             id: candidate.id,
+            applicationId: String(candidate.application_id || candidate.applications?.[0]?.id || ''),
             name: candidate.full_name || candidate.name || 'Unnamed candidate',
             email: candidate.email || '—',
             phone: candidate.phone || '—',
@@ -152,7 +149,11 @@ export default function CandidatesList() {
 
   const handleUpdateStatus = async (cand: CandidateProfile, newStatus: 'Rejected') => {
     try {
-      await api.post(`/candidates/applications/${encodeURIComponent(String(cand.id))}/decision`, {
+      if (!cand.applicationId) {
+        toast.error('This candidate has no application ID. The decision API requires an application ID.');
+        return;
+      }
+      await api.post(`/candidates/applications/${encodeURIComponent(cand.applicationId)}/decision`, {
         decision: 'REJECTED',
         reason: 'Rejected by HR from the candidate profile review.',
       });
@@ -221,7 +222,7 @@ export default function CandidatesList() {
             {candidates.filter(c => c.hasScore && c.cat === 'Strong').length}
           </div>
           <div className="lbl">Strong Match (80–100)</div>
-          <div className="delta up">Top Recommended</div>
+          <div className="delta up">High ATS score band</div>
         </div>
         <div className="card card-pad stripe-gold" style={{ cursor: 'pointer' }} onClick={() => setActiveFilter(activeFilter === 'good' ? 'all' : 'good')}>
           <div className="val mono" style={{ fontSize: '22px' }}>
@@ -237,7 +238,7 @@ export default function CandidatesList() {
         </div>
         <div className="card card-pad stripe-red">
           <div className="val mono" style={{ fontSize: '22px' }}>{candidates.filter(c => c.hasScore && c.cat === 'Low').length}</div>
-          <div className="lbl">Low / Disqualified</div>
+          <div className="lbl">Low ATS Match</div>
         </div>
       </div>
 
@@ -474,7 +475,6 @@ export default function CandidatesList() {
         <table>
           <thead>
             <tr>
-              <th><input type="checkbox" className="checkbox" /></th>
               <th>Candidate</th>
               <th>ATS Score</th>
               <th>Skills</th>
@@ -503,9 +503,6 @@ export default function CandidatesList() {
                 style={{ cursor: 'pointer' }}
                 onClick={() => setSelectedCandidate(c)}
               >
-                <td onClick={e => e.stopPropagation()}>
-                  <input type="checkbox" className="checkbox" />
-                </td>
                 <td>
                   <div className="name-cell">
                     <div className="mini-avatar">
@@ -583,13 +580,9 @@ export default function CandidatesList() {
       </div>
 
       <div className="flex justify-between mt-12 text-sm text-slate">
-        <span>Showing {filteredCandidates.length} of {candidates.length} candidates</span>
+        <span>Showing {filteredCandidates.length} of {candidates.length} returned candidates. Server-side pagination is not available yet.</span>
         <div className="flex gap-8">
-          <button className="btn btn-outline btn-sm" disabled>← Prev</button>
-          <span style={{ padding: '5px 12px', background: '#fff', border: '1px solid var(--hairline)', borderRadius: '6px', fontSize: '12px' }}>
-            1 / 1
-          </span>
-          <button className="btn btn-outline btn-sm" disabled>Next →</button>
+
         </div>
       </div>
 
@@ -625,31 +618,7 @@ export default function CandidatesList() {
                     <span>·</span>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       📍
-                      <select
-                        value={selectedCandidate.loc}
-                        onChange={(e) => {
-                          const updatedLoc = e.target.value;
-                          const updated = { ...selectedCandidate, loc: updatedLoc };
-                          setSelectedCandidate(updated);
-                          setCandidates(prev => prev.map(c => c.id === selectedCandidate.id ? updated : c));
-                          toast.success(`Assigned ${selectedCandidate.name} to ${updatedLoc}`);
-                        }}
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          border: '1px solid var(--hairline-strong)',
-                          borderRadius: '4px',
-                          padding: '2px 6px',
-                          background: '#fff',
-                          color: 'var(--navy)',
-                          cursor: 'pointer'
-                        }}
-                        title="Change candidate location"
-                      >
-                        {uniqueLocations.map(loc => (
-                          <option key={loc} value={loc}>{loc}</option>
-                        ))}
-                      </select>
+                      <span>{selectedCandidate.loc}</span>
                     </span>
                   </div>
                 </div>
@@ -838,6 +807,7 @@ export default function CandidatesList() {
             <div style={{ padding: '16px 24px', borderTop: '1px solid var(--hairline)', background: 'var(--paper)', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
               <button
                 className="btn btn-outline btn-sm"
+                disabled={!selectedCandidate.applicationId}
                 onClick={() => handleUpdateStatus(selectedCandidate, 'Rejected')}
               >
                 Reject Candidate
