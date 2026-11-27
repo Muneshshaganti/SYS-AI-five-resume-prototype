@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
 
@@ -47,9 +47,9 @@ export default function ProctoringReview() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  useEffect(() => { void loadEvents(); }, []);
+  useEffect(() => { void loadEvents(); }, [loadEvents]);
 
   const reviewEvent = async (event: EventRecord, status: 'CONFIRMED' | 'DISMISSED') => {
     if (event.id === undefined || event.id === null || !String(event.id).trim()) {
