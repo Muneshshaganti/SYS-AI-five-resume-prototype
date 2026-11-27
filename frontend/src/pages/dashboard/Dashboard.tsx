@@ -1,130 +1,194 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
-import { legacyHelpers } from '../../lib/legacy-html';
+
+interface CandidateRecord {
+  id: string;
+  full_name?: string;
+  status?: string;
+  ats_score?: number | { total_score?: number };
+  applications?: Array<{ ats_score?: { total_score?: number }; status?: string }>;
+}
+
+interface JobRecord {
+  id: string;
+  title?: string;
+  department?: string;
+  location?: string;
+  status?: string;
+  applicant_count?: number;
+  applications_count?: number;
+}
+
+const asRows = <T,>(payload: any, key: string): T[] => {
+  if (Array.isArray(payload)) return payload as T[];
+  if (Array.isArray(payload?.[key])) return payload[key] as T[];
+  if (Array.isArray(payload?.items)) return payload.items as T[];
+  return [];
+};
+
+const scoreOf = (candidate: CandidateRecord): number | null => {
+  const raw = typeof candidate.ats_score === 'number'
+    ? candidate.ats_score
+    : candidate.ats_score?.total_score ?? candidate.applications?.[0]?.ats_score?.total_score;
+  const parsed = Number(raw);
+  return raw !== null && raw !== undefined && Number.isFinite(parsed) ? parsed : null;
+};
+
+const statusOf = (candidate: CandidateRecord) =>
+  String(candidate.status || candidate.applications?.[0]?.status || 'APPLIED').toUpperCase();
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
-
-  // Real Data states
-  const [loading, setLoading] = useState(true);
-  const [stats] = useState({
-    totalApplicants: 4012,
-    atsScreened: 3400,
-    strongMatch: 486,
-    assessmentSent: 50,
-    examsCompleted: 37,
-    recommended: 14,
-  });
-  const [activeJobs, setActiveJobs] = useState<any[]>([]);
+  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
+  const [jobsLoaded, setJobsLoaded] = useState(false);
+  const [candidatesLoaded, setCandidatesLoaded] = useState(false);
+  const [jobsError, setJobsError] = useState('');
+  const [candidatesError, setCandidatesError] = useState('');
 
   useEffect(() => {
-    // Fetch data from real backend endpoint
-    const fetchData = async () => {
-      try {
-        const response = await api.get('/jobs');
-        setActiveJobs(response.data.jobs || []);
-      } catch (err) {
-        console.error('Failed to fetch dashboard data', err);
-      } finally {
-        setLoading(false);
+    let active = true;
+    const load = async () => {
+      const [jobsResult, candidatesResult] = await Promise.allSettled([
+        api.get('/jobs'),
+        api.get('/candidates'),
+      ]);
+
+      if (!active) return;
+
+      if (jobsResult.status === 'fulfilled') {
+        setJobs(asRows<JobRecord>(jobsResult.value.data, 'jobs'));
+      } else {
+        console.error('Failed to load dashboard jobs', jobsResult.reason);
+        setJobsError('Job metrics are unavailable because the jobs API could not be reached.');
       }
+      setJobsLoaded(true);
+
+      if (candidatesResult.status === 'fulfilled') {
+        setCandidates(asRows<CandidateRecord>(candidatesResult.value.data, 'candidates'));
+      } else {
+        console.error('Failed to load dashboard candidates', candidatesResult.reason);
+        setCandidatesError('Candidate metrics are unavailable because the candidates API could not be reached.');
+      }
+      setCandidatesLoaded(true);
     };
 
-    fetchData();
+    void load();
+    return () => { active = false; };
   }, []);
+
+  const metrics = useMemo(() => {
+    const scores = candidates.map(scoreOf).filter((score): score is number => score !== null);
+    const statuses = candidates.map(statusOf);
+    const openJobs = jobs.filter((job) => ['OPEN', 'ACTIVE', 'PUBLISHED'].includes(String(job.status || '').toUpperCase()));
+    return {
+      totalApplicants: candidates.length,
+      scored: scores.length,
+      strongMatches: scores.filter((score) => score >= 80).length,
+      shortlisted: statuses.filter((status) => status.includes('SHORTLIST') || status.includes('SELECT')).length,
+      rejected: statuses.filter((status) => status.includes('REJECT')).length,
+      openJobs: openJobs.length,
+    };
+  }, [jobs, candidates]);
 
   const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
 
-  // Use the extracted legacy HTML helpers to maintain 100% fidelity without rewriting the complex SVG graphs yet.
-  // We can dynamically inject real data where possible.
+  const kpis = [
+    { label: 'Candidate Records', value: candidatesLoaded ? metrics.totalApplicants.toLocaleString() : '—', detail: 'From recruitment API', tone: 'stripe-indigo' },
+    { label: 'Open Jobs', value: jobsLoaded ? metrics.openJobs.toLocaleString() : '—', detail: 'Active / published roles', tone: 'stripe-green' },
+    { label: 'ATS Scored', value: candidatesLoaded ? metrics.scored.toLocaleString() : '—', detail: 'Candidates with a score', tone: 'stripe-gold' },
+    { label: 'Strong Matches', value: candidatesLoaded ? metrics.strongMatches.toLocaleString() : '—', detail: 'Score ≥ 80', tone: 'stripe-green' },
+    { label: 'Shortlisted', value: candidatesLoaded ? metrics.shortlisted.toLocaleString() : '—', detail: 'Based on candidate status', tone: 'stripe-indigo' },
+    { label: 'Rejected', value: candidatesLoaded ? metrics.rejected.toLocaleString() : '—', detail: 'Based on candidate status', tone: 'stripe-red' },
+  ];
 
   return (
     <div className="w-full">
       <div className="page-header">
         <div>
-          <h1>Good morning, {user?.full_name?.split(' ')[0] || 'User'} 👋</h1>
-          <div className="sub">Here's your hiring overview — {today}</div>
+          <h1>Welcome, {user?.full_name?.split(' ')[0] || 'HR Team'} 👋</h1>
+          <div className="sub">Recruitment overview · {today}</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={() => navigate('/analytics')}>📊 Analytics</button>
+          <button className="btn btn-outline" onClick={() => navigate('/analytics')}>Analytics</button>
           <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>+ Create Job</button>
         </div>
       </div>
 
+      {(jobsError || candidatesError) && (
+        <div className="alert alert-amber mb-20" role="alert">
+          <span className="alert-icon">⚠️</span>
+          <span>{[jobsError, candidatesError].filter(Boolean).join(' ')}</span>
+        </div>
+      )}
+
       <div className="kpi-grid">
-        <div dangerouslySetInnerHTML={{ __html: legacyHelpers.kpi(stats.totalApplicants.toLocaleString(), 'Total Applicants', '+8% vs last month', 'up') }} />
-        <div dangerouslySetInnerHTML={{ __html: legacyHelpers.kpi(stats.atsScreened.toLocaleString(), 'ATS Screened', '85% processed', 'up') }} />
-        <div dangerouslySetInnerHTML={{ __html: legacyHelpers.kpi(stats.strongMatch.toLocaleString(), 'Strong Match', 'Score ≥ 80', 'up') }} />
-        <div dangerouslySetInnerHTML={{ __html: legacyHelpers.kpi(stats.assessmentSent.toLocaleString(), 'Assessment Sent', 'Invitations dispatched', '') }} />
-        <div dangerouslySetInnerHTML={{ __html: legacyHelpers.kpi(stats.examsCompleted.toLocaleString(), 'Exams Completed', '74% completion rate', 'up') }} />
-        <div dangerouslySetInnerHTML={{ __html: legacyHelpers.kpi(stats.recommended.toLocaleString(), 'Recommended', 'AI + HR final list', 'up') }} />
+        {kpis.map((kpi) => (
+          <div key={kpi.label} className={`card card-pad ${kpi.tone}`}>
+            <div className="val mono" style={{fontSize: '22px'}}>{kpi.value}</div>
+            <div className="lbl">{kpi.label}</div>
+            <div className="text-xs text-slate mt-6">{kpi.detail}</div>
+          </div>
+        ))}
       </div>
 
       <div className="grid-2 mb-20">
         <div className="card card-pad">
-          <div className="section-title">Recruitment Pipeline <span className="hint">All active jobs</span></div>
-          <div dangerouslySetInnerHTML={{ __html: legacyHelpers.pipeRow('Applied', stats.totalApplicants.toLocaleString(), 100, 'var(--indigo)') }} />
-          <div dangerouslySetInnerHTML={{ __html: legacyHelpers.pipeRow('ATS Screened', stats.atsScreened.toLocaleString(), 85, 'var(--indigo)') }} />
-          <div dangerouslySetInnerHTML={{ __html: legacyHelpers.pipeRow('Strong + Good Match', '1,120', 28, 'var(--gold)') }} />
-          <div dangerouslySetInnerHTML={{ __html: legacyHelpers.pipeRow('Assessment Invited', stats.assessmentSent.toLocaleString(), 1.2, 'var(--amber)') }} />
-          <div dangerouslySetInnerHTML={{ __html: legacyHelpers.pipeRow('Exams Completed', stats.examsCompleted.toLocaleString(), 0.9, 'var(--green)') }} />
-          <div dangerouslySetInnerHTML={{ __html: legacyHelpers.pipeRow('Final Recommended', stats.recommended.toLocaleString(), 0.3, 'var(--green)') }} />
+          <div className="section-title">Recruitment Pipeline</div>
+          {[
+            ['Applied / Candidate Records', candidatesLoaded ? metrics.totalApplicants : null],
+            ['ATS Scored', candidatesLoaded ? metrics.scored : null],
+            ['Strong Matches', candidatesLoaded ? metrics.strongMatches : null],
+            ['Shortlisted', candidatesLoaded ? metrics.shortlisted : null],
+            ['Rejected', candidatesLoaded ? metrics.rejected : null],
+          ].map(([label, value]) => (
+            <div key={String(label)} className="check-row flex justify-between items-center">
+              <span className="text-sm">{label}</span>
+              <b className="mono">{value === null ? '—' : Number(value).toLocaleString()}</b>
+            </div>
+          ))}
+          <p className="text-xs text-slate mt-12">Stage counts are derived from the candidate API status field. Invitation and exam completion counts require their own backend reporting endpoints.</p>
         </div>
-        <div className="card card-pad">
-          <div className="section-title">ATS Score Distribution</div>
-          <div className="vbars" dangerouslySetInnerHTML={{ __html:
-            legacyHelpers.vbar('0–20','12',6) +
-            legacyHelpers.vbar('21–40','58',22) +
-            legacyHelpers.vbar('41–60','410',55) +
-            legacyHelpers.vbar('61–80','1,240',85) +
-            legacyHelpers.vbar('81–100', stats.strongMatch.toLocaleString(),100)
-          }} />
-          <div className="flex justify-between mt-8 text-xs text-slate"><span>Score Range</span><span>Candidates</span></div>
-        </div>
-      </div>
 
-      <div className="grid-3">
         <div className="card card-pad">
-          <div className="section-title">Candidates by Location</div>
-          <div dangerouslySetInnerHTML={{ __html:
-            legacyHelpers.hbar('Hyderabad','1,240',100) +
-            legacyHelpers.hbar('Bengaluru','980',79) +
-            legacyHelpers.hbar('Pune','610',49) +
-            legacyHelpers.hbar('Remote','1,182',95)
-          }} />
-        </div>
-        <div className="card card-pad">
-          <div className="section-title">Top Skills Detected</div>
-          <div dangerouslySetInnerHTML={{ __html:
-            legacyHelpers.hbar('SQL','2,410',100) +
-            legacyHelpers.hbar('Python','1,890',78) +
-            legacyHelpers.hbar('Power BI','1,120',46) +
-            legacyHelpers.hbar('Stakeholder Mgmt','980',41)
-          }} />
-        </div>
-        <div className="card card-pad">
-          <div className="section-title">Active Jobs</div>
-
-          {loading ? (
-            <div className="text-xs text-slate mt-6">Loading jobs...</div>
-          ) : activeJobs.length === 0 ? (
-            <div className="text-xs text-slate mt-6">No active jobs found.</div>
+          <div className="section-title">Job Openings</div>
+          {!jobsLoaded ? (
+            <div className="text-sm text-slate">Loading jobs…</div>
+          ) : jobs.length === 0 ? (
+            <div className="text-sm text-slate">No job records returned by the API.</div>
           ) : (
-            activeJobs.slice(0, 4).map((job, idx) => (
-              <div key={job.id || idx} className="check-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px', borderBottom: '1px solid var(--hairline)' }}>
+            jobs.slice(0, 6).map((job) => (
+              <div key={job.id} className="check-row flex justify-between items-center gap-12">
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: '13px', cursor: 'pointer' }} onClick={() => navigate('/jobs/new')}>{job.title}</div>
-                  <div className="text-xs text-slate mt-6" style={{ marginTop: '4px' }}>{job.department} • {job.location}</div>
+                  <b className="text-sm">{job.title || 'Untitled role'}</b>
+                  <div className="text-xs text-slate mt-6">{[job.department, job.location].filter(Boolean).join(' · ') || 'Job details not provided'}</div>
                 </div>
-                <span className="badge badge-indigo">{job.status || 'Active'}</span>
+                <span className="badge badge-indigo">{job.status || 'Unknown'}</span>
               </div>
             ))
           )}
+          <button className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('/jobs')}>View All Jobs →</button>
+        </div>
+      </div>
 
-          <button className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('/jobs/new')}>+ Post New Job →</button>
+      <div className="card card-pad">
+        <div className="section-title">Operational Checks</div>
+        <div className="grid-3">
+          <div>
+            <b className="text-sm">Resume processing</b>
+            <p className="text-xs text-slate mt-6">The S3 → SQS → Lambda screening worker is monitored in AWS. Queue health is not yet exposed in this UI.</p>
+          </div>
+          <div>
+            <b className="text-sm">Assessment delivery</b>
+            <p className="text-xs text-slate mt-6">Invitation delivery and exam completion metrics need a reporting API before they can be shown here.</p>
+          </div>
+          <div>
+            <b className="text-sm">Human review</b>
+            <p className="text-xs text-slate mt-6">AI scores are decision support. HR must review supporting evidence before a hiring decision.</p>
+          </div>
         </div>
       </div>
     </div>
