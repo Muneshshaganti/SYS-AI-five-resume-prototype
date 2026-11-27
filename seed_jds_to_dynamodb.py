@@ -48,7 +48,7 @@ for role, path in JDS.items():
     })
 
 print(f"Target table: {TABLE_NAME} ({REGION})")
-print(f"AWS profile: {os.getenv(\"AWS_PROFILE\", \"default credential chain\")}")
+print("AWS profile: " + (os.getenv("AWS_PROFILE") or "default credential chain"))
 print(f"Validated {len(items)} non-empty JD files.")
 print("Roles in this seed run: " + ", ".join(sorted(JDS)))
 
