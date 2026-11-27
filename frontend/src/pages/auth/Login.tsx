@@ -4,8 +4,8 @@ import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
 
 export default function Login() {
-  const [email, setEmail] = useState('admin@sysai.com');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
@@ -24,13 +24,14 @@ export default function Login() {
       });
 
       const { access_token, user } = response.data;
-
-      // Defaulting role to HR_ADMIN if user object not attached to login response
-      login(access_token, user || { id: '1', email, full_name: 'Admin', role: 'HR_ADMIN' });
+      if (!access_token || !user?.id || !user?.role) {
+        throw new Error('The login API must return an access token and a user profile with an ID and role.');
+      }
+      login(access_token, user);
 
       navigate('/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Login failed. Please check your credentials.');
+      setError(err.response?.data?.detail || err.message || 'Login failed. Please check your credentials.');
     } finally {
       setLoading(false);
     }
@@ -97,7 +98,7 @@ export default function Login() {
           </button>
         </form>
 
-        <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--hairline, #e2e8f0)', textAlign: 'center' }}>
+        {import.meta.env.DEV && <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--hairline, #e2e8f0)', textAlign: 'center' }}>
           <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.8px', color: '#64748b', fontWeight: 600, marginBottom: '12px' }}>
             Instant Test Mode (No Docker / Backend Required)
           </div>
@@ -132,7 +133,7 @@ export default function Login() {
             <button
               type="button"
               onClick={() => {
-                navigate('/candidate-view/apply');
+                navigate('/candidate-view');
               }}
               style={{
                 width: '100%',
