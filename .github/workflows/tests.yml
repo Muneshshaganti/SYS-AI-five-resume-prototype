@@ -4,9 +4,19 @@ on:
   pull_request:
     branches:
       - main
+    paths:
+      - "lambda_function.py"
+      - "backend/**"
   push:
     branches:
       - main
+    paths:
+      - "lambda_function.py"
+      - "backend/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   python-tests:
