@@ -6,7 +6,7 @@ import traceback
 import urllib.parse
 import time
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO
 
@@ -28,7 +28,9 @@ RESULT_PREFIX = os.getenv("RESULT_PREFIX", "screening-results/")
 MAX_TEXT_CHARS = int(os.getenv("MAX_TEXT_CHARS", "30000"))
 MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "100"))
 MAX_RESUME_BYTES = int(os.getenv("MAX_RESUME_BYTES", str(10 * 1024 * 1024)))
-LEASE_SECONDS = int(os.getenv("PROCESSING_LEASE_SECONDS", "900"))
+# Lambda functions can run for up to 900 seconds. Keep the default lease longer
+# than that maximum so a healthy invocation cannot be reclaimed mid-processing.
+LEASE_SECONDS = int(os.getenv("PROCESSING_LEASE_SECONDS", "1800"))
 RETRY_ATTEMPTS = int(os.getenv("GEMINI_RETRY_ATTEMPTS", "3"))
 
 s3 = boto3.client("s3", region_name=REGION)
@@ -88,6 +90,44 @@ def get_gemini_client():
     except json.JSONDecodeError:
         api_key = secret
     return genai.Client(api_key=api_key)
+
+def _is_transient_gemini_error(exc):
+    """Return True only for retryable API/transport status codes.
+
+    The Google GenAI SDK exposes HTTP codes and API status names on its API
+    exceptions. Avoid parsing exception-message text because messages are
+    unstable and can contain unrelated numbers.
+    """
+    transient_http_codes = {408, 429, 500, 502, 503, 504}
+    transient_api_statuses = {
+        "DEADLINE_EXCEEDED",
+        "INTERNAL",
+        "RESOURCE_EXHAUSTED",
+        "SERVICE_UNAVAILABLE",
+        "UNAVAILABLE",
+    }
+
+    values = [
+        getattr(exc, "code", None),
+        getattr(exc, "status_code", None),
+        getattr(exc, "status", None),
+    ]
+    response = getattr(exc, "response", None)
+    if response is not None:
+        values.append(getattr(response, "status_code", None))
+
+    for value in values:
+        if value is None:
+            continue
+        try:
+            if int(value) in transient_http_codes:
+                return True
+        except (TypeError, ValueError):
+            pass
+        normalized = str(value).strip().upper().replace(" ", "_")
+        if normalized in transient_api_statuses:
+            return True
+    return False
 
 
 def extract_text(filename, raw_bytes):
@@ -320,10 +360,8 @@ RESUME TEXT:
                 model_response = client.models.generate_content(model=MODEL, contents=prompt, config={"response_mime_type": "application/json", "response_json_schema": schema})
                 break
             except Exception as exc:
-                # Retry transient failures only; avoid retrying client/configuration errors.
-                text = str(exc).lower()
-                transient = any(token in text for token in ("429", "503", "502", "504", "resource_exhausted", "temporarily", "timeout"))
-                if not transient or attempt == RETRY_ATTEMPTS - 1:
+                # Retry only SDK/API errors identified by structured status codes.
+                if not _is_transient_gemini_error(exc) or attempt == RETRY_ATTEMPTS - 1:
                     raise
                 time.sleep(min(2 ** attempt, 8))
         if not getattr(model_response, "text", None):
