@@ -180,7 +180,7 @@ def _claim(resume_id):
     try:
         idempotency_table.put_item(
             Item={"processing_id": resume_id, "state": "PROCESSING", "owner_token": owner_token, "lease_until": now + LEASE_SECONDS, "updated_at": now},
-            ConditionExpression="attribute_not_exists(resume_id)",
+            ConditionExpression="attribute_not_exists(processing_id)",
         )
         return owner_token
     except ClientError as exc:
