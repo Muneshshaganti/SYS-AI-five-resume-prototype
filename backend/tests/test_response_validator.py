@@ -55,6 +55,20 @@ class TestResponseValidator(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be a number"):
             validate_screening_result(result)
 
+    def test_rejects_non_finite_scores(self):
+        for score in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(score=score):
+                result = valid_result()
+                result["match_score_0_to_100"] = score
+                with self.assertRaisesRegex(ValueError, "finite number"):
+                    validate_screening_result(result)
+
+    def test_rejects_unsupported_recommendation(self):
+        result = valid_result()
+        result["recommendation"] = "Hire immediately"
+        with self.assertRaisesRegex(ValueError, "supported screening outcomes"):
+            validate_screening_result(result)
+
     def test_rejects_non_array_skills(self):
         result = valid_result()
         result["matched_skills"] = "Python"
