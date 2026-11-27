@@ -19,236 +19,93 @@ interface CandidateProfile {
   cert: string;
   years: string;
   cat: 'Strong' | 'Good' | 'Moderate' | 'Low';
+  hasScore: boolean;
   status: 'Screened' | 'Invited' | 'Completed' | 'Shortlisted' | 'Rejected';
   matchedSkills: string[];
   missingSkills: string[];
   aiRationale: string;
 }
 
-const DEFAULT_CANDIDATES: CandidateProfile[] = [
-  {
-    id: 1,
-    name: 'Jaswanth Varma',
-    email: 'jaswanth.varma@sysintelli.com',
-    phone: '+91 98491 22345',
-    score: 94,
-    skills: 96,
-    exp: 92,
-    edu: 94,
-    proj: 92,
-    certScore: 100,
-    loc: 'Hyderabad',
-    cert: 'CBAP',
-    years: '5.8 yrs',
-    cat: 'Strong',
-    status: 'Invited',
-    matchedSkills: ['SQL & Data Modeling', 'Power BI & Tableau', 'BRD & FRD Specifications', 'Agile / Scrum Delivery', 'Stakeholder Management', 'Enterprise Data Pipelines'],
-    missingSkills: ['Kafka Streaming (Optional)'],
-    aiRationale: 'Exceptional Senior Business Analyst with 5.8 years across fintech analytics. Verified CBAP credential. Demonstrates top-tier SQL query optimization and structured BRD authorship.'
-  },
-  {
-    id: 2,
-    name: 'Harika Rao',
-    email: 'harika.rao@sysintelli.com',
-    phone: '+91 97012 33456',
-    score: 91,
-    skills: 94,
-    exp: 88,
-    edu: 92,
-    proj: 90,
-    certScore: 90,
-    loc: 'Bengaluru',
-    cert: 'ECBA',
-    years: '5.2 yrs',
-    cat: 'Strong',
-    status: 'Invited',
-    matchedSkills: ['Business Process Modeling', 'Jira / Confluence', 'UAT Coordination', 'Data Warehousing', 'Gap Analysis', 'SQL Querying'],
-    missingSkills: ['Python for Data Analysis'],
-    aiRationale: 'Solid 5.2-year history in SaaS product environments. Led cross-functional sprint deliveries, requirement workshops, and UAT sign-offs. High domain competence.'
-  },
-  {
-    id: 3,
-    name: 'Priya Sharma',
-    email: 'priya.sharma@sysintelli.com',
-    phone: '+91 99890 44567',
-    score: 87,
-    skills: 89,
-    exp: 86,
-    edu: 90,
-    proj: 85,
-    certScore: 95,
-    loc: 'Hyderabad',
-    cert: 'CBAP',
-    years: '6.1 yrs',
-    cat: 'Strong',
-    status: 'Invited',
-    matchedSkills: ['Enterprise Architecture Alignment', 'Risk Matrix Modeling', 'Vendor Governance', 'SQL / PostgreSQL', 'Power BI DAX'],
-    missingSkills: ['Cloud Infrastructure Basics'],
-    aiRationale: 'Deep domain expertise in financial risk modeling and reporting architectures. Proven track record leading executive consensus and data governance.'
-  },
-  {
-    id: 4,
-    name: 'Venkat Raman',
-    email: 'venkat.raman@sysintelli.com',
-    phone: '+91 98480 55678',
-    score: 84,
-    skills: 86,
-    exp: 82,
-    edu: 85,
-    proj: 84,
-    certScore: 90,
-    loc: 'Bengaluru',
-    cert: 'PMP',
-    years: '4.9 yrs',
-    cat: 'Strong',
-    status: 'Screened',
-    matchedSkills: ['Sprint Roadmapping', 'Client Presentations', 'SQL Data Extraction', 'Agile Ceremonies', 'Change Management'],
-    missingSkills: ['Advanced Power BI DAX'],
-    aiRationale: 'Certified PMP with 4.9 years delivering enterprise analytics software. Strong stakeholder leadership and structured sprint backlog management.'
-  },
-  {
-    id: 5,
-    name: 'Sandeep Kumar',
-    email: 'sandeep.kumar@sysintelli.com',
-    phone: '+91 98661 66789',
-    score: 78,
-    skills: 79,
-    exp: 76,
-    edu: 80,
-    proj: 78,
-    certScore: 75,
-    loc: 'Hyderabad',
-    cert: 'Six Sigma Green Belt',
-    years: '4.2 yrs',
-    cat: 'Good',
-    status: 'Screened',
-    matchedSkills: ['Process Optimization', 'Six Sigma DMAIC', 'Root Cause Analysis', 'User Acceptance Testing', 'Excel Advanced Modeling'],
-    missingSkills: ['SQL Database Joins', 'Cloud Data Marts'],
-    aiRationale: 'Strong operational analysis and process optimization foundation. Solid Six Sigma acumen with strong potential for data analytics upskilling.'
-  },
-  {
-    id: 6,
-    name: 'Ananya Reddy',
-    email: 'ananya.reddy@sysintelli.com',
-    phone: '+91 94401 77890',
-    score: 89,
-    skills: 91,
-    exp: 87,
-    edu: 90,
-    proj: 88,
-    certScore: 90,
-    loc: 'Hyderabad',
-    cert: 'CBAP',
-    years: '5.0 yrs',
-    cat: 'Strong',
-    status: 'Invited',
-    matchedSkills: ['Requirements Elicitation', 'SQL Analysis', 'Tableau Dashboards', 'Stakeholder Mapping'],
-    missingSkills: ['Python Scripting'],
-    aiRationale: 'Experienced consultant with 5 years in BFSI operations and business intelligence. Strong documentation and analytical problem solving.'
-  },
-  {
-    id: 7,
-    name: 'Karthik Raju',
-    email: 'karthik.raju@sysintelli.com',
-    phone: '+91 98850 88901',
-    score: 75,
-    skills: 77,
-    exp: 74,
-    edu: 80,
-    proj: 75,
-    certScore: 70,
-    loc: 'Visakhapatnam',
-    cert: 'PMI-PBA',
-    years: '4.5 yrs',
-    cat: 'Good',
-    status: 'Screened',
-    matchedSkills: ['Business Needs Assessment', 'Traceability Matrix', 'User Stories', 'SQL Basics'],
-    missingSkills: ['Data Warehousing ETL'],
-    aiRationale: 'Strong business analysis lifecycle discipline. Sound grasp of requirements traceability and agile team collaboration.'
-  },
-  {
-    id: 8,
-    name: 'Divya Teja',
-    email: 'divya.teja@sysintelli.com',
-    phone: '+91 97003 99012',
-    score: 82,
-    skills: 84,
-    exp: 80,
-    edu: 85,
-    proj: 82,
-    certScore: 85,
-    loc: 'Remote',
-    cert: 'CSM',
-    years: '4.0 yrs',
-    cat: 'Good',
-    status: 'Screened',
-    matchedSkills: ['Agile User Stories', 'Scrum Ceremony Facilitation', 'Business Flow Modeling', 'Jira / Confluence', 'SQL Reporting'],
-    missingSkills: ['Advanced Data Warehousing'],
-    aiRationale: 'Certified Scrum Master with 4.0 years bridging sprint development with business requirements. Outstanding backlog prioritization and cross-functional communication.'
-  }
-];
+const DEFAULT_CANDIDATES: CandidateProfile[] = [];
 
 export default function CandidatesList() {
   const navigate = useNavigate();
-  const [candidates, setCandidates] = useState<CandidateProfile[]>(DEFAULT_CANDIDATES);
+  const [candidates, setCandidates] = useState<CandidateProfile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [selectedCandidate, setSelectedCandidate] = useState<CandidateProfile | null>(null);
   const [activeFilter, setActiveFilter] = useState<'all' | 'strong' | 'good' | 'score80'>('all');
   const [selectedLocation, setSelectedLocation] = useState<string>('all');
-  const [customLocations, setCustomLocations] = useState<string[]>(['Pune', 'Chennai', 'Mumbai', 'Delhi-NCR']);
+  const [customLocations, setCustomLocations] = useState<string[]>([]);
   const [showAddLocationModal, setShowAddLocationModal] = useState(false);
   const [newLocationInput, setNewLocationInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
+    let active = true;
     const fetchCandidates = async () => {
+      setLoading(true);
+      setLoadError('');
       try {
         const response = await api.get('/candidates');
-        if (response.data && response.data.length > 0) {
-          const mapped: CandidateProfile[] = response.data.map((c: any, idx: number) => {
-            const fallback = DEFAULT_CANDIDATES[idx % DEFAULT_CANDIDATES.length];
-            const score = c.ats_score || c.applications?.[0]?.ats_score?.total_score || fallback.score;
-
-            // Map the status nicely
-            let mappedStatus = fallback.status;
-            if (c.status) {
-              if (c.status.includes('SCREEN')) mappedStatus = 'Screened';
-              else if (c.status.includes('SELECT') || c.status.includes('SHORTLIST')) mappedStatus = 'Shortlisted';
-              else if (c.status.includes('REJECT')) mappedStatus = 'Rejected';
-              else if (c.status.includes('EVALUATED') || c.status.includes('COMPLETED')) mappedStatus = 'Completed';
-              else mappedStatus = 'Invited';
-            }
-
-            return {
-              id: c.id,
-              name: c.full_name || c.name || fallback.name,
-              email: c.email || fallback.email,
-              phone: c.phone || fallback.phone,
-              score: Math.round(score),
-              skills: fallback.skills,
-              exp: fallback.exp,
-              edu: fallback.edu,
-              proj: fallback.proj,
-              certScore: fallback.certScore,
-              loc: c.location || fallback.loc,
-              cert: fallback.cert,
-              years: fallback.years,
-              cat: score >= 80 ? 'Strong' : score >= 60 ? 'Good' : 'Moderate',
-              status: mappedStatus,
-              matchedSkills: fallback.matchedSkills,
-              missingSkills: fallback.missingSkills,
-              aiRationale: fallback.aiRationale
-            };
-          });
-          setCandidates(mapped);
-        } else {
-          setCandidates(DEFAULT_CANDIDATES);
+        const rows = Array.isArray(response.data)
+          ? response.data
+          : response.data?.candidates || response.data?.items || [];
+        const mapped: CandidateProfile[] = rows.map((candidate: any) => {
+          const rawScore = typeof candidate.ats_score === 'number'
+            ? candidate.ats_score
+            : candidate.ats_score?.total_score ?? candidate.applications?.[0]?.ats_score?.total_score;
+          const parsedScore = Number(rawScore);
+          const hasScore = rawScore !== null && rawScore !== undefined && Number.isFinite(parsedScore);
+          const score = hasScore ? Math.max(0, Math.min(100, Math.round(parsedScore))) : 0;
+          const rawStatus = String(candidate.status || candidate.application_status || 'APPLIED').toUpperCase();
+          const mappedStatus: CandidateProfile['status'] =
+            rawStatus.includes('REJECT') ? 'Rejected'
+            : rawStatus.includes('SELECT') || rawStatus.includes('SHORTLIST') ? 'Shortlisted'
+            : rawStatus.includes('INVIT') ? 'Invited'
+            : rawStatus.includes('COMPLETE') || rawStatus.includes('EVALUAT') ? 'Completed'
+            : 'Screened';
+          const toSkillNames = (items: any[]) => items
+            .map((item) => typeof item === 'string' ? item : item?.name)
+            .filter((item): item is string => Boolean(item));
+          const matchedSkills = toSkillNames(candidate.matched_skills || candidate.ats_score?.matched_skills || []);
+          const missingSkills = toSkillNames(candidate.missing_skills || candidate.ats_score?.missing_skills || []);
+          const scoreBreakdown = candidate.score_breakdown || candidate.ats_score?.breakdown || {};
+          return {
+            id: candidate.id,
+            name: candidate.full_name || candidate.name || 'Unnamed candidate',
+            email: candidate.email || '—',
+            phone: candidate.phone || '—',
+            score,
+            hasScore,
+            skills: Number(scoreBreakdown.skills ?? candidate.skills_score ?? 0),
+            exp: Number(scoreBreakdown.experience ?? candidate.experience_score ?? 0),
+            edu: Number(scoreBreakdown.education ?? candidate.education_score ?? 0),
+            proj: Number(scoreBreakdown.projects ?? candidate.project_score ?? 0),
+            certScore: Number(scoreBreakdown.certifications ?? candidate.certification_score ?? 0),
+            loc: candidate.location || 'Not provided',
+            cert: candidate.certification || candidate.certifications?.[0]?.name || '—',
+            years: candidate.experience_years != null ? `${candidate.experience_years} yrs` : 'Not provided',
+            cat: !hasScore ? 'Low' : score >= 80 ? 'Strong' : score >= 60 ? 'Good' : score >= 40 ? 'Moderate' : 'Low',
+            status: mappedStatus,
+            matchedSkills,
+            missingSkills,
+            aiRationale: candidate.ai_rationale || candidate.screening_explanation || 'Screening explanation is not available yet.',
+          };
+        });
+        if (active) setCandidates(mapped);
+      } catch (error) {
+        console.error('Failed to load candidates', error);
+        if (active) {
+          setCandidates([]);
+          setLoadError('Candidate records could not be loaded. Check the API connection and try again.');
         }
-      } catch (err) {
-        console.warn('Backend candidates unavailable, using enriched default candidates', err);
-        setCandidates(DEFAULT_CANDIDATES);
+      } finally {
+        if (active) setLoading(false);
       }
     };
-    fetchCandidates();
+    void fetchCandidates();
+    return () => { active = false; };
   }, []);
 
   const uniqueLocations = Array.from(
@@ -274,13 +131,13 @@ export default function CandidatesList() {
     const query = searchQuery.toLowerCase();
     const matchesSearch = c.name.toLowerCase().includes(query) ||
                           c.loc.toLowerCase().includes(query) ||
-                          c.cert.toLowerCase().includes(query) ||
+                          (c.cert || '').toLowerCase().includes(query) ||
                           c.matchedSkills.some(s => s.toLowerCase().includes(query));
     if (!matchesSearch) return false;
 
-    if (activeFilter === 'strong' && c.cat !== 'Strong') return false;
-    if (activeFilter === 'good' && c.cat !== 'Good') return false;
-    if (activeFilter === 'score80' && c.score < 80) return false;
+    if (activeFilter === 'strong' && (!c.hasScore || c.cat !== 'Strong')) return false;
+    if (activeFilter === 'good' && (!c.hasScore || c.cat !== 'Good')) return false;
+    if (activeFilter === 'score80' && (!c.hasScore || c.score < 80)) return false;
 
     if (selectedLocation !== 'all' && c.loc.toLowerCase() !== selectedLocation.toLowerCase()) {
       return false;
@@ -290,19 +147,26 @@ export default function CandidatesList() {
   });
 
   const handleSendInvite = (cand: CandidateProfile) => {
-    setCandidates(prev => prev.map(c => c.id === cand.id ? { ...c, status: 'Invited' } : c));
-    if (selectedCandidate?.id === cand.id) {
-      setSelectedCandidate({ ...selectedCandidate, status: 'Invited' });
-    }
-    toast.success(`Assessment invitation sent to ${cand.name} (${cand.email})!`);
+    navigate(`/invitations?candidateId=${encodeURIComponent(String(cand.id))}`);
   };
 
-  const handleUpdateStatus = (cand: CandidateProfile, newStatus: any) => {
-    setCandidates(prev => prev.map(c => c.id === cand.id ? { ...c, status: newStatus } : c));
-    if (selectedCandidate?.id === cand.id) {
-      setSelectedCandidate({ ...selectedCandidate, status: newStatus });
+  const handleUpdateStatus = async (cand: CandidateProfile, newStatus: 'Rejected') => {
+    try {
+      await api.post(`/candidates/applications/${encodeURIComponent(String(cand.id))}/decision`, {
+        decision: 'REJECTED',
+        reason: 'Rejected by HR from the candidate profile review.',
+      });
+      setCandidates((previous) => previous.map((candidate) =>
+        candidate.id === cand.id ? { ...candidate, status: newStatus } : candidate,
+      ));
+      if (selectedCandidate?.id === cand.id) {
+        setSelectedCandidate({ ...selectedCandidate, status: newStatus });
+      }
+      toast.success(`Candidate ${cand.name} marked as rejected.`);
+    } catch (error: any) {
+      console.error('Failed to save candidate decision', error);
+      toast.error(error?.response?.data?.detail || 'Decision was not saved. Please retry.');
     }
-    toast.success(`Candidate ${cand.name} marked as ${newStatus}!`);
   };
 
   return (
@@ -310,8 +174,8 @@ export default function CandidatesList() {
       {/* Page Header */}
       <div className="page-header">
         <div>
-          <h1>Candidates — Senior Business Analyst</h1>
-          <div className="sub">{candidates.length} applications · AI Scored, Ranked & Verified</div>
+          <h1>Candidate Pipeline</h1>
+          <div className="sub">{candidates.length} candidate records returned by the recruitment API. Scores and evidence are shown only when supplied by the backend.</div>
         </div>
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={() => toast.success('Candidate CSV export generated!')}>
@@ -322,6 +186,9 @@ export default function CandidatesList() {
           </button>
         </div>
       </div>
+
+      {loadError && <div className="alert alert-amber mb-20" role="alert"><span className="alert-icon">⚠️</span><span>{loadError}</span></div>}
+      {loading && <div className="text-sm text-slate mb-12" role="status">Loading candidate records…</div>}
 
       {/* KPI Cards */}
       <div className="grid-4 mb-20">
@@ -349,6 +216,8 @@ export default function CandidatesList() {
           <div className="lbl">Low / Disqualified</div>
         </div>
       </div>
+
+      {!loading && candidates.length === 0 && !loadError && <div className="card card-pad mb-16 text-center"><b>No candidate records yet</b><p className="text-sm text-slate mt-6">Candidate applications will appear here after the recruitment API receives them.</p></div>}
 
       {/* Primary Filter Bar */}
       <div className="filters-bar" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
