@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import Webcam from 'react-webcam';
 import Editor from '@monaco-editor/react';
@@ -18,6 +18,7 @@ export default function ExamInterface() {
   const [examData, setExamData] = useState<any>(null);
 
   const webcamRef = useRef<Webcam>(null);
+  const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
 
   // Fetch Exam Attempt
   useEffect(() => {
@@ -27,7 +28,7 @@ export default function ExamInterface() {
         setAttemptId(res.data.attempt_id);
         setTimeLeft(res.data.time_remaining || 3600);
         setExamData(res.data);
-      } catch (err: any) {
+      } catch {
         toast.error("Failed to start exam. Invalid or expired token.");
         navigate('/');
       } finally {
@@ -63,7 +64,7 @@ export default function ExamInterface() {
     if (timeLeft > 0 && !examComplete) {
       timerId = setTimeout(() => setTimeLeft(timeLeft - 1), 1000);
     } else if (timeLeft === 0 && !examComplete) {
-      handleSubmit();
+      handleSubmitRef.current();
     }
     return () => {
       if (timerId) clearTimeout(timerId);
@@ -90,10 +91,11 @@ export default function ExamInterface() {
       await api.post(`/exam/${attemptId}/submit`);
       toast.success("Exam submitted successfully", { id: toastId });
       setExamComplete(true);
-    } catch (err: any) {
+    } catch {
       toast.error("Failed to submit exam");
     }
   };
+  handleSubmitRef.current = handleSubmit;
 
   if (loading) {
     return (

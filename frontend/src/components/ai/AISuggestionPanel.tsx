@@ -63,7 +63,7 @@ export default function AISuggestionPanel({
         await new Promise((r) => setTimeout(r, 1400));
         setOutput(mockOutputs[activeTab]);
       }
-    } catch (e) {
+    } catch {
       setOutput(`Error: Failed to generate ${activeTab}.`);
     }
     setLoading(false);

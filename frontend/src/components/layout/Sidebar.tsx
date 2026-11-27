@@ -4,10 +4,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
   LayoutDashboard,
-  FileText,
-  ScanSearch,
-  Zap,
-  LayoutTemplate,
   Settings,
   LogOut,
   ChevronLeft,

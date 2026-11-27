@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import Webcam from 'react-webcam'
 import { Mic, MicOff, PhoneOff, Bot, Activity } from 'lucide-react'
@@ -13,6 +13,15 @@ export default function CandidateInterview() {
   const [messages, setMessages] = useState<{sender: string, text: string}[]>([])
   const [currentText, setCurrentText] = useState("Connecting to AI...")
   const wsRef = useRef<WebSocket | null>(null)
+  const currentTextRef = useRef(currentText)
+
+  useEffect(() => {
+    currentTextRef.current = currentText
+  }, [currentText])
+
+  const handleEnd = useCallback(() => {
+    navigate('/')
+  }, [navigate])
 
   // Timer
   useEffect(() => {
@@ -27,7 +36,7 @@ export default function CandidateInterview() {
       })
     }, 1000)
     return () => clearInterval(timerId)
-  }, [navigate])
+  }, [handleEnd])
 
   // WebSocket Connection
   useEffect(() => {
@@ -49,7 +58,7 @@ export default function CandidateInterview() {
         setCurrentText(prev => (prev === 'Connecting to AI...' || prev === 'AI is thinking...') ? data.text : prev + data.text)
       } else if (data.type === 'message_end') {
         setIsSpeaking(false)
-        setMessages(prev => [...prev, { sender: 'AI', text: currentText }])
+        setMessages(prev => [...prev, { sender: 'AI', text: currentTextRef.current }])
       }
     }
 
@@ -77,9 +86,6 @@ export default function CandidateInterview() {
     return `${m}:${s}`
   }
 
-  const handleEnd = () => {
-    navigate('/')
-  }
 
   return (
     <div className="h-screen flex flex-col bg-[#07070e] text-white overflow-hidden font-sans">

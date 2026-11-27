@@ -191,7 +191,7 @@ export default function ATSAnalyzer() {
       })
       setIsAnalyzing(false)
       toast.success('ATS Scan complete! Check your scorecard.')
-    } catch (e) {
+    } catch {
       clearInterval(interval)
       setIsAnalyzing(false)
       toast.error('Failed to run ATS Analysis.')

@@ -31,16 +31,12 @@ export default function HRInterviews() {
   const [notes, setNotes] = useState('');
   const [showScheduleModal, setShowScheduleModal] = useState(false);
 
-  // Dynamic Candidates
-  const [dynamicCandidates, setDynamicCandidates] = useState<any[]>([]);
-
   useEffect(() => {
     const fetchCandidates = async () => {
       try {
         const res = await api.get('/candidates');
         if (res.data && res.data.length > 0) {
           // We will show all candidates who applied, not just 'Interview' status, to avoid blocking manual overrides.
-          setDynamicCandidates(res.data);
           if (res.data[0]) {
             setCandidate(`${res.data[0].full_name} (Score: ${res.data[0].ats_score || 0})`);
           }

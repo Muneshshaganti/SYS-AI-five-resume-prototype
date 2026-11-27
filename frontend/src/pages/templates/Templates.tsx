@@ -341,7 +341,7 @@ const PreviewModalContent: React.FC<PreviewModalProps> = ({ template, onUse }) =
       const res = await axios.get(`${API_BASE}/export/123e4567-e89b-12d3-a456-426614174000/pdf?template=${template.backendName}`)
       downloadBase64File(res.data.data.content_base64, res.data.data.filename, 'application/pdf')
       toast.success('PDF Exported!', { id: 'pdf-export' })
-    } catch (e) {
+    } catch {
       toast.error('Failed to export PDF', { id: 'pdf-export' })
     }
   }
@@ -352,7 +352,7 @@ const PreviewModalContent: React.FC<PreviewModalProps> = ({ template, onUse }) =
       const res = await axios.get(`${API_BASE}/export/123e4567-e89b-12d3-a456-426614174000/docx?template=${template.backendName}`)
       downloadBase64File(res.data.data.content_base64, res.data.data.filename, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
       toast.success('DOCX Exported!', { id: 'docx-export' })
-    } catch (e) {
+    } catch {
       toast.error('Failed to export DOCX', { id: 'docx-export' })
     }
   }

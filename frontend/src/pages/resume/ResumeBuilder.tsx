@@ -231,7 +231,7 @@ export default function ResumeBuilder() {
         })))
       }
       toast.success("Imported successfully!", { id: 'linkedin-import' })
-    } catch (e) {
+    } catch {
       toast.error("Failed to import LinkedIn profile.", { id: 'linkedin-import' })
     }
   }, [])
@@ -273,7 +273,7 @@ export default function ResumeBuilder() {
       const res = await axios.post(`${API_BASE}/export/preview/pdf?template=${selectedTemplate}`, payload)
       downloadBase64File(res.data.data.content_base64, res.data.data.filename, 'application/pdf')
       toast.success('PDF Exported!', { id: 'pdf-export' })
-    } catch (e) {
+    } catch {
       toast.error('Failed to export PDF', { id: 'pdf-export' })
     }
   }, [selectedTemplate, fullName, title, email, phone, location, linkedin, github, website, summary, experiences, education, skills])
@@ -328,7 +328,7 @@ export default function ResumeBuilder() {
         setSkills(data.skills)
       }
       toast.success("Resume parsed successfully!", { id: 'pdf-import' })
-    } catch (e) {
+    } catch {
       toast.error("Failed to parse resume.", { id: 'pdf-import' })
     }
     // reset input
@@ -372,7 +372,7 @@ export default function ResumeBuilder() {
       const res = await axios.post(`${API_BASE}/export/preview/docx`, payload)
       downloadBase64File(res.data.data.content_base64, res.data.data.filename, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
       toast.success('DOCX Exported!', { id: 'docx-export' })
-    } catch (e) {
+    } catch {
       toast.error('Failed to export DOCX', { id: 'docx-export' })
     }
   }, [fullName, title, email, phone, location, linkedin, github, website, summary, experiences, education, skills])
@@ -444,7 +444,7 @@ export default function ResumeBuilder() {
       })
       handleBulletChange(expId, bulletIdx, res.data.data.rewritten_bullet || res.data.data)
       toast.success('Bullet rewritten with AI!')
-    } catch (e) {
+    } catch {
       toast.error('Failed to rewrite bullet')
     } finally {
       setRewritingBullet(null)

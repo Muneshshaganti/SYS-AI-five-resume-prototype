@@ -594,13 +594,13 @@ export default function AssessmentSetup() {
   const [customSecDifficulty, setCustomSecDifficulty] = useState<'Easy' | 'Medium' | 'Hard' | 'Advanced'>('Medium');
   const [customSecCount, setCustomSecCount] = useState(5);
   const [customSecMarks, setCustomSecMarks] = useState(20);
-  const [customSecDuration, setCustomSecDuration] = useState(15);
+  const [customSecDuration] = useState(15);
 
   // Manual Question Form
   const [manualQSection, setManualQSection] = useState('');
   const [manualQText, setManualQText] = useState('');
   const [manualQType, setManualQType] = useState('MCQ');
-  const [manualQDifficulty, setManualQDifficulty] = useState('Medium');
+  const [manualQDifficulty] = useState('Medium');
   const [manualQSkill, setManualQSkill] = useState('');
   const [manualQOptions, setManualQOptions] = useState(['Option A', 'Option B', 'Option C', 'Option D']);
   const [manualQCorrect, setManualQCorrect] = useState('Option A');
@@ -812,7 +812,7 @@ export default function AssessmentSetup() {
         setQuestions(prev => prev.map(item => item.id === q.id ? { ...res.data, source: 'AI_GENERATED', version: q.version + 1 } : item));
         toast.success(`Regenerated question (${mode.toLowerCase()} mode)`);
       }
-    } catch (err) {
+    } catch {
       // Local fallback regeneration
       const modifiedText = `[${mode}] Alternative test for ${q.skill} (${selectedLevel}): Optimize execution time and handle boundary limits under load.`;
       setQuestions(prev => prev.map(item => item.id === q.id ? {

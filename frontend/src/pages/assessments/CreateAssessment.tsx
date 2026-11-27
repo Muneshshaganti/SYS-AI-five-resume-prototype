@@ -81,7 +81,7 @@ export default function CreateAssessment() {
             </div>
 
             <div className="space-y-4">
-              {sections.map((section, idx) => (
+              {sections.map((section) => (
                 <div key={section.id} className="p-4 border border-white/10 rounded-lg bg-black/20 flex items-center gap-4">
                   <div className="flex-1 space-y-3">
                     <div className="flex gap-4">

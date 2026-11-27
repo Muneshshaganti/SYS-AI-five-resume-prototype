@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
-import { legacyHelpers } from '../../lib/legacy-html';
 
 export default function Invitations() {
   const navigate = useNavigate();

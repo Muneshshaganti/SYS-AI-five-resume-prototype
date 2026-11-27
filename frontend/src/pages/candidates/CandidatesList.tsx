@@ -198,7 +198,6 @@ export default function CandidatesList() {
   const [showAddLocationModal, setShowAddLocationModal] = useState(false);
   const [newLocationInput, setNewLocationInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchCandidates = async () => {
@@ -247,8 +246,6 @@ export default function CandidatesList() {
       } catch (err) {
         console.warn('Backend candidates unavailable, using enriched default candidates', err);
         setCandidates(DEFAULT_CANDIDATES);
-      } finally {
-        setLoading(false);
       }
     };
     fetchCandidates();

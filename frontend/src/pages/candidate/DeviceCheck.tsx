@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -8,7 +8,6 @@ export default function DeviceCheck() {
   const [photoCaptured, setPhotoCaptured] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     // Check if a reference photo was already captured previously
@@ -25,20 +24,6 @@ export default function DeviceCheck() {
 
     return () => clearTimeout(timer);
   }, []);
-
-  const handleStartCamera = async () => {
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-        }
-      }
-    } catch {
-      // Fallback if browser permission is blocked or running in headless/mock mode
-    }
-  };
 
   const handleCapturePhoto = () => {
     setCapturing(true);
@@ -63,15 +48,6 @@ export default function DeviceCheck() {
       toast.success('Reference photo captured and enrolled for AI proctoring!');
     }, 1000);
   };
-
-  const [isFullscreen, setIsFullscreen] = useState(false);
-
-  useEffect(() => {
-    setIsFullscreen(!!document.fullscreenElement);
-    const handleFsChange = () => setIsFullscreen(!!document.fullscreenElement);
-    document.addEventListener('fullscreenchange', handleFsChange);
-    return () => document.removeEventListener('fullscreenchange', handleFsChange);
-  }, []);
 
   const checks = [
     { n: 'Webcam & Video Feed', s: 'Active 720p HD Stream', c: 'green', icon: '📷' },

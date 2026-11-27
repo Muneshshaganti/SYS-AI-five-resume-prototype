@@ -31,16 +31,6 @@ const CandExam = lazy(() => import("./pages/candidate/Exam.tsx"));
 const CandSubmitted = lazy(() => import("./pages/candidate/Submitted.tsx"));
 
 
-// Modern SaaS Pages
-const AISuite = lazy(() => import("./pages/ai/AISuite.tsx"));
-const ResumeBuilder = lazy(() => import("./pages/resume/ResumeBuilder.tsx"));
-const Templates = lazy(() => import("./pages/templates/Templates.tsx"));
-const QuestionBank = lazy(() => import("./pages/questions/QuestionBank.tsx"));
-const AuditLog = lazy(() => import("./pages/audit/AuditLog.tsx"));
-const RecruiterJobs = lazy(() => import("./pages/dashboard/RecruiterJobs.tsx"));
-const Settings = lazy(() => import("./pages/settings/Settings.tsx"));
-const CandidateDetail = lazy(() => import("./pages/candidates/CandidateDetail.tsx"));
-const ATSAnalyzer = lazy(() => import("./pages/ats/ATSAnalyzer.tsx"));
 
 // Loading fallback
 const PageLoader = () => (

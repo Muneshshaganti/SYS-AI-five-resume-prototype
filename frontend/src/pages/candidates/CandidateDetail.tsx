@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { ChevronLeft, User, Check, X, AlertTriangle, Play, ShieldAlert, Loader2 } from 'lucide-react'
+import { ChevronLeft, User, Check, X, AlertTriangle, ShieldAlert, Loader2 } from 'lucide-react'
 import AppLayout from '../../components/layout/AppLayout.tsx'
 import { api } from '../../lib/api.ts'
 import toast from 'react-hot-toast'
@@ -69,7 +69,7 @@ export default function CandidateDetail() {
                     await api.post(`/candidates/applications/${id}/decision`, { decision: 'REJECTED', reason: '' })
                     toast.success('Candidate rejected')
                     window.location.reload()
-                  } catch (err) { toast.error('Failed to update decision') }
+                  } catch { toast.error('Failed to update decision') }
                 }}
                 className="px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
                 <X className="w-4 h-4" /> Reject
@@ -80,7 +80,7 @@ export default function CandidateDetail() {
                     await api.post(`/candidates/applications/${id}/decision`, { decision: 'HOLD', reason: '' })
                     toast.success('Candidate placed on hold')
                     window.location.reload()
-                  } catch (err) { toast.error('Failed to update decision') }
+                  } catch { toast.error('Failed to update decision') }
                 }}
                 className="px-4 py-2 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/20 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4" /> Hold
@@ -91,7 +91,7 @@ export default function CandidateDetail() {
                     await api.post(`/candidates/applications/${id}/decision`, { decision: 'SELECTED', reason: '' })
                     toast.success('Candidate selected')
                     window.location.reload()
-                  } catch (err) { toast.error('Failed to update decision') }
+                  } catch { toast.error('Failed to update decision') }
                 }}
                 className="px-4 py-2 bg-emerald-500 hover:bg-emerald-600 text-white rounded-lg text-sm font-medium transition-colors flex items-center gap-2 shadow-lg shadow-emerald-500/20">
                 <Check className="w-4 h-4" /> Select

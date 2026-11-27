@@ -36,9 +36,7 @@ export default function Apply() {
         const res = await api.get('/jobs');
         if (res.data && res.data.length > 0) {
           setJobs(res.data);
-          if (!selectedJobId) {
-            setSelectedJobId(res.data[0].id);
-          }
+          setSelectedJobId(current => current || res.data[0].id);
         }
       } catch (err) {
         console.warn("Could not fetch jobs list:", err);
@@ -66,7 +64,7 @@ export default function Apply() {
         formData.append('photo', photo);
       }
 
-      const res = await api.post('/candidates/applications/submit', formData, {
+      await api.post('/candidates/applications/submit', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
 

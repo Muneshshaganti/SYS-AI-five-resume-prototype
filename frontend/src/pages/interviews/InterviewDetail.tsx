@@ -1,6 +1,6 @@
 import { useParams, useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { ChevronLeft, Play, Pause, FastForward, User, Bot, Star, Loader2 } from 'lucide-react'
+import { ChevronLeft, Play, FastForward, User, Bot, Star, Loader2 } from 'lucide-react'
 import AppLayout from '../../components/layout/AppLayout.tsx'
 import { api } from '../../lib/api.ts'
 

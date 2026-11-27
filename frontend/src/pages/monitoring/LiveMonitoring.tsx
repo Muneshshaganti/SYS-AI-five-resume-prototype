@@ -5,7 +5,6 @@ import { api } from '../../lib/api';
 export default function LiveMonitoring() {
   const navigate = useNavigate();
   const [events, setEvents] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
 
   // Poll for events every 10 seconds
   useEffect(() => {
@@ -15,8 +14,6 @@ export default function LiveMonitoring() {
         setEvents(response.data.slice(0, 5)); // Keep latest 5
       } catch (err) {
         console.warn("Failed to fetch live proctoring events", err);
-      } finally {
-        setLoading(false);
       }
     };
 

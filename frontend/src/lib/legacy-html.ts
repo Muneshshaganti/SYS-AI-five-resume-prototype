@@ -18,7 +18,7 @@ function radar(labels,values,color){
   const n=labels.length,size=200,cx=size/2,cy=size/2,R=72;
   const pt=(i,val)=>{const ang=(Math.PI*2*i/n)-Math.PI/2,rr=R*(val/100);return[cx+rr*Math.cos(ang),cy+rr*Math.sin(ang)];};
   const gp=(scale)=>{let s='';for(let i=0;i<n;i++){const ang=(Math.PI*2*i/n)-Math.PI/2;s+=(cx+R*scale*Math.cos(ang))+','+(cy+R*scale*Math.sin(ang))+' ';}return s.trim();};
-  let poly=values.map((v,i)=>pt(i,v).join(',')).join(' ');
+  const poly=values.map((v,i)=>pt(i,v).join(',')).join(' ');
   let lsvg='';labels.forEach((l,i)=>{const ang=(Math.PI*2*i/n)-Math.PI/2,lx=cx+(R+22)*Math.cos(ang),ly=cy+(R+22)*Math.sin(ang);lsvg+=`<text x="${lx}" y="${ly}" font-size="10" fill="#5B6272" text-anchor="middle" font-family="Inter">${l}</text>`;});
   let grids='';[0.25,0.5,0.75,1].forEach(s=>{grids+=`<polygon points="${gp(s)}" fill="none" stroke="#E3E1DA" stroke-width="1"/>`;});
   return `<svg width="${size}" height="${size+10}">${grids}<polygon points="${poly}" fill="${color}22" stroke="${color}" stroke-width="2"/>

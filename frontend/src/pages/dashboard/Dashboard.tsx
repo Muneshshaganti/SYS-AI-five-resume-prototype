@@ -10,7 +10,7 @@ export default function Dashboard() {
 
   // Real Data states
   const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({
+  const [stats] = useState({
     totalApplicants: 4012,
     atsScreened: 3400,
     strongMatch: 486,
