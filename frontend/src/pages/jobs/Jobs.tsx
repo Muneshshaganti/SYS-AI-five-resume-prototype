@@ -169,9 +169,10 @@ export default function Jobs() {
                       <td><span className={`badge ${statusClass}`}>{job.status || 'Unknown'}</span></td>
                       <td>{job.created_at ? new Date(job.created_at).toLocaleDateString() : '—'}</td>
                       <td>
-                        <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates')}>
-                          View candidates →
-                        </button>
+                        <div className="flex gap-6" style={{flexWrap: 'wrap'}}>
+                          <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/ats-config?jobId=${encodeURIComponent(job.id)}`)}>Configure ATS</button>
+                          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates')}>View candidates →</button>
+                        </div>
                       </td>
                     </tr>
                   );
