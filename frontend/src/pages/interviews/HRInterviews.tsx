@@ -52,7 +52,7 @@ export default function HRInterviews() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError('');
     const [candidateResult, interviewResult] = await Promise.allSettled([
