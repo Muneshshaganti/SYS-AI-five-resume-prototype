@@ -24,13 +24,29 @@ export default function Login() {
       });
 
       const { access_token, user } = response.data;
-      if (!access_token || !user?.id || !user?.role) {
-        throw new Error('The login API must return an access token and a user profile with an ID and role.');
+      if (!access_token) {
+        throw new Error('The login API did not return an access token.');
       }
-      login(access_token, user);
+
+      let profile = user;
+      if (!profile?.id || !profile?.role) {
+        // Some auth APIs return the token first and expose the actual profile through /auth/me.
+        localStorage.setItem('access_token', access_token);
+        const meResponse = await api.get('/auth/me');
+        profile = meResponse.data;
+      }
+
+      if (!profile?.id || !profile?.role) {
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('user_role');
+        throw new Error('Login succeeded, but the authenticated user profile is incomplete. Please contact the administrator.');
+      }
+      login(access_token, profile);
 
       navigate('/dashboard');
     } catch (err: any) {
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('user_role');
       setError(err.response?.data?.detail || err.message || 'Login failed. Please check your credentials.');
     } finally {
       setLoading(false);
