@@ -30,3 +30,16 @@ This branch changes the resume-processing Lambda code. **Do not deploy until the
 ## Operational caution
 
 The idempotency table is new infrastructure and must be provisioned before deploying this code. Results-table writes and S3 writes are not a cross-service transaction; monitor and reconcile partial writes. Candidate same-role 60-day cooldown is an application/portal rule and is not implemented in this resume-processing Lambda.
+
+
+## GitHub Actions maintenance
+
+- CI uses the supported Node.js 24-compatible major releases of `actions/checkout` and `actions/setup-python` to avoid the Node.js 20 deprecation warning.
+- Keep action versions reviewed and updated periodically; CI success validates unit tests, not live AWS integration.
+
+## Known follow-up reliability work
+
+- Processing leases currently have no heartbeat/renewal. Set the lease longer than the Lambda timeout and monitor processing duration; duplicate work may be possible if a lease expires while a worker is still running.
+- Gemini transient retry classification currently uses exception-message matching. Prefer structured SDK/API status codes when the SDK exposes them.
+- S3 result writes and DynamoDB writes are separate operations; reconcile partial writes and monitor inconsistent states.
+- Validate the full S3 → SQS → Lambda → Gemini → S3/DynamoDB flow in a controlled AWS test before production rollout.
