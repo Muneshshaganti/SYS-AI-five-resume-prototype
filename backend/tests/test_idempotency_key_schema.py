@@ -34,6 +34,7 @@ class TestIdempotencyTableKeySchema(unittest.TestCase):
         self.assertEqual(item["processing_id"], "resume-hash")
         self.assertNotIn("resume_id", item)
         self.assertEqual(item["state"], "PROCESSING")
+        self.assertEqual(put_item.call_args.kwargs["ConditionExpression"], "attribute_not_exists(processing_id)")
 
     def test_claim_reads_and_reclaims_expired_item_by_processing_id(self):
         with (
