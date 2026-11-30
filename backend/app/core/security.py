@@ -54,3 +54,23 @@ def create_access_token(data: dict) -> str:
         JWT_SECRET_KEY,
         algorithm=JWT_ALGORITHM
     )
+
+import uuid
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+    )
+
+    to_encode.update({
+        "exp": expire,
+        "jti": str(uuid.uuid4())
+    })
+
+    return jwt.encode(
+        to_encode,
+        JWT_SECRET_KEY,
+        algorithm=JWT_ALGORITHM
+    )

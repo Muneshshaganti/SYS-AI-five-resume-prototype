@@ -1,1 +1,2 @@
-from app.models.user import User, Role
+from app.models.user import User, Role , RevokedToken
+from app.models.job import Job

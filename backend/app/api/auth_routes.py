@@ -10,7 +10,13 @@ from datetime import timedelta
 from fastapi.security import OAuth2PasswordRequestForm
 from app.core.security import verify_password, create_access_token
 router = APIRouter(prefix="/api/v1/auth", tags=["Authentication"])
-
+from datetime import datetime, timezone
+from app.models.user import RevokedToken
+from app.core.auth import get_current_user, oauth2_scheme
+from fastapi.security import OAuth2PasswordBearer
+import jwt
+from app.core.security import JWT_SECRET_KEY, JWT_ALGORITHM
+from app.core.auth import get_current_user
 
 @router.post("/register", response_model=UserResponse)
 def register_user(
@@ -106,4 +112,78 @@ def login_user(
             "email": user.email,
             "role": user.role.name
         }
+    }
+
+
+@router.post("/logout")
+def logout_user(
+    token: str = Depends(oauth2_scheme),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    try:
+        payload = jwt.decode(
+            token,
+            JWT_SECRET_KEY,
+            algorithms=[JWT_ALGORITHM]
+        )
+
+        token_id = payload.get("jti")
+        expires_at = payload.get("exp")
+
+        if not token_id or not expires_at:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid token"
+            )
+
+        # Check if token is already revoked
+        existing_token = db.query(RevokedToken).filter(
+            RevokedToken.jti == token_id
+        ).first()
+
+        if existing_token:
+            raise HTTPException(
+                status_code=401,
+                detail="Token already revoked"
+            )
+
+        revoked_token = RevokedToken(
+            jti=token_id,
+            expires_at=datetime.fromtimestamp(
+                expires_at, timezone.utc
+            )
+        )
+
+        db.add(revoked_token)
+        db.commit()
+
+        return {
+            "message": "Logout successful"
+        }
+
+    except jwt.InvalidTokenError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid token"
+        )
+
+
+@router.get("/me")
+def get_my_profile(
+    current_user: User = Depends(get_current_user)
+):
+    # Allow only Super Admin and HR Admin
+    if current_user.role.name not in ["Super Admin", "HR Admin"]:
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to access this profile"
+        )
+
+    return {
+        "id": current_user.id,
+        "full_name": current_user.full_name,
+        "email": current_user.email,
+        "role": current_user.role.name,
+        "is_active": current_user.is_active
     }
