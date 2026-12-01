@@ -17,10 +17,9 @@ export default function Login() {
     setError('');
 
     try {
-      // Backend expects JSON: { email, password }
-      const response = await api.post('/auth/login', {
-        email: email,
-        password: password
+      const formData = new URLSearchParams({ username: email.trim(), password });
+      const response = await api.post('/auth/login', formData, {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       });
 
       const { access_token, user } = response.data;
@@ -116,36 +115,10 @@ export default function Login() {
 
         <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--hairline, #e2e8f0)', textAlign: 'center' }}>
           <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.8px', color: '#64748b', fontWeight: 600, marginBottom: '12px' }}>
-            {import.meta.env.DEV ? 'Development Test Mode' : 'Candidate Portal'}
+            Candidate Portal
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {import.meta.env.DEV && <button
-              type="button"
-              onClick={() => {
-                login('demo-token-hr', { id: 'demo-hr', email: 'admin@sysai.com', full_name: 'SysIntelli HR Admin', role: 'HR_ADMIN' });
-                navigate('/dashboard');
-              }}
-              style={{
-                width: '100%',
-                padding: '10px 14px',
-                background: 'linear-gradient(135deg, #00A3E0 0%, #0284C7 100%)',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '8px',
-                fontWeight: 600,
-                fontSize: '13px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-                boxShadow: '0 2px 6px rgba(0,163,224,0.25)'
-              }}
-            >
-              <span>💼</span> Launch HR Demo (Development Only)
-            </button>}
-
             <button
               type="button"
               onClick={() => {
