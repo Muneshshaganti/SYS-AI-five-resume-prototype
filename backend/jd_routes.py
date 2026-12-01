@@ -270,3 +270,70 @@ def update_jd(
             detail="Unable to update JD."
         )
 
+
+# --------------------------------
+# 4. Approve JD
+# HR Admin only
+# --------------------------------
+
+@router.post("/{role}/{version_number}/approve")
+def approve_jd(
+    role: str,
+    version_number: int,
+    current_user: User = Depends(require_role("HR Admin"))
+):
+    role = role.strip().lower()
+
+    if role not in SUPPORTED_ROLES:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported role."
+        )
+
+    pk = f"ROLE#{role}"
+    sk = f"VERSION#{version_number:06d}"
+    approved_at = datetime.now(timezone.utc).isoformat()
+
+    try:
+        response = jd_table.update_item(
+            Key={
+                "PK": pk,
+                "SK": sk
+            },
+            UpdateExpression=(
+                "SET #status = :approved, "
+                "approved_by = :approved_by, "
+                "approved_at = :approved_at"
+            ),
+            ConditionExpression=(
+                "attribute_exists(PK) AND #status = :pending"
+            ),
+            ExpressionAttributeNames={
+                "#status": "status"
+            },
+            ExpressionAttributeValues={
+                ":approved": "approved",
+                ":pending": "pending_approval",
+                ":approved_by": current_user.id,
+                ":approved_at": approved_at
+            },
+            ReturnValues="ALL_NEW"
+        )
+
+        return {
+            "status": "success",
+            "message": "JD approved successfully.",
+            "jd": response["Attributes"]
+        }
+
+    except Exception as error:
+        if error.__class__.__name__ == "ConditionalCheckFailedException":
+            raise HTTPException(
+                status_code=409,
+                detail="JD not found or JD is not pending approval."
+            )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to approve JD."
+        )
