@@ -9,6 +9,7 @@ const Login = lazy(() => import("./pages/auth/Login.tsx"));
 
 // HR Pages
 const Dashboard = lazy(() => import("./pages/dashboard/Dashboard.tsx"));
+const Jobs = lazy(() => import("./pages/jobs/Jobs.tsx"));
 const CreateJob = lazy(() => import("./pages/jobs/CreateJob.tsx"));
 const ATSConfig = lazy(() => import("./pages/ats/ATSConfig.tsx"));
 const CandidatesList = lazy(() => import("./pages/candidates/CandidatesList.tsx"));
@@ -80,6 +81,7 @@ function App() {
         >
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
+          <Route path="jobs" element={<Jobs />} />
           <Route path="jobs/new" element={<CreateJob />} />
           <Route path="ats-config" element={<ATSConfig />} />
           <Route path="candidates" element={<CandidatesList />} />

@@ -1,9 +1,19 @@
 import React, { useEffect } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
+import { useAuth } from '../lib/auth';
 
 export const Layout = ({ children }: { children?: React.ReactNode }) => {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
+  const initials = user?.full_name?.split(' ').filter(Boolean).map((part) => part[0]).join('').slice(0, 2).toUpperCase() || 'HR';
+  const pageTitle = [
+    ['/jobs/new', 'Create Job'], ['/jobs', 'Job Management'], ['/dashboard', 'Dashboard'],
+    ['/ats-config', 'ATS Configuration'], ['/candidates', 'Candidates'], ['/assessment', 'Assessment Setup'],
+    ['/invitations', 'Invitations'], ['/live-monitoring', 'Live Monitoring'], ['/proctoring-review', 'Proctoring Review'],
+    ['/final-review', 'Final Review & Scores'], ['/hr-interviews', 'HR Interviews'], ['/decisions', 'Final Decisions'],
+    ['/analytics', 'Analytics'], ['/settings', 'Settings']
+  ].find(([path]) => location.pathname === path || location.pathname.startsWith(path + '/'))?.[1] || 'Recruitment Portal';
   const isCandidateMode = location.pathname.startsWith('/candidate-view');
 
   useEffect(() => {
@@ -11,7 +21,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
     (window as any).showHR = (id: string) => {
       const map: any = {
         dashboard: '/dashboard',
-        jobs: '/jobs/new',
+        jobs: '/jobs',
         screeningConfig: '/ats-config',
         candidates: '/candidates',
         candidateProfile: '/candidates', // Redirect back to candidates list for now
@@ -42,7 +52,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
   }, [navigate]);
 
   const NavItem = ({ to, icon, label, badge, badgeColor }: { to: string, icon: string, label: string, badge?: string, badgeColor?: string }) => {
-    const isActive = location.pathname === to;
+    const isActive = location.pathname === to || location.pathname.startsWith(to + '/');
     return (
       <Link
         to={to}
@@ -79,7 +89,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
           </div>
           <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '12px' }}>
             <span>SysIntelli Enterprise Platform</span>
-            <button onClick={() => { localStorage.removeItem('access_token'); navigate('/login'); }} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontSize: '11px' }}>Sign Out</button>
+            <button onClick={() => logout()} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontSize: '11px' }}>Sign Out</button>
           </div>
         </div>
         <div style={{ paddingTop: '44px' }}>
@@ -123,16 +133,17 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
           <NavItem to="/dashboard" icon="▦" label="Dashboard" />
 
           <GroupLabel text="Recruitment" />
+          <NavItem to="/jobs" icon="▤" label="Manage Jobs" />
           <NavItem to="/jobs/new" icon="＋" label="Create Job" />
           <NavItem to="/ats-config" icon="⚙" label="ATS Configuration" />
-          <NavItem to="/candidates" icon="☰" label="Candidates" badge="4,012" />
+          <NavItem to="/candidates" icon="☰" label="Candidates" />
 
           <GroupLabel text="Assessment" />
           <NavItem to="/assessment" icon="✎" label="Generate Questions" />
           <NavItem to="/invitations" icon="✉" label="Send Invitations" />
 
           <GroupLabel text="Exam & Proctoring" />
-          <NavItem to="/live-monitoring" icon="●" label="Live Monitoring" badge="3" badgeColor="var(--red)" />
+          <NavItem to="/live-monitoring" icon="●" label="Live Monitoring" />
           <NavItem to="/proctoring-review" icon="🛡" label="Proctoring Review" />
 
           <GroupLabel text="Final Decision" />
@@ -147,11 +158,10 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
 
         <div style={{ marginLeft: '230px', flex: 1 }}>
           <div style={{ background: 'var(--surface)', borderBottom: '1px solid var(--hairline)', padding: '12px 28px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'sticky', top: '42px', zIndex: 50 }}>
-            <div style={{ color: 'var(--slate)', fontSize: '12.5px' }}><b>Dashboard</b></div>
+            <div style={{ color: 'var(--slate)', fontSize: '12.5px' }}><b>{pageTitle}</b></div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <input placeholder="Search candidates, jobs…" style={{ background: 'var(--paper)', border: '1px solid var(--hairline)', borderRadius: '8px', padding: '7px 12px', fontSize: '12.5px', width: '220px', outline: 'none' }} />
-              <span style={{ fontSize: '18px', cursor: 'pointer', color: 'var(--slate)', position: 'relative' }}>🔔</span>
-              <div style={{ width: '30px', height: '30px', borderRadius: '50%', background: 'var(--indigo)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '11px' }}>HR</div>
+              <Link to="/candidates" className="btn btn-ghost btn-sm">Find Candidates</Link>
+              <div title={user?.full_name || user?.email || 'HR user'} style={{ width: '30px', height: '30px', borderRadius: '50%', background: 'var(--indigo)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: '11px' }}>{initials}</div>
             </div>
           </div>
           <div style={{ padding: '24px 28px 60px', maxWidth: '1400px' }}>

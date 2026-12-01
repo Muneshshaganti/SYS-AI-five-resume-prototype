@@ -18,28 +18,36 @@ export default function Apply() {
 
   const [jobs, setJobs] = useState<JobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState(queryJobId);
+  const [jobsLoading, setJobsLoading] = useState(true);
+  const [jobsError, setJobsError] = useState('');
   const [loading, setLoading] = useState(false);
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [location, setLocation] = useState('Hyderabad, India');
-  const [experience, setExperience] = useState('3 years');
+  const [location, setLocation] = useState('');
+  const [experience, setExperience] = useState('');
+  const [identityConsent, setIdentityConsent] = useState(false);
 
   const [resume, setResume] = useState<File | null>(null);
   const [photo, setPhoto] = useState<File | null>(null);
+  const selectedJob = jobs.find((job) => String(job.id) === selectedJobId);
 
   useEffect(() => {
     const fetchJobs = async () => {
+      setJobsLoading(true);
+      setJobsError('');
       try {
         const res = await api.get('/jobs');
-        if (res.data && res.data.length > 0) {
-          setJobs(res.data);
-          setSelectedJobId(current => current || res.data[0].id);
-        }
+        const availableJobs = Array.isArray(res.data) ? res.data : res.data?.jobs || res.data?.items || [];
+        setJobs(availableJobs);
+        setSelectedJobId((current) => availableJobs.some((job: JobOption) => String(job.id) === String(current)) ? String(current) : String(availableJobs[0]?.id || ''));
       } catch (err) {
         console.warn("Could not fetch jobs list:", err);
+        setJobsError('Job openings could not be loaded. Please try again later.');
+      } finally {
+        setJobsLoading(false);
       }
     };
     fetchJobs();
@@ -47,22 +55,43 @@ export default function Apply() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedJobId) {
+      toast.error('Please select an active job opening.');
+      return;
+    }
     if (!resume) {
       toast.error('Please upload your resume (PDF or DOCX).');
+      return;
+    }
+    if (!photo) {
+      toast.error('Please upload the reference photo required for the assessment identity check.');
+      return;
+    }
+    if (!identityConsent) {
+      toast.error('Please confirm the identity-verification consent before submitting.');
+      return;
+    }
+    if (resume.size > 10 * 1024 * 1024) {
+      toast.error('Resume must be 10MB or smaller.');
+      return;
+    }
+    if (photo.size > 5 * 1024 * 1024) {
+      toast.error('Reference photo must be 5MB or smaller.');
       return;
     }
 
     setLoading(true);
     try {
       const formData = new FormData();
-      formData.append('job_id', selectedJobId || '00000000-0000-0000-0000-000000000000');
+      formData.append('job_id', selectedJobId);
       formData.append('full_name', `${firstName.trim()} ${lastName.trim()}`);
       formData.append('email', email.trim());
       formData.append('phone', phone.trim());
+      formData.append('location', location.trim());
+      formData.append('experience', experience.trim());
       formData.append('resume', resume);
-      if (photo) {
-        formData.append('photo', photo);
-      }
+      formData.append('photo', photo);
+      formData.append('identity_verification_consent', 'true');
 
       await api.post('/candidates/applications/submit', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
@@ -86,8 +115,8 @@ export default function Apply() {
             SYS<span style={{color: 'var(--sys-cyan)'}}>INTELLI</span> AI
           </span>
         </div>
-        <h2 style={{fontSize: '22px', textAlign: 'center', marginBottom: '6px'}}>Apply for Senior Business Analyst</h2>
-        <p style={{color: 'var(--slate)', fontSize: '13px', textAlign: 'center', marginBottom: '24px'}}>Hyderabad, India · Full-time · 4–7 yrs</p>
+        <h2 style={{fontSize: '22px', textAlign: 'center', marginBottom: '6px'}}>Apply for {selectedJob?.title || 'an Open Position'}</h2>
+        <p style={{color: 'var(--slate)', fontSize: '13px', textAlign: 'center', marginBottom: '24px'}}>{[selectedJob?.department, selectedJob?.location].filter(Boolean).join(' · ') || 'Select an available job opening below'}</p>
 
         <div className="stepper" style={{justifyContent: 'center'}}>
           <div dangerouslySetInnerHTML={{ __html: legacyHelpers.stepEl(1, 'Personal Info', 'active') }} style={{display: 'inline-block'}} />
@@ -114,6 +143,8 @@ export default function Apply() {
               </select>
             </div>
           )}
+
+          {jobsLoading ? <div className="text-sm text-slate mt-12">Loading job openings…</div> : jobs.length === 0 && <div className="alert alert-amber mt-12"><span className="alert-icon">⚠️</span><span>{jobsError || 'No active job openings are available. You cannot submit an application until a job is published.'}</span></div>}
 
           <div className="form-grid" style={{marginTop: '10px'}}>
             <div className="field">
@@ -166,12 +197,18 @@ export default function Apply() {
             </label>
           </div>
 
-          <div className="alert alert-indigo mt-12">
-            <span className="alert-icon">🔒</span>
-            <span>By uploading, you consent to biometric face verification during the online assessment. Your data is encrypted and stored securely.</span>
+          <div className="field mt-12">
+            <label style={{display: 'flex', alignItems: 'flex-start', gap: '10px', fontWeight: 500}}>
+              <input type="checkbox" checked={identityConsent} onChange={(event) => setIdentityConsent(event.target.checked)} required style={{marginTop: '3px'}} />
+              <span>I consent to use of this reference photo for identity verification during the assessment for this application.</span>
+            </label>
+          </div>
+          <div className="alert alert-amber mt-12">
+            <span className="alert-icon">ℹ️</span>
+            <span>Before production use, the organization must provide an approved privacy notice, retention policy and consent-recording process. The submission sends an identity-verification consent field; the API must persist that consent.</span>
           </div>
 
-          <button type="submit" disabled={loading} className="btn btn-primary w-full mt-16" style={{justifyContent: 'center', padding: '12px'}}>
+          <button type="submit" disabled={loading || jobsLoading || jobs.length === 0 || !identityConsent} className="btn btn-primary w-full mt-16" style={{justifyContent: 'center', padding: '12px'}}>
             {loading ? 'Submitting...' : 'Submit Application →'}
           </button>
         </form>

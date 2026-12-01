@@ -4,8 +4,8 @@ import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
 
 export default function Login() {
-  const [email, setEmail] = useState('admin@sysai.com');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
@@ -24,13 +24,30 @@ export default function Login() {
       });
 
       const { access_token, user } = response.data;
+      if (!access_token) {
+        throw new Error('The login API did not return an access token.');
+      }
 
-      // Defaulting role to HR_ADMIN if user object not attached to login response
-      login(access_token, user || { id: '1', email, full_name: 'Admin', role: 'HR_ADMIN' });
+      let profile = user;
+      if (!profile?.id || !profile?.role) {
+        // Some auth APIs return the token first and expose the actual profile through /auth/me.
+        localStorage.setItem('access_token', access_token);
+        const meResponse = await api.get('/auth/me');
+        profile = meResponse.data;
+      }
+
+      if (!profile?.id || !profile?.role) {
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('user_role');
+        throw new Error('Login succeeded, but the authenticated user profile is incomplete. Please contact the administrator.');
+      }
+      login(access_token, profile);
 
       navigate('/dashboard');
     } catch (err: any) {
-      setError(err.response?.data?.detail || 'Login failed. Please check your credentials.');
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('user_role');
+      setError(err.response?.data?.detail || err.message || 'Login failed. Please check your credentials.');
     } finally {
       setLoading(false);
     }
@@ -99,11 +116,11 @@ export default function Login() {
 
         <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--hairline, #e2e8f0)', textAlign: 'center' }}>
           <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.8px', color: '#64748b', fontWeight: 600, marginBottom: '12px' }}>
-            Instant Test Mode (No Docker / Backend Required)
+            {import.meta.env.DEV ? 'Development Test Mode' : 'Candidate Portal'}
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <button
+            {import.meta.env.DEV && <button
               type="button"
               onClick={() => {
                 login('demo-token-hr', { id: 'demo-hr', email: 'admin@sysai.com', full_name: 'SysIntelli HR Admin', role: 'HR_ADMIN' });
@@ -126,13 +143,13 @@ export default function Login() {
                 boxShadow: '0 2px 6px rgba(0,163,224,0.25)'
               }}
             >
-              <span>💼</span> Launch HR Portal (ATS, Questions, Candidates)
-            </button>
+              <span>💼</span> Launch HR Demo (Development Only)
+            </button>}
 
             <button
               type="button"
               onClick={() => {
-                navigate('/candidate-view/apply');
+                navigate('/candidate-view');
               }}
               style={{
                 width: '100%',
@@ -150,7 +167,7 @@ export default function Login() {
                 gap: '8px'
               }}
             >
-              <span>🎓</span> Launch Candidate Experience (Proctoring & Code Sandbox)
+              <span>🎓</span> Open Candidate Application Portal
             </button>
           </div>
         </div>
