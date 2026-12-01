@@ -13,4 +13,3 @@ reports/*
 # OS/editor files
 .DS_Store
 .vscode/
-.env.example
