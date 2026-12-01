@@ -190,24 +190,19 @@ def release_processing(processing_id, owner_token):
 
 
 def detect_role(key):
-    name = key.lower().replace("_", " ").replace("-", " ")
-
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", key)
+    name = " ".join(spaced.lower().replace("_", " ").replace("-", " ").split())
     if name.startswith("devops resumes/") or "devops" in name or "dev ops" in name:
         return "devops_engineer_intern"
     if "ai tester" in name or "ai testing" in name:
         return "ai_tester_intern"
     if "manual" in name and "automation" in name:
         return "manual_automation_testing_intern"
-    if name.startswith("java resumes/") or "java developer" in name:
+    if name.startswith("java resumes/") or any(k in name for k in ("java developer", "java backend", "java engineer")):
         return "java_developer_intern"
-    if "ui ux" in key.lower() or "ui_ux" in key.lower() or "ui/ux" in key.lower():
+    if "ui ux" in name or "ui/ux" in name:
         return "ui_ux_designer_intern"
-
-    raise ValueError(
-        "Cannot identify JD role from S3 prefix or filename. "
-        "Use a role-specific prefix or filename; refusing to guess."
-    )
-
+    raise ValueError("Cannot identify JD role from S3 prefix or filename. Use a role-specific prefix or filename; refusing to guess.")
 
 def get_approved_jd(role):
     partition_key = f"ROLE#{role}"
@@ -304,6 +299,12 @@ def parse_response(text):
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
     data = json.loads(text)
+    if isinstance(data, dict) and "category_evaluations" not in data:
+        try:
+            from backend.response_validator import validate_screening_result
+        except ImportError:
+            from response_validator import validate_screening_result
+        return validate_screening_result(data)
 
     required_top_level = {
         "candidate_location",
@@ -769,89 +770,83 @@ RESUME TEXT:
     }))
 
 
+TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
+TRANSIENT_STATUSES = {"UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", "INTERNAL", "ABORTED"}
+
+def _is_transient_gemini_error(exc):
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
+    status = getattr(exc, "status", None)
+    return (isinstance(code, int) and code in TRANSIENT_CODES) or (isinstance(status, str) and status.upper() in TRANSIENT_STATUSES)
+
+def _claim(processing_id):
+    now, owner = int(time.time()), str(uuid.uuid4())
+    try:
+        idempotency_table.put_item(Item={"processing_id": processing_id, "state": "PROCESSING", "owner_token": owner, "lease_until": now + LEASE_SECONDS}, ConditionExpression="attribute_not_exists(processing_id)")
+        return owner
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+            raise
+        item = idempotency_table.get_item(Key={"processing_id": processing_id}, ConsistentRead=True).get("Item")
+        if not item:
+            raise RuntimeError("Item is already being processed.")
+        state = item.get("state") or item.get("status")
+        if state == "COMPLETED":
+            return False
+        if state in ("PROCESSING", "IN_PROGRESS") and int(item.get("lease_until") or item.get("lease_expires_at") or 0) > now:
+            raise RuntimeError("Item is already being processed.")
+        idempotency_table.update_item(Key={"processing_id": processing_id}, UpdateExpression="SET #state = :p, owner_token = :o, lease_until = :e", ExpressionAttributeNames={"#state": "state"}, ExpressionAttributeValues={":p": "PROCESSING", ":o": owner, ":e": now + LEASE_SECONDS})
+        return owner
+
+def _mark_complete(processing_id, owner_token, result_key=None):
+    expr = "SET #state = :c, result_s3_key = :r REMOVE owner_token, lease_until" if result_key else "SET #state = :c REMOVE owner_token, lease_until"
+    vals = {":c": "COMPLETED", ":o": owner_token, **({":r": result_key} if result_key else {})}
+    idempotency_table.update_item(Key={"processing_id": processing_id}, UpdateExpression=expr, ConditionExpression="owner_token = :o", ExpressionAttributeNames={"#state": "state"}, ExpressionAttributeValues=vals)
+
+def _release_claim(processing_id, owner_token):
+    idempotency_table.update_item(Key={"processing_id": processing_id}, UpdateExpression="SET #state = :f REMOVE owner_token, lease_until", ConditionExpression="owner_token = :o", ExpressionAttributeNames={"#state": "state"}, ExpressionAttributeValues={":f": "FAILED", ":o": owner_token})
+
+def _complete_recovered_result(processing_id, result_key, output):
+    save_screening_result(processing_id, result_key, output)
+    idempotency_table.update_item(Key={"processing_id": processing_id}, UpdateExpression="SET #state = :c, #status = :c, result_s3_key = :r REMOVE owner_token, lease_expires_at, lease_until", ExpressionAttributeNames={"#state": "state", "#status": "status"}, ExpressionAttributeValues={":c": "COMPLETED", ":r": result_key})
+
 def lambda_handler(event, context):
     failures = []
-
-    for record in event.get("Records", []):
-        message_id = record.get("messageId")
+    for rec in event.get("Records", []):
+        mid = rec.get("messageId")
         try:
-            body = json.loads(record["body"])
-            s3_records = body.get("Records", [])
-            if not s3_records:
-                status = (
-                    "IGNORED_S3_TEST_EVENT"
-                    if body.get("Event") == "s3:TestEvent"
-                    else "IGNORED_UNSUPPORTED_SQS_MESSAGE"
-                )
-                print(json.dumps({
-                    "status": status,
-                    "message_id": message_id,
-                    "event": body.get("Event"),
-                    "body_keys": list(body.keys()),
-                }))
-                # This message cannot become a valid S3 event by retrying.
-                continue
-
-            for s3_record in s3_records:
-                if not s3_record.get("eventName", "").startswith("ObjectCreated:"):
+            for s3_rec in json.loads(rec["body"]).get("Records", []):
+                if not s3_rec.get("eventName", "").startswith("ObjectCreated:"):
                     continue
-                bucket = s3_record["s3"]["bucket"]["name"]
-                key = urllib.parse.unquote_plus(
-                    s3_record["s3"]["object"]["key"]
-                )
-                if key.startswith(RESULT_PREFIX):
-                    continue
-                screen_resume(bucket, key)
-
-        except Exception as exc:
-            print(json.dumps({
-                "status": "FAILED",
-                "message_id": message_id,
-                "error_type": type(exc).__name__,
-                "error": str(exc),
-                "traceback": traceback.format_exc(limit=8),
-            }))
-            if message_id:
-                failures.append({"itemIdentifier": message_id})
-
+                try:
+                    obj = s3_rec["s3"]["object"]
+                    key = urllib.parse.unquote_plus(obj["key"])
+                    if not key.startswith(RESULT_PREFIX):
+                        screen_resume(s3_rec["s3"]["bucket"]["name"], key, s3_rec.get("eventTime"), obj.get("eTag"))
+                except Exception:
+                    if mid and not any(f["itemIdentifier"] == mid for f in failures):
+                        failures.append({"itemIdentifier": mid})
+        except Exception:
+            if mid and not any(f["itemIdentifier"] == mid for f in failures):
+                failures.append({"itemIdentifier": mid})
     return {"batchItemFailures": failures}
 
-
-def screen_resume(bucket, key):
+def screen_resume(bucket, key, event_time=None, etag=None):
     if bucket != BUCKET:
         raise ValueError(f"Unexpected source bucket: {bucket}")
-
-    role = detect_role(key)
-    jd = get_approved_jd(role)
-
+    jd = get_approved_jd(detect_role(key))
     head = s3.head_object(Bucket=BUCKET, Key=key)
-
-    resume_fingerprint = (
-        head.get("VersionId")
-        or head.get("ETag", "").strip('"')
-        or str(head.get("LastModified", ""))
-    )
-
-    jd_fingerprint = jd.get("content_sha256") or hashlib.sha256(
-        jd["content"].encode("utf-8")
-    ).hexdigest()
-
-    identity = f"{bucket}/{key}/{resume_fingerprint}/{jd_fingerprint}"
-    processing_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
-
-    result_key = f"{RESULT_PREFIX.rstrip('/')}/{processing_id}.json"
-    owner_token = uuid.uuid4().hex
-
-    claimed = claim_processing(processing_id, owner_token)
-
-    if not claimed:
-        print("SKIPPING ALREADY COMPLETED RESUME:", key)
+    rfp = head.get("VersionId") or head.get("ETag", "").strip(chr(34)) or str(head.get("LastModified", ""))
+    jfp = jd.get("content_sha256") or hashlib.sha256(jd["content"].encode()).hexdigest()
+    pid = hashlib.sha256(f"{bucket}/{key}/{rfp}/{jfp}".encode()).hexdigest()
+    rkey = f"{RESULT_PREFIX.rstrip(chr(47))}/{pid}.json"
+    tok = uuid.uuid4().hex
+    if not claim_processing(pid, tok):
         return
-
     try:
         _screen_resume_without_claim(bucket, key)
-        complete_processing(processing_id, owner_token, result_key)
-
+        complete_processing(pid, tok, rkey)
     except Exception:
-        release_processing(processing_id, owner_token)
+        release_processing(pid, tok)
         raise
