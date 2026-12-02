@@ -21,7 +21,7 @@ Edit `backend/.env` before starting the API. Set `DATABASE_URL` to a local Postg
 Start the API from the `backend` directory:
 
 ```bash
-python -m uvicorn app.main:app --reload
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 The liveness endpoint is `http://localhost:8000/api/v1/health`, database readiness is `http://localhost:8000/api/v1/health/ready`, and interactive API documentation is `http://localhost:8000/docs`. Readiness returns HTTP 503 if the database cannot be reached.
@@ -41,7 +41,7 @@ Gemini is an external Google API. Direct Gemini API usage is billed separately f
 
 ## Requirements
 
-- Python 3.10+ recommended
+- Python 3.11 or newer for the FastAPI API and CI workflow
 - Existing private S3 bucket in the configured AWS region
 - AWS CLI credentials for an IAM identity allowed to upload objects to the bucket
 - Gemini API key

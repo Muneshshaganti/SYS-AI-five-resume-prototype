@@ -1,5 +1,5 @@
-boto3>=1.35,<2.0
-google-genai>=1.0,<2.0
-pypdf>=5.0,<6.0
+# Keep the five-resume prototype dependencies in one place.
+-r requirements.txt
+
+# Lambda supports DOCX resumes in addition to the prototype's PDF input.
 python-docx>=1.1,<2.0
-python-dotenv>=1.0,<2.0
