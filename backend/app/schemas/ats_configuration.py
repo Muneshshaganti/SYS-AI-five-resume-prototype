@@ -11,7 +11,7 @@ class ATSConfigurationBase(BaseModel):
     projects: float = Field(ge=0, le=100)
     additional_requirements: float = Field(ge=0, le=100)
     location_suitability: float = Field(ge=0, le=100)
-    minimum_threshold: float = Field(ge=0, le=100)
+    minimum_threshold: float = Field(default=75, ge=0, le=100)
 
     @model_validator(mode="after")
     def validate_total_weight(self):

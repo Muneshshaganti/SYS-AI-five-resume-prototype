@@ -9,6 +9,7 @@ from app.db.session import engine
 from app.api.admin_routes import router as admin_router
 from app.api.job_routes import router as job_router
 from app.api.ats_routes import router as ats_router
+from app.api.ats_scoring_routes import router as ats_scoring_router
 
 app = FastAPI(
     title="SYS-AI Recruitment API",
@@ -27,7 +28,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
+app.include_router(ats_scoring_router)
 app.include_router(jd_router)
 
 
