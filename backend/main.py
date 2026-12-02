@@ -1,8 +1,12 @@
 
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.config import get_frontend_origins
 from app.api.auth_routes import router as auth_router
 from jd_routes import router as jd_router
 from app.db.session import engine
@@ -22,7 +26,7 @@ app.include_router(job_router)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=get_frontend_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -50,8 +54,9 @@ def readiness_check():
             "database": "connected"
         }
 
-    except Exception:
-        return {
-            "status": "error",
-            "database": "disconnected"
-        }
+    except SQLAlchemyError as error:
+        logging.getLogger(__name__).warning("Database readiness check failed: %s", error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"status": "error", "database": "disconnected"},
+        ) from error

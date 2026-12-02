@@ -2,6 +2,34 @@
 
 This prototype runs on a developer's Mac. It uploads exactly five PDF resumes to a private Amazon S3 bucket, extracts selectable PDF text locally, sends the text to the Google Gemini API, records returned token usage, and creates local CSV/text reports.
 
+This directory also contains the FastAPI recruitment API. Install its dependencies separately with `requirements-api.txt`; that file includes `requirements_s3.txt` so the existing resume scripts and tests remain available.
+
+## FastAPI API setup
+
+From the repository root:
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-api.txt
+test -f .env || cp .env.example .env
+```
+
+Edit `backend/.env` before starting the API. Set `DATABASE_URL` to a local PostgreSQL database, replace the JWT secret placeholder with a newly generated secret of at least 32 bytes (generate one with `python -c 'import secrets; print(secrets.token_urlsafe(48))'`), and set `FRONTEND_ORIGINS` to the exact browser origins. Development defaults allow `http://localhost:5174` and `http://localhost:5173`; staging and production require explicitly configured HTTPS origins. Do not use a wildcard origin or commit `.env`.
+
+Start the API from the `backend` directory:
+
+```bash
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+```
+
+The liveness endpoint is `http://localhost:8000/api/v1/health`, database readiness is `http://localhost:8000/api/v1/health/ready`, and interactive API documentation is `http://localhost:8000/docs`. Readiness returns HTTP 503 if the database cannot be reached.
+
+Alembic migrations are not applied automatically at startup. Before applying one, verify that `DATABASE_URL` points only to the intended local development database. Never use these local setup instructions to migrate staging or production.
+
+The API login endpoint uses OAuth2 form fields: `username` contains the account email and `password` contains the password. Provisioned account credentials are required; the frontend no longer offers a demo-token login.
+
 ## Architecture
 
 - Local Mac: Python script, PDF text extraction, reports
@@ -13,7 +41,7 @@ Gemini is an external Google API. Direct Gemini API usage is billed separately f
 
 ## Requirements
 
-- Python 3.10+ recommended
+- Python 3.11 or newer for the FastAPI API and CI workflow
 - Existing private S3 bucket in the configured AWS region
 - AWS CLI credentials for an IAM identity allowed to upload objects to the bucket
 - Gemini API key

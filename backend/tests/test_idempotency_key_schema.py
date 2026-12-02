@@ -8,7 +8,8 @@ from botocore.exceptions import ClientError
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-import lambda_function
+with patch("boto3.client"), patch("boto3.resource"):
+    import lambda_function
 
 
 def conditional_check_failed(operation):

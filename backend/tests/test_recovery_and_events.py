@@ -2,7 +2,8 @@ import json
 import unittest
 from unittest.mock import patch
 
-import lambda_function
+with patch("boto3.client"), patch("boto3.resource"):
+    import lambda_function
 
 
 class TestRecoveryAndEmbeddedEvents(unittest.TestCase):

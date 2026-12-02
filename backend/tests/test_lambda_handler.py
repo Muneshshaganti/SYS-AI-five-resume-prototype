@@ -7,7 +7,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-import lambda_function
+with patch("boto3.client"), patch("boto3.resource"):
+    import lambda_function
 
 
 def sqs_event(body, message_id="msg-1"):

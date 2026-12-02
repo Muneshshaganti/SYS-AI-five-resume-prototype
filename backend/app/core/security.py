@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
+import uuid
 
 import jwt
 from dotenv import load_dotenv
@@ -14,14 +15,19 @@ load_dotenv(env_path)
 
 password_hash = PasswordHash.recommended()
 
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "").strip()
+JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256").strip()
 ACCESS_TOKEN_EXPIRE_MINUTES = int(
     os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 )
 
-if not JWT_SECRET_KEY:
-    raise ValueError("JWT_SECRET_KEY is missing from .env")
+if len(JWT_SECRET_KEY.encode("utf-8")) < 32 or JWT_SECRET_KEY.startswith("replace_with_"):
+    raise ValueError(
+        "JWT_SECRET_KEY must be a generated secret containing at least 32 bytes. "
+        "Do not use the placeholder in .env.example."
+    )
+if ACCESS_TOKEN_EXPIRE_MINUTES < 1:
+    raise ValueError("ACCESS_TOKEN_EXPIRE_MINUTES must be greater than zero.")
 
 
 # Existing password hashing functions
@@ -38,24 +44,6 @@ def verify_password(
         hashed_password
     )
 
-
-# New JWT token generation function
-def create_access_token(data: dict) -> str:
-    to_encode = data.copy()
-
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
-    )
-
-    to_encode.update({"exp": expire})
-
-    return jwt.encode(
-        to_encode,
-        JWT_SECRET_KEY,
-        algorithm=JWT_ALGORITHM
-    )
-
-import uuid
 
 def create_access_token(data: dict) -> str:
     to_encode = data.copy()
