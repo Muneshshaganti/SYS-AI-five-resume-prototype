@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import require_roles
 from app.db.session import get_db
 from app.models.job import Job
-from app.models.recruitment import Application, ATSResult
+from app.models.recruitment import Application, ApplicationEvent, ATSResult
 from app.models.user import User
 from app.schemas.ats import ATSConfigUpdate, ATSEvaluateApplicationRequest, ATSJobCriteria, ATSWeights, ATSThresholds
 from app.services.ats_scoring import calculate_ats_score
@@ -94,7 +94,23 @@ def evaluate_application(
         explanation=result["explanation"],
     )
     db.add(record)
-    application.processing_status = "COMPLETED" if result["overall_score"] is not None else "PENDING_EVIDENCE"
+    application.processing_status = (
+        "COMPLETED" if result["overall_score"] is not None
+        else "FAILED" if result["screening_status"] == "MANUAL_REVIEW"
+        else "PENDING_EVIDENCE"
+    )
+    db.add(ApplicationEvent(
+        application_id=application.id,
+        event_type="ATS_EVALUATED",
+        status=result["screening_status"],
+        message="Deterministic ATS evaluation completed.",
+        actor_user_id=current_user.id,
+        details={
+            "score_available": result["overall_score"] is not None,
+            "scoring_version": result["scoring_version"],
+            "config_version": int(config.get("version", 0)),
+        },
+    ))
     db.commit()
     db.refresh(record)
     return {"id": record.id, "application_id": application.id, **result}
