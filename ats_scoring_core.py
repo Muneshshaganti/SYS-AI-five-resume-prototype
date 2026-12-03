@@ -4,8 +4,12 @@ import os
 import re
 
 WEIGHTS = {
-    "technical_skills": 35, "experience": 20, "education": 15,
-    "projects": 10, "additional_requirements": 10, "location_suitability": 10,
+    "technical_skills": float(os.getenv("ATS_WEIGHT_SKILLS", "35")),
+    "experience": float(os.getenv("ATS_WEIGHT_EXPERIENCE", "20")),
+    "education": float(os.getenv("ATS_WEIGHT_EDUCATION", "15")),
+    "projects": float(os.getenv("ATS_WEIGHT_PROJECTS", "10")),
+    "certifications": float(os.getenv("ATS_WEIGHT_CERTIFICATIONS", "10")),
+    "location_suitability": float(os.getenv("ATS_WEIGHT_LOCATION", "10")),
 }
 MINIMUM_SCORE = float(os.getenv("ATS_MINIMUM_SCORE", "60"))
 STRONG_MATCH_SCORE = float(os.getenv("ATS_STRONG_MATCH_SCORE", "80"))
@@ -127,8 +131,8 @@ def parse_evidence_response(response_text, resume_text, jd_text):
         if not isinstance(item["remote_allowed"], bool):
             raise ValueError("remote_allowed must be boolean.")
 
-    if not isinstance(candidate["skills"], list):
-        raise ValueError("Candidate skills must be an array.")
+    if candidate["skills"] is not None and not isinstance(candidate["skills"], list):
+        raise ValueError("Candidate skills must be an array or null.")
     for item in candidate["skills"]:
         if not isinstance(item, dict) or set(item) != {"name", "evidence"}:
             raise ValueError("Candidate skill schema is invalid.")
@@ -154,8 +158,10 @@ def parse_evidence_response(response_text, resume_text, jd_text):
             raise ValueError("Candidate field of study is not supported by resume evidence.")
 
     for field in ("projects", "certifications"):
+        if candidate[field] is None:
+            continue
         if not isinstance(candidate[field], list):
-            raise ValueError("Candidate " + field + " must be an array.")
+            raise ValueError("Candidate " + field + " must be an array or null.")
         for item in candidate[field]:
             name_key = "title" if field == "projects" else "name"
             if not isinstance(item, dict) or set(item) != {name_key, "evidence"}:
@@ -192,7 +198,7 @@ def qualification_rank(value):
 def calculate_ats_score(criteria, evidence, weights=None):
     """Calculate category and total scores from evidence. Never accepts model scores."""
     weights = weights or WEIGHTS
-    if set(weights) != set(WEIGHTS) or any(value < 0 for value in weights.values()) or sum(weights.values()) != 100:
+    if set(weights) != set(WEIGHTS) or any(value < 0 for value in weights.values()) or abs(sum(weights.values()) - 100) > 0.0001:
         raise ValueError("Six ATS weights must be configured and total 100.")
     categories = {}
     matched_skills, missing_skills = [], []
@@ -284,17 +290,17 @@ def calculate_ats_score(criteria, evidence, weights=None):
             "weight_percent": weight, "weighted_contribution": round(score * weight / 100, 2)}
         assessed += weight
 
-    reqs, items, weight = criteria["certification_requirements"], evidence["certifications"], weights["additional_requirements"]
+    reqs, items, weight = criteria["certification_requirements"], evidence["certifications"], weights["certifications"]
     if not reqs:
-        categories["additional_requirements"] = empty_category(weight, "not_applicable", "No certification requirements in the JD.")
+        categories["certifications"] = empty_category(weight, "not_applicable", "No certification requirements in the JD.")
     elif items is None:
         applicable += weight
-        categories["additional_requirements"] = empty_category(weight, "insufficient", "Certification extraction is pending.")
+        categories["certifications"] = empty_category(weight, "insufficient", "Certification extraction is pending.")
     else:
         applicable += weight
         matched = [req["name"] for req in reqs if any(term_norm(cert["name"]) == term_norm(req["name"]) and has_term(cert["evidence"], req["name"]) for cert in items)]
         score = round(len(matched) / len(reqs) * 100, 2)
-        categories["additional_requirements"] = {"score": score, "evidence_status": "available",
+        categories["certifications"] = {"score": score, "evidence_status": "available",
             "evidence": str(len(matched)) + " of " + str(len(reqs)) + " certifications evidenced.",
             "weight_percent": weight, "weighted_contribution": round(score * weight / 100, 2)}
         assessed += weight
