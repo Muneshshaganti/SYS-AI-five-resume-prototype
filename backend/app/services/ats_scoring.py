@@ -6,7 +6,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence
 
 
-SCORING_VERSION = "1.0.1"
+SCORING_VERSION = "1.0.2"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -242,10 +242,15 @@ def calculate_ats_score(
         "location": _score_location(criteria, evidence, weights.location),
     }
     invalid = [name for name, item in categories.items() if item["evidence_status"] in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}]
-    coverage = round(sum(
+    applicable_weight = sum(
+        category["weight"] for category in categories.values()
+        if category["evidence_status"] != "NOT_APPLICABLE"
+    )
+    assessed_weight = sum(
         category["weight"] for category in categories.values()
         if category["score"] is not None
-    ), 2)
+    )
+    coverage = round((assessed_weight / applicable_weight) * 100.0, 2) if applicable_weight else 0.0
     for category in categories.values():
         if category["score"] is not None:
             category["weighted_points"] = round(category["score"] * category["weight"] / 100.0, 2)
@@ -253,21 +258,24 @@ def calculate_ats_score(
     if invalid:
         overall, status = None, "MANUAL_REVIEW"
         explanation = "One or more extracted values need review because the cited evidence does not support a deterministic match: " + ", ".join(invalid) + "."
-    elif coverage < thresholds.minimum_evidence_coverage or coverage == 0:
+    elif applicable_weight == 0:
+        overall, status = None, "MANUAL_REVIEW"
+        explanation = "No job-specific ATS criteria are configured. HR must configure at least one scoring criterion before screening."
+    elif coverage < thresholds.minimum_evidence_coverage or assessed_weight == 0:
         overall, status = None, "PENDING_EVIDENCE"
         explanation = (
-            f"Only {coverage:g}% of configured weight has evidence; "
+            f"Evidence is available for {coverage:g}% of the configured applicable criteria; "
             f"{thresholds.minimum_evidence_coverage:g}% is required before a score is published."
         )
     else:
         points = sum(category["weighted_points"] or 0 for category in categories.values())
-        overall = round(points / coverage * 100.0, 2)
+        overall = round(points / (assessed_weight / 100.0), 2)
         status = (
             "STRONG_MATCH" if overall >= thresholds.strong_match_score
             else "REVIEW_REQUIRED" if overall >= thresholds.minimum_score
             else "BELOW_THRESHOLD"
         )
-        explanation = f"Score calculated from {coverage:g}% evidence coverage using configured weights. Human review is required."
+        explanation = f"Score calculated from the configured applicable criteria with {coverage:g}% evidence coverage. Human review is required."
 
     return {
         "scoring_version": SCORING_VERSION,
