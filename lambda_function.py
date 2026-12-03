@@ -17,6 +17,7 @@ from docx import Document
 from google import genai
 from pypdf import PdfReader
 from boto3.dynamodb.conditions import Key
+from ats_scoring_core import WEIGHTS as ATS_SCORING_WEIGHTS, parse_evidence_response, calculate_ats_score
 
 REGION = os.getenv("AWS_REGION", "ap-south-1")
 BUCKET = os.getenv("S3_BUCKET_NAME", "sys-ai-resumes")
@@ -366,7 +367,7 @@ def parse_response(text):
     return data
 
 
-WEIGHTS = {
+LEGACY_WEIGHTS = {
     "technical_skills": 35,
     "experience": 20,
     "education": 15,
@@ -374,6 +375,7 @@ WEIGHTS = {
     "additional_requirements": 10,
     "location_suitability": 10,
 }
+WEIGHTS = ATS_SCORING_WEIGHTS
 
 # These are initial business rules. Adjust them with HR after reviewing test results.
 SHORTLIST_THRESHOLD = float(os.getenv("SHORTLIST_THRESHOLD", "70"))
@@ -386,7 +388,7 @@ def calculate_weighted_score(category_evaluations):
     available_weight = 0
     breakdown = {}
 
-    for category, weight in WEIGHTS.items():
+    for category, weight in LEGACY_WEIGHTS.items():
         evaluation = category_evaluations[category]
         score = evaluation["score"]
         status = evaluation["evidence_status"]
