@@ -21,7 +21,7 @@ def dashboard_stats(db: Session = Depends(get_db), current_user: User = Depends(
         "open_jobs": db.query(func.count(Job.id)).filter(func.lower(Job.status).in_(["open", "published", "active"])).scalar() or 0,
         "applications": db.query(func.count(Application.id)).scalar() or 0,
         "ats_completed": db.query(func.count(latest_results.c.id)).filter(latest_results.c.overall_score.isnot(None)).scalar() or 0,
-        "strong_matches": db.query(func.count(latest_results.c.id)).filter(latest_results.c.overall_score >= 80).scalar() or 0,
+        "strong_matches": db.query(func.count(latest_results.c.id)).filter(latest_results.c.screening_status == "STRONG_MATCH").scalar() or 0,
         "processing_failures": db.query(func.count(Application.id)).filter(Application.processing_status == "FAILED").scalar() or 0,
         "assessments_pending": None,
         "interviews_scheduled": None,
