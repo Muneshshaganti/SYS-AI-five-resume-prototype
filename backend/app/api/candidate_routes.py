@@ -140,12 +140,8 @@ def submit_application(payload: CandidateApplicationSubmit, db: Session = Depend
         )
         db.add(candidate)
         db.flush()
-    else:
-        candidate.full_name = payload.full_name.strip()
-        if payload.phone is not None:
-            candidate.phone = payload.phone
-        if payload.location is not None:
-            candidate.location = payload.location
+    # Public intake may identify an existing candidate by email, but it must not
+    # overwrite that person's profile fields without an authenticated profile flow.
 
     existing = db.query(Application).filter(
         Application.candidate_id == candidate.id,

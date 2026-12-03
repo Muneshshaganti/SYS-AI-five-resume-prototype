@@ -96,7 +96,7 @@ def evaluate_application(
     db.add(record)
     application.processing_status = (
         "COMPLETED" if result["overall_score"] is not None
-        else "FAILED" if result["screening_status"] == "MANUAL_REVIEW"
+        else "MANUAL_REVIEW" if result["screening_status"] == "MANUAL_REVIEW"
         else "PENDING_EVIDENCE"
     )
     db.add(ApplicationEvent(

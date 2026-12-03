@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
-from app.core.auth import require_role
+from app.core.auth import require_role, require_roles
 from app.db.session import get_db
 from app.models.job import Job
 from app.models.user import User
@@ -95,7 +95,7 @@ def create_job(
 @router.get("/")
 def get_all_jobs(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("HR Admin")),
+    current_user: User = Depends(require_roles("HR Admin", "Recruiter", "Interviewer", "Reviewer")),
 ):
     jobs = db.query(Job).order_by(Job.id.desc()).all()
     return {"status": "success", "total_jobs": len(jobs), "jobs": [serialize_job(job) for job in jobs]}
