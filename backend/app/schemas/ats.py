@@ -1,3 +1,5 @@
+import re
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -79,8 +81,8 @@ class LocationEvidence(StrictSchema):
 
 
 class CandidateEvidence(StrictSchema):
-    # None means extraction has not supplied this category. [] means extraction
-    # completed but found no matching evidence.
+    # None means extraction has not supplied the category. [] means extraction
+    # completed but found no relevant evidence in the resume.
     skills: list[SkillEvidence] | None = None
     experience: ExperienceEvidence | None = None
     education: EducationEvidence | None = None
@@ -107,5 +109,32 @@ class ATSConfigUpdate(StrictSchema):
     criteria: ATSJobCriteria = Field(default_factory=ATSJobCriteria)
 
 
+def _normalize_source(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().casefold()
+
+
 class ATSEvaluateApplicationRequest(StrictSchema):
+    resume_text: str = Field(min_length=20, max_length=100_000)
     evidence: CandidateEvidence
+
+    @model_validator(mode="after")
+    def evidence_quotes_must_exist_in_resume(self):
+        source = _normalize_source(self.resume_text)
+        quotes: list[EvidenceQuote] = []
+        for category in (self.evidence.skills or [], self.evidence.projects or [], self.evidence.certifications or []):
+            for item in category:
+                quotes.extend(item.evidence)
+        if self.evidence.experience:
+            quotes.extend(self.evidence.experience.evidence)
+        if self.evidence.education:
+            quotes.extend(self.evidence.education.evidence)
+        if self.evidence.location:
+            quotes.extend(self.evidence.location.evidence)
+
+        for quote in quotes:
+            if _normalize_source(quote.text) not in source:
+                raise ValueError(
+                    "Every evidence quote must be an exact excerpt from resume_text "
+                    "(whitespace and letter case may differ)."
+                )
+        return self
