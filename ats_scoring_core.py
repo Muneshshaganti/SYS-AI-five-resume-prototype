@@ -313,7 +313,7 @@ def calculate_ats_score(criteria, evidence, weights=None):
         categories["location_suitability"] = empty_category(weight, "insufficient", "Candidate location is not available.")
     else:
         applicable += weight
-        match = term_norm(item["location"]) in [term_norm(x) for x in req["allowed_locations"]]
+        match = any(has_term(item["location"], place) for place in req["allowed_locations"])
         score = 100 if match else 0
         categories["location_suitability"] = {"score": score, "evidence_status": "available",
             "evidence": "Candidate location " + ("matches" if match else "does not match") + " the JD location.",
