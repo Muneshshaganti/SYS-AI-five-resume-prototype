@@ -25,10 +25,11 @@ def dashboard_stats(db: Session = Depends(get_db), current_user: User = Depends(
         "processing_failures": db.query(func.count(Application.id)).filter(Application.processing_status == "FAILED").scalar() or 0,
         "assessments_pending": None,
         "interviews_scheduled": None,
-        "final_decisions": None,
+        "final_decisions": db.query(func.count(Application.id)).filter(
+            func.upper(Application.status).in_(["SELECTED", "REJECTED"])
+        ).scalar() or 0,
         "unavailable_metrics": {
             "assessments_pending": "Assessment persistence/reporting is not connected yet.",
             "interviews_scheduled": "Interview persistence/reporting is not connected yet.",
-            "final_decisions": "Decision history/reporting is not connected yet.",
         },
     }
