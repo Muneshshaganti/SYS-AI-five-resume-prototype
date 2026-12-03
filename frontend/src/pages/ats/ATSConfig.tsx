@@ -4,54 +4,106 @@ import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
 
 const DEFAULT_WEIGHTS = {
-  'Skills Match': 30,
-  Experience: 25,
-  Education: 20,
-  Location: 15,
-  'AI Semantic Match': 10,
+  skills: 35,
+  experience: 20,
+  education: 15,
+  projects: 10,
+  certifications: 10,
+  location: 10,
 };
 
 type WeightKey = keyof typeof DEFAULT_WEIGHTS;
+type JobOption = { id: number | string; title: string; status?: string };
+
+const splitList = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
+const listValue = (value: unknown) => Array.isArray(value)
+  ? value.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean).join(', ')
+  : '';
 
 export default function ATSConfig() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const queryJobId = searchParams.get('jobId');
-  const [jobs, setJobs] = useState<Array<{id: string; title: string}>>([]);
-  const [selectedJobId, setSelectedJobId] = useState(queryJobId || '');
+  const queryJobId = searchParams.get('jobId') || '';
+  const [jobs, setJobs] = useState<JobOption[]>([]);
+  const [selectedJobId, setSelectedJobId] = useState(queryJobId);
   const [jobsLoading, setJobsLoading] = useState(true);
-  useEffect(() => {
-    let active = true;
-    const loadJobs = async () => {
-      try {
-        const response = await api.get('/jobs');
-        const rows = Array.isArray(response.data) ? response.data : response.data?.jobs || response.data?.items || [];
-        if (active) {
-          setJobs(rows);
-          setSelectedJobId((current) => rows.some((job: any) => String(job.id) === current) ? current : String(rows[0]?.id || ''));
-        }
-      } catch (error) {
-        console.error('Failed to load jobs for ATS configuration', error);
-      } finally {
-        if (active) setJobsLoading(false);
-      }
-    };
-    void loadJobs();
-    return () => { active = false; };
-  }, []);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
 
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
   const [minimumScore, setMinimumScore] = useState(60);
-  const [loading, setLoading] = useState(false);
+  const [strongMatchScore, setStrongMatchScore] = useState(80);
+  const [minimumCoverage, setMinimumCoverage] = useState(80);
+  const [requiredSkills, setRequiredSkills] = useState('');
+  const [minimumExperience, setMinimumExperience] = useState('');
+  const [minimumEducation, setMinimumEducation] = useState('');
+  const [educationFields, setEducationFields] = useState('');
+  const [projectKeywords, setProjectKeywords] = useState('');
+  const [requiredCertifications, setRequiredCertifications] = useState('');
+  const [allowedLocations, setAllowedLocations] = useState('');
+  const [remoteAllowed, setRemoteAllowed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    api.get('/jobs/')
+      .then((response) => {
+        const rows = response.data?.jobs || response.data?.items || [];
+        if (!active) return;
+        setJobs(rows);
+        const initial = rows.some((job: JobOption) => String(job.id) === queryJobId)
+          ? queryJobId
+          : String(rows[0]?.id || '');
+        setSelectedJobId(initial);
+      })
+      .catch((error) => {
+        console.error('Failed to load jobs for ATS configuration', error);
+        if (active) setLoadError('Jobs could not be loaded. Check your API connection and permissions.');
+      })
+      .finally(() => { if (active) setJobsLoading(false); });
+    return () => { active = false; };
+  }, [queryJobId]);
+
+  useEffect(() => {
+    if (!selectedJobId) return;
+    let active = true;
+    setLoadingConfig(true);
+    setLoadError('');
+    api.get('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config')
+      .then((response) => {
+        if (!active) return;
+        const config = response.data || {};
+        setWeights({ ...DEFAULT_WEIGHTS, ...(config.weights || {}) });
+        setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
+        setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
+        setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
+        const criteria = config.criteria || {};
+        setRequiredSkills(listValue(criteria.required_skills));
+        setMinimumExperience(criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years));
+        setMinimumEducation(criteria.minimum_education_level || '');
+        setEducationFields(listValue(criteria.relevant_education_fields));
+        setProjectKeywords(listValue(criteria.project_keywords));
+        setRequiredCertifications(listValue(criteria.required_certifications));
+        setAllowedLocations(listValue(criteria.allowed_locations || (criteria.location ? [criteria.location] : [])));
+        setRemoteAllowed(Boolean(criteria.remote_allowed));
+      })
+      .catch((error) => {
+        console.error('Failed to load ATS configuration', error);
+        if (active) setLoadError('Saved ATS configuration could not be loaded.');
+      })
+      .finally(() => { if (active) setLoadingConfig(false); });
+    return () => { active = false; };
+  }, [selectedJobId]);
 
   const totalWeight = useMemo(
     () => Object.values(weights).reduce((total, value) => total + Number(value || 0), 0),
     [weights],
   );
-  const isValid = Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)
-    && totalWeight === 100
-    && minimumScore >= 0
-    && minimumScore <= 100;
+  const valid = Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)
+    && Math.abs(totalWeight - 100) < 0.0001
+    && minimumScore >= 0 && minimumScore <= 100
+    && strongMatchScore >= minimumScore && strongMatchScore <= 100
+    && minimumCoverage >= 0 && minimumCoverage <= 100;
 
   const updateWeight = (key: WeightKey, value: string) => {
     const parsed = Number(value);
@@ -61,136 +113,179 @@ export default function ATSConfig() {
   const handleReset = () => {
     setWeights({ ...DEFAULT_WEIGHTS });
     setMinimumScore(60);
+    setStrongMatchScore(80);
+    setMinimumCoverage(80);
   };
 
   const handleSave = async () => {
     if (!selectedJobId) {
-      toast.error('Create or select a job before saving ATS configuration.');
+      toast.error('Select a job before saving ATS configuration.');
       return;
     }
-    if (!isValid) {
-      toast.error('ATS weights must total exactly 100%.');
+    if (!valid) {
+      toast.error('Weights must total 100%. Strong-match threshold must be at least the minimum score.');
       return;
     }
-
-    setLoading(true);
+    setSaving(true);
     try {
-      await api.post(`/jobs/${encodeURIComponent(selectedJobId)}/ats-config`, {
-        job_id: selectedJobId,
+      const skills = splitList(requiredSkills).map((name) => ({ name, aliases: [], importance: 1 }));
+      await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
         weights,
-        thresholds: { minimum_score: minimumScore },
+        thresholds: {
+          minimum_score: minimumScore,
+          strong_match_score: strongMatchScore,
+          minimum_evidence_coverage: minimumCoverage,
+        },
+        criteria: {
+          required_skills: skills,
+          minimum_experience_years: minimumExperience.trim() === '' ? null : Number(minimumExperience),
+          minimum_education_level: minimumEducation.trim() || null,
+          relevant_education_fields: splitList(educationFields),
+          project_keywords: splitList(projectKeywords),
+          required_certifications: splitList(requiredCertifications),
+          location: splitList(allowedLocations)[0] || null,
+          allowed_locations: splitList(allowedLocations),
+          remote_allowed: remoteAllowed,
+        },
       });
-      toast.success('ATS configuration saved.');
+      toast.success('ATS configuration saved for this job.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
-      toast.error(error?.response?.data?.detail || 'ATS configuration was not saved. Check the API and try again.');
+      toast.error(error?.response?.data?.detail || 'ATS configuration was not saved.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
+
+  const categories: Array<{ key: WeightKey; label: string; description: string }> = [
+    { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
+    { key: 'experience', label: 'Relevant Experience', description: 'Verified years compared with the job minimum' },
+    { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
+    { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
+    { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
+    { key: 'location', label: 'Location', description: 'Exact match against approved work locations' },
+  ];
 
   return (
     <div className="w-full">
       <div className="page-header">
         <div>
           <h1>ATS Configuration</h1>
-          <div className="sub">Configure role-specific scoring weights. Proposed defaults require HR approval; the total must equal 100%.</div>
+          <div className="sub">Configure deterministic Python scoring rules for each job. HR-approved weights must total 100%.</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={handleReset} disabled={loading}>Reset Defaults</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={loading || !selectedJobId || !isValid}>
-            {loading ? 'Saving…' : 'Save Configuration'}
+          <button className="btn btn-outline" onClick={handleReset} disabled={saving || loadingConfig}>Reset default weights</button>
+          <button className="btn btn-primary" onClick={handleSave} disabled={saving || loadingConfig || !selectedJobId || !valid}>
+            {saving ? 'Saving…' : 'Save Configuration'}
           </button>
         </div>
       </div>
 
-      {!selectedJobId && (
-        <div className="alert alert-amber mb-20">
-          <span className="alert-icon">⚠️</span>
-          <span>
-            No job is selected. <Link to="/jobs/new" style={{fontWeight: 700, textDecoration: 'underline'}}>Create a job first</Link> or select an existing job below.
-          </span>
-        </div>
-      )}
-
-      <div className="stepper">
-        <div className="step done"><div className="step-num">1</div>Job Details</div>
-        <div className="step-line"></div>
-        <div className="step active"><div className="step-num">2</div>ATS Configuration</div>
-        <div className="step-line"></div>
-        <div className="step"><div className="step-num">3</div>Screening</div>
-        <div className="step-line"></div>
-        <div className="step"><div className="step-num">4</div>Assessment</div>
-      </div>
-
+      {loadError && <div className="alert alert-amber mb-20" role="alert">{loadError}</div>}
       <div className="card card-pad mb-16">
-        <div className="field" style={{marginBottom: 0}}>
-          <label htmlFor="ats-job-select">Job Opening</label>
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label htmlFor="ats-job-select">Job opening</label>
           <select id="ats-job-select" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)} disabled={jobsLoading || jobs.length === 0}>
             {jobs.length === 0 && <option value="">No jobs available</option>}
-            {jobs.map((job) => <option key={job.id} value={job.id}>{job.title || job.id}</option>)}
+            {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} {job.status ? '(' + job.status + ')' : ''}</option>)}
           </select>
-          <div className="text-xs text-slate mt-6">Select the job whose ATS configuration you are editing. Existing saved weights need a backend GET endpoint before they can load automatically.</div>
         </div>
       </div>
 
+      {jobsLoading || loadingConfig ? <div className="card card-pad mb-16">Loading saved ATS configuration…</div> : null}
+
       <div className="grid-2">
-        <div className="card card-pad">
-          <div className="section-title">Scoring Criteria</div>
-          {(Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => (
-            <div key={key} className="field">
+        <section className="card card-pad">
+          <div className="section-title">Weighted scoring criteria</div>
+          {categories.map((category) => (
+            <div className="field" key={category.key}>
               <div className="flex justify-between items-center">
-                <label htmlFor={`weight-${key}`}>{key}</label>
-                <b className="mono">{weights[key]}%</b>
+                <label htmlFor={'weight-' + category.key}>{category.label}</label>
+                <b className="mono">{weights[category.key]}%</b>
               </div>
               <input
-                id={`weight-${key}`}
+                id={'weight-' + category.key}
                 type="range"
                 min="0"
                 max="100"
                 step="1"
-                value={weights[key]}
-                onChange={(event) => updateWeight(key, event.target.value)}
+                value={weights[category.key]}
+                onChange={(event) => updateWeight(category.key, event.target.value)}
               />
+              <div className="text-xs text-slate">{category.description}</div>
             </div>
           ))}
-          <div className="divider"></div>
+          <div className="divider" />
           <div className="flex justify-between items-center">
-            <b>Total Weight</b>
-            <b className="mono" style={{color: totalWeight === 100 ? 'var(--green)' : 'var(--red)'}}>{totalWeight}%</b>
+            <b>Total configured weight</b>
+            <b className="mono" style={{ color: Math.abs(totalWeight - 100) < 0.0001 ? 'var(--green)' : 'var(--red)' }}>{totalWeight}%</b>
           </div>
-          <div className="text-xs text-slate mt-6" role="status">
-            {totalWeight === 100 ? 'Weights are balanced and ready to save.' : 'Adjust the criteria so the total equals exactly 100%.'}
-          </div>
-        </div>
+          <p className="text-xs text-slate mt-8">Python calculates the score. LLM output is limited to structured evidence and explanations.</p>
+        </section>
 
-        <div>
-          <div className="card card-pad mb-16">
-            <div className="section-title">Minimum Screening Score</div>
-            <div className="flex justify-between items-center">
-              <label htmlFor="minimum-score">Threshold</label>
-              <b className="mono">{minimumScore}/100</b>
+        <div className="space-y-16">
+          <section className="card card-pad">
+            <div className="section-title">Screening thresholds</div>
+            <div className="field">
+              <div className="flex justify-between"><label htmlFor="minimum-score">Minimum screening score</label><b className="mono">{minimumScore}/100</b></div>
+              <input id="minimum-score" type="range" min="0" max="100" value={minimumScore} onChange={(event) => setMinimumScore(Number(event.target.value))} />
             </div>
-            <input id="minimum-score" type="range" min="0" max="100" value={minimumScore} onChange={(event) => setMinimumScore(Number(event.target.value))} />
-            <p className="text-xs text-slate mt-8">This threshold is a screening aid. HR must review candidate evidence before making a decision.</p>
-          </div>
-          <div className="card card-pad">
-            <div className="section-title">Candidate Data Requirements</div>
-            <div className="alert alert-amber">
-              <span className="alert-icon">⚠️</span>
-              <span>Resume (PDF/DOCX) and reference photo (JPG/PNG) are required for the current candidate verification flow.</span>
+            <div className="field">
+              <div className="flex justify-between"><label htmlFor="strong-score">Strong match score</label><b className="mono">{strongMatchScore}/100</b></div>
+              <input id="strong-score" type="range" min={minimumScore} max="100" value={strongMatchScore} onChange={(event) => setStrongMatchScore(Number(event.target.value))} />
             </div>
-            <p className="text-sm text-slate mt-12">Confirm the photo collection purpose, consent wording, access permissions and retention period with the organisation before enabling biometric verification in production.</p>
-          </div>
+            <div className="field">
+              <div className="flex justify-between"><label htmlFor="minimum-coverage">Minimum evidence coverage</label><b className="mono">{minimumCoverage}%</b></div>
+              <input id="minimum-coverage" type="range" min="0" max="100" value={minimumCoverage} onChange={(event) => setMinimumCoverage(Number(event.target.value))} />
+            </div>
+            <p className="text-xs text-slate">A score remains Pending until enough configured scoring weight has supporting evidence.</p>
+          </section>
+
+          <section className="card card-pad">
+            <div className="section-title">Job-specific requirements</div>
+            <div className="field">
+              <label htmlFor="required-skills">Required skills (comma-separated)</label>
+              <textarea id="required-skills" rows={3} value={requiredSkills} onChange={(event) => setRequiredSkills(event.target.value)} placeholder="Python, FastAPI, PostgreSQL, AWS" />
+            </div>
+            <div className="field">
+              <label htmlFor="minimum-experience">Minimum relevant experience (years)</label>
+              <input id="minimum-experience" type="number" min="0" max="60" step="0.5" value={minimumExperience} onChange={(event) => setMinimumExperience(event.target.value)} placeholder="Leave blank if not required" />
+            </div>
+            <div className="field">
+              <label htmlFor="minimum-education">Minimum qualification</label>
+              <input id="minimum-education" value={minimumEducation} onChange={(event) => setMinimumEducation(event.target.value)} placeholder="Bachelor, Master, Diploma…" />
+            </div>
+            <div className="field">
+              <label htmlFor="education-fields">Relevant education fields</label>
+              <input id="education-fields" value={educationFields} onChange={(event) => setEducationFields(event.target.value)} placeholder="Computer Science, Information Technology" />
+            </div>
+            <div className="field">
+              <label htmlFor="project-keywords">Project requirements / keywords</label>
+              <textarea id="project-keywords" rows={2} value={projectKeywords} onChange={(event) => setProjectKeywords(event.target.value)} placeholder="RAG, multi-agent systems, resume screening" />
+            </div>
+            <div className="field">
+              <label htmlFor="certification-requirements">Required certifications</label>
+              <input id="certification-requirements" value={requiredCertifications} onChange={(event) => setRequiredCertifications(event.target.value)} placeholder="AWS Certified Developer, AZ-900" />
+            </div>
+            <div className="field">
+              <label htmlFor="allowed-locations">Allowed work locations</label>
+              <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
+            </div>
+            <label className="flex items-center gap-8 text-sm">
+              <input type="checkbox" checked={remoteAllowed} onChange={(event) => setRemoteAllowed(event.target.checked)} />
+              Remote role — exclude location from ATS scoring
+            </label>
+          </section>
         </div>
       </div>
 
       <div className="flex gap-8 justify-end mt-20">
         <button className="btn btn-outline" onClick={() => navigate('/jobs')}>Back to Jobs</button>
-        <button className="btn btn-primary" onClick={handleSave} disabled={loading || !selectedJobId || !isValid}>
-          {loading ? 'Saving…' : 'Save ATS Configuration'}
+        <button className="btn btn-primary" onClick={handleSave} disabled={saving || loadingConfig || !selectedJobId || !valid}>
+          {saving ? 'Saving…' : 'Save ATS Configuration'}
         </button>
       </div>
+      {!selectedJobId && !jobsLoading && <div className="alert alert-amber mt-16">Create a job first. <Link to="/jobs/new" className="underline font-semibold">Create job</Link></div>}
     </div>
   );
 }

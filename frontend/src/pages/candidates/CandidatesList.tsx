@@ -1,836 +1,352 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../lib/api';
-import { legacyHelpers } from '../../lib/legacy-html';
 import toast from 'react-hot-toast';
+import { api } from '../../lib/api';
 
-interface CandidateProfile {
-  id: string | number;
-  applicationId: string;
-  name: string;
+type ATSResult = {
+  total_score: number | null;
+  screening_status?: string;
+  coverage_weight_pct?: number;
+  matched_skills?: string[];
+  missing_skills?: string[];
+  explanation?: string;
+};
+
+type CandidateApplication = {
+  id: number;
+  application_id: number;
+  job_id: number;
+  job_title: string;
+  job_code?: string | null;
+  full_name: string;
   email: string;
-  phone: string;
-  score: number;
-  skills: number;
-  exp: number;
-  edu: number;
-  proj: number;
-  certScore: number;
-  loc: string;
-  cert: string;
-  years: string;
-  cat: 'Strong' | 'Good' | 'Moderate' | 'Low';
-  hasScore: boolean;
-  hasBreakdown: boolean;
+  phone?: string | null;
+  location?: string | null;
   status: string;
-  matchedSkills: string[];
-  missingSkills: string[];
-  aiRationale: string;
+  processing_status: string;
+  created_at: string;
+  ats_score: ATSResult | null;
+};
+
+type JobOption = { id: number; title: string; status?: string };
+
+const STATUS_OPTIONS = ['APPLIED', 'SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED', 'INVITED'];
+const SCREENING_OPTIONS = ['STRONG_MATCH', 'REVIEW_REQUIRED', 'BELOW_THRESHOLD', 'PENDING_EVIDENCE', 'MANUAL_REVIEW'];
+
+function scoreLabel(result: ATSResult | null | undefined) {
+  return result?.total_score === null || result?.total_score === undefined
+    ? 'Pending'
+    : result.total_score.toFixed(1) + '/100';
+}
+
+function statusLabel(value: string) {
+  return value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 export default function CandidatesList() {
   const navigate = useNavigate();
-  const [candidates, setCandidates] = useState<CandidateProfile[]>([]);
+  const [rows, setRows] = useState<CandidateApplication[]>([]);
+  const [jobs, setJobs] = useState<JobOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
-  const [selectedCandidate, setSelectedCandidate] = useState<CandidateProfile | null>(null);
-  const [activeFilter, setActiveFilter] = useState<'all' | 'strong' | 'good' | 'score80'>('all');
-  const [selectedLocation, setSelectedLocation] = useState<string>('all');
-  const [customLocations, setCustomLocations] = useState<string[]>([]);
-  const [showAddLocationModal, setShowAddLocationModal] = useState(false);
-  const [newLocationInput, setNewLocationInput] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [exporting, setExporting] = useState(false);
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [jobId, setJobId] = useState('');
+  const [applicationStatus, setApplicationStatus] = useState('');
+  const [screeningStatus, setScreeningStatus] = useState('');
+  const [sortBy, setSortBy] = useState<'created_at' | 'name' | 'score'>('created_at');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [total, setTotal] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkDecision, setBulkDecision] = useState('SHORTLISTED');
 
-  useEffect(() => {
-    let active = true;
-    const fetchCandidates = async () => {
-      setLoading(true);
-      setLoadError('');
-      try {
-        const response = await api.get('/candidates');
-        const rows = Array.isArray(response.data)
-          ? response.data
-          : response.data?.candidates || response.data?.items || [];
-        const mapped: CandidateProfile[] = rows.map((candidate: any) => {
-          const rawScore = typeof candidate.ats_score === 'number'
-            ? candidate.ats_score
-            : candidate.ats_score?.total_score ?? candidate.applications?.[0]?.ats_score?.total_score;
-          const parsedScore = Number(rawScore);
-          const hasScore = rawScore !== null && rawScore !== undefined && Number.isFinite(parsedScore);
-          const score = hasScore ? Math.max(0, Math.min(100, Math.round(parsedScore))) : 0;
-          const rawStatus = String(candidate.status || candidate.application_status || 'APPLIED').toUpperCase();
-          const mappedStatus = rawStatus;
-          const toSkillNames = (items: any) => (Array.isArray(items) ? items : [])
-            .map((item) => typeof item === 'string' ? item : item?.name)
-            .filter((item): item is string => Boolean(item));
-          const matchedSkills = toSkillNames(candidate.matched_skills || candidate.ats_score?.matched_skills || []);
-          const missingSkills = toSkillNames(candidate.missing_skills || candidate.ats_score?.missing_skills || []);
-          const scoreBreakdown = candidate.score_breakdown || candidate.ats_score?.breakdown || {};
-          return {
-            id: candidate.id,
-            applicationId: String(candidate.application_id || candidate.applications?.[0]?.id || ''),
-            name: candidate.full_name || candidate.name || 'Unnamed candidate',
-            email: candidate.email || '—',
-            phone: candidate.phone || '—',
-            score,
-            hasScore,
-            hasBreakdown: Object.keys(scoreBreakdown).length > 0,
-            skills: Number(scoreBreakdown.skills ?? candidate.skills_score ?? 0),
-            exp: Number(scoreBreakdown.experience ?? candidate.experience_score ?? 0),
-            edu: Number(scoreBreakdown.education ?? candidate.education_score ?? 0),
-            proj: Number(scoreBreakdown.projects ?? candidate.project_score ?? 0),
-            certScore: Number(scoreBreakdown.certifications ?? candidate.certification_score ?? 0),
-            loc: candidate.location || 'Not provided',
-            cert: candidate.certification || candidate.certifications?.[0]?.name || '—',
-            years: candidate.experience_years != null ? `${candidate.experience_years} yrs` : 'Not provided',
-            cat: !hasScore ? 'Low' : score >= 80 ? 'Strong' : score >= 60 ? 'Good' : score >= 40 ? 'Moderate' : 'Low',
-            status: mappedStatus,
-            matchedSkills,
-            missingSkills,
-            aiRationale: candidate.ai_rationale || candidate.screening_explanation || 'Screening explanation is not available yet.',
-          };
-        });
-        if (active) setCandidates(mapped);
-      } catch (error) {
-        console.error('Failed to load candidates', error);
-        if (active) {
-          setCandidates([]);
-          setLoadError('Candidate records could not be loaded. Check the API connection and try again.');
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    void fetchCandidates();
-    return () => { active = false; };
+  const loadJobs = useCallback(async () => {
+    try {
+      const response = await api.get('/jobs/');
+      setJobs(response.data?.jobs || []);
+    } catch (requestError) {
+      console.error('Unable to load jobs for candidate filters', requestError);
+    }
   }, []);
 
-  const uniqueLocations = Array.from(
-    new Set([
-      ...candidates.map(c => c.loc).filter(Boolean),
-      ...customLocations
-    ])
+  const loadCandidates = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response = await api.get('/candidates/', {
+        params: {
+          search: search.trim() || undefined,
+          job_id: jobId || undefined,
+          status: applicationStatus || undefined,
+          screening_status: screeningStatus || undefined,
+          sort_by: sortBy,
+          sort_order: sortOrder,
+          page,
+          page_size: pageSize,
+        },
+      });
+      setRows(response.data?.candidates || []);
+      setTotal(Number(response.data?.total || 0));
+      setSelectedIds([]);
+    } catch (requestError: any) {
+      console.error('Unable to load candidates', requestError);
+      setRows([]);
+      setTotal(0);
+      setError(requestError?.response?.data?.detail || 'Candidate applications could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  }, [search, jobId, applicationStatus, screeningStatus, sortBy, sortOrder, page, pageSize]);
+
+  useEffect(() => { void loadJobs(); }, [loadJobs]);
+  useEffect(() => { void loadCandidates(); }, [loadCandidates]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const selectedOnPage = useMemo(
+    () => rows.length > 0 && rows.every((row) => selectedIds.includes(row.application_id)),
+    [rows, selectedIds],
   );
 
-  const handleAddLocation = (locName: string) => {
-    const trimmed = locName.trim();
-    if (!trimmed) return;
-    if (!uniqueLocations.some(l => l.toLowerCase() === trimmed.toLowerCase())) {
-      setCustomLocations(prev => [...prev, trimmed]);
-    }
-    setSelectedLocation(trimmed);
-    setNewLocationInput('');
-    setShowAddLocationModal(false);
-    toast.success(`Location "${trimmed}" added to filter!`);
+  const toggleSelected = (applicationId: number) => {
+    setSelectedIds((previous) => previous.includes(applicationId)
+      ? previous.filter((id) => id !== applicationId)
+      : [...previous, applicationId]);
   };
 
-  const filteredCandidates = candidates.filter(c => {
-    const query = searchQuery.toLowerCase();
-    const matchesSearch = c.name.toLowerCase().includes(query) ||
-                          c.loc.toLowerCase().includes(query) ||
-                          (c.cert || '').toLowerCase().includes(query) ||
-                          c.matchedSkills.some(s => s.toLowerCase().includes(query));
-    if (!matchesSearch) return false;
-
-    if (activeFilter === 'strong' && (!c.hasScore || c.cat !== 'Strong')) return false;
-    if (activeFilter === 'good' && (!c.hasScore || c.cat !== 'Good')) return false;
-    if (activeFilter === 'score80' && (!c.hasScore || c.score < 80)) return false;
-
-    if (selectedLocation !== 'all' && c.loc.toLowerCase() !== selectedLocation.toLowerCase()) {
-      return false;
-    }
-
-    return true;
-  });
-
-  const handleSendInvite = (cand: CandidateProfile) => {
-    navigate(`/invitations?candidateId=${encodeURIComponent(String(cand.id))}`);
+  const toggleAllOnPage = () => {
+    const visible = rows.map((row) => row.application_id);
+    setSelectedIds((previous) => selectedOnPage
+      ? previous.filter((id) => !visible.includes(id))
+      : Array.from(new Set([...previous, ...visible])));
   };
 
-  const handleUpdateStatus = async (cand: CandidateProfile, newStatus: 'Rejected') => {
+  const exportCsv = async () => {
+    setExporting(true);
     try {
-      if (!cand.applicationId) {
-        toast.error('This candidate has no application ID. The decision API requires an application ID.');
-        return;
-      }
-      await api.post(`/candidates/applications/${encodeURIComponent(cand.applicationId)}/decision`, {
-        decision: 'REJECTED',
-        reason: 'Rejected by HR from the candidate profile review.',
+      const response = await api.get('/candidates/export.csv', {
+        params: {
+          search: search.trim() || undefined,
+          job_id: jobId || undefined,
+          status: applicationStatus || undefined,
+          screening_status: screeningStatus || undefined,
+        },
+        responseType: 'blob',
       });
-      setCandidates((previous) => previous.map((candidate) =>
-        candidate.id === cand.id ? { ...candidate, status: newStatus } : candidate,
-      ));
-      if (selectedCandidate?.id === cand.id) {
-        setSelectedCandidate({ ...selectedCandidate, status: newStatus });
-      }
-      toast.success(`Candidate ${cand.name} marked as rejected.`);
-    } catch (error: any) {
-      console.error('Failed to save candidate decision', error);
-      toast.error(error?.response?.data?.detail || 'Decision was not saved. Please retry.');
+      const url = URL.createObjectURL(new Blob([response.data], { type: 'text/csv;charset=utf-8;' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = 'candidate-pipeline.csv';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (requestError) {
+      console.error('Candidate export failed', requestError);
+      toast.error('Candidate export failed. Check your permissions and try again.');
+    } finally {
+      setExporting(false);
     }
   };
 
-  const exportCsv = () => {
-    const headers = ['Name', 'Email', 'Phone', 'ATS Score', 'Status', 'Location', 'Matched Skills', 'Missing Skills'];
-    const rows = candidates.map((candidate) => [
-      candidate.name,
-      candidate.email,
-      candidate.phone,
-      candidate.hasScore ? String(candidate.score) : '',
-      candidate.status,
-      candidate.loc,
-      candidate.matchedSkills.join('; '),
-      candidate.missingSkills.join('; '),
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) => row.map((value) => '"' + String(value).replace(/"/g, '""') + '"').join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'candidate-pipeline.csv';
-    link.click();
-    URL.revokeObjectURL(url);
+  const applyBulkDecision = async () => {
+    if (!selectedIds.length) return;
+    setBulkSaving(true);
+    try {
+      await api.post('/candidates/applications/bulk-decision', {
+        application_ids: selectedIds,
+        decision: bulkDecision,
+        reason: 'Bulk decision recorded from Candidate Management.',
+      });
+      toast.success(selectedIds.length + ' application(s) updated.');
+      await loadCandidates();
+    } catch (requestError: any) {
+      console.error('Bulk candidate decision failed', requestError);
+      toast.error(requestError?.response?.data?.detail || 'Bulk decision could not be saved.');
+    } finally {
+      setBulkSaving(false);
+    }
+  };
+
+  const resetFilters = () => {
+    setSearch('');
+    setJobId('');
+    setApplicationStatus('');
+    setScreeningStatus('');
+    setSortBy('created_at');
+    setSortOrder('desc');
+    setPage(1);
   };
 
   return (
     <div className="w-full">
-      {/* Page Header */}
       <div className="page-header">
         <div>
-          <h1>Candidate Pipeline</h1>
-          <div className="sub">{candidates.length} candidate records returned by the recruitment API. Scores and evidence are shown only when supplied by the backend.</div>
+          <h1>Candidate Management</h1>
+          <div className="sub">{total.toLocaleString()} application record(s) · Search, screen and review candidates by job</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={exportCsv}>
-            📥 Export CSV
+          <button className="btn btn-outline" onClick={() => void exportCsv()} disabled={exporting || loading}>
+            {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
-          <button className="btn btn-gold" onClick={() => navigate('/assessment')}>
-            🤖 AI Assessment Setup →
-          </button>
+          <button className="btn btn-primary" onClick={() => navigate('/assessment')}>Assessment Setup</button>
         </div>
       </div>
 
-      {loadError && <div className="alert alert-amber mb-20" role="alert"><span className="alert-icon">⚠️</span><span>{loadError}</span></div>}
-      {loading && <div className="text-sm text-slate mb-12" role="status">Loading candidate records…</div>}
-
-      {/* KPI Cards */}
-      <div className="grid-4 mb-20">
-        <div className="card card-pad stripe-green" style={{ cursor: 'pointer' }} onClick={() => setActiveFilter('strong')}>
-          <div className="val mono" style={{ fontSize: '22px' }}>
-            {candidates.filter(c => c.hasScore && c.cat === 'Strong').length}
-          </div>
-          <div className="lbl">High ATS Score (80+)</div>
-          <div className="delta up">High ATS score band</div>
-        </div>
-        <div className="card card-pad stripe-gold" style={{ cursor: 'pointer' }} onClick={() => setActiveFilter(activeFilter === 'good' ? 'all' : 'good')}>
-          <div className="val mono" style={{ fontSize: '22px' }}>
-            {candidates.filter(c => c.hasScore && c.cat === 'Good').length}
-          </div>
-          <div className="lbl">Mid ATS Score (60–79)</div>
-        </div>
-        <div className="card card-pad stripe-amber">
-          <div className="val mono" style={{ fontSize: '22px' }}>
-            {candidates.filter(c => c.hasScore && c.cat === 'Moderate').length}
-          </div>
-          <div className="lbl">Moderate ATS Score (40–59)</div>
-        </div>
-        <div className="card card-pad stripe-red">
-          <div className="val mono" style={{ fontSize: '22px' }}>{candidates.filter(c => c.hasScore && c.cat === 'Low').length}</div>
-          <div className="lbl">Low ATS Match</div>
-        </div>
-      </div>
-
-      {!loading && candidates.length === 0 && !loadError && <div className="card card-pad mb-16 text-center"><b>No candidate records yet</b><p className="text-sm text-slate mt-6">Candidate applications will appear here after the recruitment API receives them.</p></div>}
-
-      {/* Primary Filter Bar */}
-      <div className="filters-bar" style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '10px' }}>
-        <input
-          className="search-input"
-          placeholder="Search candidate name, skill, certification, location…"
-          value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          style={{ flex: 1, minWidth: '240px' }}
-        />
-
-        {/* Score Tier Chips */}
-        <span
-          className={`chip ${activeFilter === 'all' ? 'active' : ''}`}
-          onClick={() => setActiveFilter('all')}
-        >
-          All ({candidates.length})
-        </span>
-        <span
-          className={`chip ${activeFilter === 'strong' ? 'active' : ''}`}
-          onClick={() => setActiveFilter('strong')}
-        >
-          Strong Match ({candidates.filter(c => c.cat === 'Strong').length})
-        </span>
-        <span
-          className={`chip ${activeFilter === 'good' ? 'active' : ''}`}
-          onClick={() => setActiveFilter('good')}
-        >
-          Good Match ({candidates.filter(c => c.cat === 'Good').length})
-        </span>
-        <span
-          className={`chip ${activeFilter === 'score80' ? 'active' : ''}`}
-          onClick={() => setActiveFilter('score80')}
-        >
-          Score ≥ 80
-        </span>
-
-        {/* Location Selector Dropdown */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: '#fff', border: '1px solid var(--hairline-strong)', borderRadius: '8px', padding: '0 10px', height: '36px' }}>
-          <span style={{ fontSize: '12px', color: 'var(--slate)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-            📍 <strong>Location:</strong>
-          </span>
-          <select
-            value={selectedLocation}
-            onChange={e => setSelectedLocation(e.target.value)}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              outline: 'none',
-              padding: '6px 4px',
-              fontSize: '12.5px',
-              color: 'var(--navy)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            <option value="all">All Locations ({candidates.length})</option>
-            {uniqueLocations.map(loc => (
-              <option key={loc} value={loc}>
-                {loc} ({candidates.filter(c => c.loc.toLowerCase() === loc.toLowerCase()).length})
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Location Quick-Pills Filter Bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px', flexWrap: 'wrap', padding: '4px 0' }}>
-        <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--slate)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-          📍 Filter by City:
-        </span>
-        <button
-          className={`chip ${selectedLocation === 'all' ? 'active' : ''}`}
-          onClick={() => setSelectedLocation('all')}
-          style={{ cursor: 'pointer', border: selectedLocation === 'all' ? '1px solid var(--indigo)' : undefined }}
-        >
-          🌍 All ({candidates.length})
-        </button>
-        {uniqueLocations.map(loc => {
-          const count = candidates.filter(c => c.loc.toLowerCase() === loc.toLowerCase()).length;
-          const isSelected = selectedLocation.toLowerCase() === loc.toLowerCase();
-          return (
-            <button
-              key={loc}
-              className={`chip ${isSelected ? 'active' : ''}`}
-              onClick={() => setSelectedLocation(isSelected ? 'all' : loc)}
-              style={{
-                cursor: 'pointer',
-                border: isSelected ? '1px solid var(--indigo)' : undefined,
-                fontWeight: isSelected ? 600 : 400
-              }}
-            >
-              {loc === 'Remote' ? '🌐' : '📍'} {loc} ({count})
-            </button>
-          );
-        })}
-        {/* Add Location Button */}
-        <button
-          className="chip"
-          onClick={() => setShowAddLocationModal(!showAddLocationModal)}
-          style={{
-            cursor: 'pointer',
-            border: '1px dashed var(--indigo)',
-            color: 'var(--indigo)',
-            fontWeight: 600,
-            background: '#F8FAFC'
-          }}
-          title="Add a custom city or region filter"
-        >
-          ➕ Add Location
-        </button>
-
-        {selectedLocation !== 'all' && (
-          <button
-            onClick={() => setSelectedLocation('all')}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--indigo)',
-              fontSize: '12px',
-              textDecoration: 'underline',
-              cursor: 'pointer',
-              marginLeft: '4px'
-            }}
-          >
-            Clear location filter
-          </button>
-        )}
-      </div>
-
-      {/* Add Custom Location Bar / Card */}
-      {showAddLocationModal && (
-        <div
-          style={{
-            background: '#fff',
-            border: '1px solid var(--indigo)',
-            borderRadius: '10px',
-            padding: '14px 18px',
-            marginBottom: '16px',
-            boxShadow: '0 4px 14px rgba(10, 25, 47, 0.08)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '10px'
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span>📍</span> Add Custom City / Region to Filter
-            </div>
-            <button
-              onClick={() => setShowAddLocationModal(false)}
-              style={{ background: 'none', border: 'none', fontSize: '16px', color: 'var(--slate)', cursor: 'pointer' }}
-            >
-              ✕
-            </button>
-          </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
+      <div className="card card-pad mb-16">
+        <div className="grid-2" style={{ gap: '12px' }}>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="candidate-search">Search candidate / job</label>
             <input
-              type="text"
-              placeholder="e.g. Pune, Chennai, Mumbai, Delhi-NCR, Coimbatore, Dubai, London..."
-              value={newLocationInput}
-              onChange={e => setNewLocationInput(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') handleAddLocation(newLocationInput);
-              }}
-              style={{
-                flex: 1,
-                padding: '8px 12px',
-                borderRadius: '8px',
-                border: '1px solid var(--hairline-strong)',
-                fontSize: '13px',
-                outline: 'none'
-              }}
-              autoFocus
+              id="candidate-search"
+              className="search-input"
+              placeholder="Name, email, phone, location, job title or code"
+              value={search}
+              onChange={(event) => { setSearch(event.target.value); setPage(1); }}
             />
-            <button
-              className="btn btn-primary btn-sm"
-              onClick={() => handleAddLocation(newLocationInput)}
-              disabled={!newLocationInput.trim()}
-            >
-              Add to Filter
-            </button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '11px', color: 'var(--slate)' }}>Quick suggestions:</span>
-            {['Pune', 'Chennai', 'Mumbai', 'Delhi-NCR', 'Kolkata', 'Ahmedabad', 'Coimbatore', 'Dubai'].map(suggested => (
-              <span
-                key={suggested}
-                onClick={() => handleAddLocation(suggested)}
-                style={{
-                  fontSize: '11px',
-                  padding: '2px 8px',
-                  background: 'var(--indigo-light)',
-                  color: 'var(--indigo)',
-                  borderRadius: '12px',
-                  cursor: 'pointer',
-                  fontWeight: 500
-                }}
-              >
-                + {suggested}
-              </span>
-            ))}
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="candidate-job">Job opening</label>
+            <select id="candidate-job" value={jobId} onChange={(event) => { setJobId(event.target.value); setPage(1); }}>
+              <option value="">All jobs</option>
+              {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="application-status">Application status</label>
+            <select id="application-status" value={applicationStatus} onChange={(event) => { setApplicationStatus(event.target.value); setPage(1); }}>
+              <option value="">All application statuses</option>
+              {STATUS_OPTIONS.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="screening-status">ATS screening status</label>
+            <select id="screening-status" value={screeningStatus} onChange={(event) => { setScreeningStatus(event.target.value); setPage(1); }}>
+              <option value="">All screening statuses</option>
+              {SCREENING_OPTIONS.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+            </select>
           </div>
         </div>
-      )}
+        <div className="flex items-center justify-between flex-wrap gap-8 mt-12">
+          <button className="btn btn-ghost btn-sm" onClick={resetFilters}>Clear filters</button>
+          <div className="flex items-center gap-8">
+            <label htmlFor="candidate-sort" className="text-sm">Sort by</label>
+            <select id="candidate-sort" value={sortBy} onChange={(event) => { setSortBy(event.target.value as typeof sortBy); setPage(1); }}>
+              <option value="created_at">Application date</option>
+              <option value="name">Candidate name</option>
+              <option value="score">ATS score</option>
+            </select>
+            <select aria-label="Sort order" value={sortOrder} onChange={(event) => { setSortOrder(event.target.value as typeof sortOrder); setPage(1); }}>
+              <option value="desc">Descending</option>
+              <option value="asc">Ascending</option>
+            </select>
+          </div>
+        </div>
+      </div>
 
-      {/* Zero Candidates Filter Empty State */}
-      {filteredCandidates.length === 0 && (
-        <div style={{ padding: '40px 20px', textAlign: 'center', background: '#fff', borderRadius: '12px', border: '1px dashed var(--hairline-strong)', margin: '20px 0' }}>
-          <div style={{ fontSize: '36px', marginBottom: '8px' }}>📍</div>
-          <h3 style={{ fontSize: '16px', fontWeight: 600, color: 'var(--navy)', margin: 0 }}>
-            No candidates found in {selectedLocation !== 'all' ? `"${selectedLocation}"` : 'matching your search'}
-          </h3>
-          <p style={{ fontSize: '13px', color: 'var(--slate)', marginTop: '6px', maxWidth: '420px', margin: '6px auto 0' }}>
-            There are currently no candidate applications mapped to this criteria. You can clear the filter or assign candidates to this city.
-          </p>
-          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', marginTop: '16px' }}>
-            <button className="btn btn-outline btn-sm" onClick={() => { setSelectedLocation('all'); setSearchQuery(''); setActiveFilter('all'); }}>
-              Clear All Filters
-            </button>
-            <button className="btn btn-gold btn-sm" onClick={() => navigate('/invitations')}>
-              Send Assessment Invites
+      {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
+
+      <div className="card card-pad mb-16">
+        <div className="flex items-center justify-between flex-wrap gap-8">
+          <div className="text-sm"><b>{selectedIds.length}</b> application(s) selected</div>
+          <div className="flex items-center gap-8 flex-wrap">
+            <select aria-label="Bulk decision" value={bulkDecision} onChange={(event) => setBulkDecision(event.target.value)}>
+              <option value="SHORTLISTED">Shortlist</option>
+              <option value="HOLD">Put on hold</option>
+              <option value="REJECTED">Reject</option>
+              <option value="SELECTED">Select</option>
+            </select>
+            <button className="btn btn-outline btn-sm" onClick={() => void applyBulkDecision()} disabled={!selectedIds.length || bulkSaving}>
+              {bulkSaving ? 'Saving…' : 'Apply to selected'}
             </button>
           </div>
         </div>
-      )}
+      </div>
 
-      {/* Candidates Table */}
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
+              <th><input aria-label="Select all applications on this page" type="checkbox" checked={selectedOnPage} onChange={toggleAllOnPage} /></th>
               <th>Candidate</th>
+              <th>Job</th>
               <th>ATS Score</th>
-              <th>Skills</th>
-              <th>Experience</th>
-              <th>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <span>Location</span>
-                  {selectedLocation !== 'all' && (
-                    <span style={{ fontSize: '10px', background: 'var(--indigo-light)', color: 'var(--indigo)', padding: '1px 5px', borderRadius: '4px' }}>
-                      {selectedLocation}
-                    </span>
-                  )}
-                </div>
-              </th>
-              <th>Certification</th>
-              <th>Exp.</th>
-              <th>Match</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th>Screening</th>
+              <th>Application Status</th>
+              <th>Processing</th>
+              <th>Applied</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            {filteredCandidates.map((c, i) => (
-              <tr
-                key={c.id || i}
-                style={{ cursor: 'pointer' }}
-                onClick={() => setSelectedCandidate(c)}
-              >
-                <td>
-                  <div className="name-cell">
-                    <div className="mini-avatar">
-                      {c.name.split(' ').map((x: string) => x[0]).join('').substring(0, 2).toUpperCase()}
+            {loading ? (
+              <tr><td colSpan={9}>Loading candidate applications…</td></tr>
+            ) : rows.length === 0 ? (
+              <tr><td colSpan={9}>{error ? 'Candidate data is unavailable.' : 'No candidate applications match these filters.'}</td></tr>
+            ) : rows.map((row) => {
+              const hasScore = row.ats_score?.total_score !== null && row.ats_score?.total_score !== undefined;
+              return (
+                <tr key={row.application_id}>
+                  <td>
+                    <input
+                      aria-label={'Select application ' + row.application_id}
+                      type="checkbox"
+                      checked={selectedIds.includes(row.application_id)}
+                      onChange={() => toggleSelected(row.application_id)}
+                    />
+                  </td>
+                  <td>
+                    <div className="name-cell">
+                      <div className="mini-avatar">{row.full_name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</div>
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{row.full_name}</div>
+                        <div className="text-xs text-slate">{row.email}</div>
+                      </div>
                     </div>
-                    <div>
-                      <div style={{ fontWeight: 600 }}>{c.name}</div>
-                      <div style={{ fontSize: '11px', color: 'var(--slate-light)' }}>{c.email}</div>
-                    </div>
-                  </div>
-                </td>
-                <td className="mono">
-                  <span
-                    style={{
-                      background: c.score >= 85 ? 'var(--green-light)' : 'var(--gold-light)',
-                      color: c.score >= 85 ? 'var(--green)' : 'var(--gold)',
-                      padding: '3px 8px',
-                      borderRadius: '6px',
-                      fontWeight: 700
-                    }}
-                  >
-                    {c.hasScore ? c.score + '/100' : 'Pending'}
-                  </span>
-                </td>
-                <td className="mono">{c.hasBreakdown ? c.skills + "%" : "—"}</td>
-                <td className="mono">{c.hasBreakdown ? c.exp + "%" : "—"}</td>
-                <td>
-                  <span
-                    style={{
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      fontSize: '12px',
-                      background: selectedLocation.toLowerCase() === c.loc.toLowerCase() ? 'var(--indigo-light)' : '#F1F5F9',
-                      color: selectedLocation.toLowerCase() === c.loc.toLowerCase() ? 'var(--indigo)' : 'var(--slate-strong)',
-                      fontWeight: selectedLocation.toLowerCase() === c.loc.toLowerCase() ? 600 : 500
-                    }}
-                    title={`Filter by ${c.loc}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedLocation(selectedLocation.toLowerCase() === c.loc.toLowerCase() ? 'all' : c.loc);
-                    }}
-                  >
-                    {c.loc === 'Remote' ? '🌐' : '📍'} {c.loc}
-                  </span>
-                </td>
-                <td>
-                  <span style={{ fontWeight: 500, color: c.cert !== '—' ? 'var(--indigo)' : 'var(--slate-light)' }}>
-                    {c.cert}
-                  </span>
-                </td>
-                <td>{c.years}</td>
-                <td>{c.hasScore ? <span dangerouslySetInnerHTML={{ __html: legacyHelpers.catBadge(c.cat) }} /> : <span className="badge badge-gray">Pending Score</span>}</td>
-                <td>
-                  <span className={`badge ${c.status === 'Invited' ? 'badge-gold' : c.status === 'Shortlisted' ? 'badge-green' : 'badge-indigo'}`}>
-                    {c.status}
-                  </span>
-                </td>
-                <td onClick={e => e.stopPropagation()}>
-                  <button
-                    className="btn btn-outline btn-sm"
-                    style={{ fontSize: '11.5px', padding: '4px 10px' }}
-                    onClick={() => setSelectedCandidate(c)}
-                  >
-                    ATS Profile →
-                  </button>
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td>
+                    <div>{row.job_title}</div>
+                    <div className="text-xs text-slate">{row.job_code || 'Job ID ' + row.job_id}</div>
+                  </td>
+                  <td className="mono">
+                    {hasScore ? <b>{scoreLabel(row.ats_score)}</b> : <span className="badge badge-gray">Pending</span>}
+                  </td>
+                  <td><span className="badge badge-indigo">{statusLabel(row.ats_score?.screening_status || 'PENDING')}</span></td>
+                  <td>{statusLabel(row.status)}</td>
+                  <td>{statusLabel(row.processing_status)}</td>
+                  <td>{new Date(row.created_at).toLocaleDateString('en-IN')}</td>
+                  <td>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      onClick={() => navigate('/candidates/' + row.id + '?applicationId=' + row.application_id)}
+                    >
+                      View details
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
 
-      <div className="flex justify-between mt-12 text-sm text-slate">
-        <span>Showing {filteredCandidates.length} of {candidates.length} returned candidates. Server-side pagination is not available yet.</span>
-        <div className="flex gap-8">
-
+      <div className="flex items-center justify-between flex-wrap gap-8 mt-16 text-sm text-slate">
+        <span>Showing {rows.length ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, total)} of {total} applications</span>
+        <div className="flex items-center gap-8">
+          <label htmlFor="candidate-page-size">Rows per page</label>
+          <select id="candidate-page-size" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+            <option value={10}>10</option>
+            <option value={25}>25</option>
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+          </select>
+          <button className="btn btn-outline btn-sm" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page <= 1 || loading}>Previous</button>
+          <span>Page {page} of {totalPages}</span>
+          <button className="btn btn-outline btn-sm" onClick={() => setPage((current) => Math.min(totalPages, current + 1))} disabled={page >= totalPages || loading}>Next</button>
         </div>
       </div>
-
-      {/* Candidate ATS Evidence Drawer / Slide-Over */}
-      {selectedCandidate && (
-        <div className="drawer-backdrop" onClick={() => setSelectedCandidate(null)}>
-          <div className="drawer-panel" onClick={e => e.stopPropagation()}>
-            {/* Drawer Header */}
-            <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--hairline)', background: 'var(--paper)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div className="flex items-center gap-12">
-                <div
-                  style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: '12px',
-                    background: 'linear-gradient(135deg, var(--sys-navy), var(--sys-cyan))',
-                    color: '#fff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 700,
-                    fontSize: '18px'
-                  }}
-                >
-                  {selectedCandidate.name.split(' ').map(x => x[0]).join('').substring(0, 2).toUpperCase()}
-                </div>
-                <div>
-                  <h2 style={{ fontSize: '18px', margin: 0 }}>{selectedCandidate.name}</h2>
-                  <div style={{ fontSize: '12px', color: 'var(--slate)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span>{selectedCandidate.email}</span>
-                    <span>·</span>
-                    <span>{selectedCandidate.phone}</span>
-                    <span>·</span>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      📍
-                      <span>{selectedCandidate.loc}</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedCandidate(null)}
-                style={{ background: 'none', border: 'none', fontSize: '22px', color: 'var(--slate)', cursor: 'pointer', padding: '4px 8px' }}
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Drawer Body (Scrollable) */}
-            <div style={{ flex: 1, overflowY: 'auto', padding: '24px' }}>
-              {/* Overall Score Highlight */}
-              <div
-                style={{
-                  background: 'linear-gradient(135deg, #0A192F 0%, #102A43 100%)',
-                  borderRadius: '12px',
-                  padding: '20px',
-                  color: '#fff',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginBottom: '20px',
-                  boxShadow: '0 4px 16px rgba(10, 25, 47, 0.15)'
-                }}
-              >
-                <div>
-                  <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--sys-cyan)', fontWeight: 700 }}>
-                    ATS Screening Score
-                  </div>
-                  <div style={{ fontSize: '32px', fontFamily: "'IBM Plex Mono', monospace", fontWeight: 700, marginTop: '4px' }}>
-                    {selectedCandidate.hasScore ? selectedCandidate.score : 'Pending'} <span style={{ fontSize: '16px', color: 'rgba(255,255,255,0.6)' }}>{selectedCandidate.hasScore ? '/ 100' : ' score'}</span>
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#CBD5E1', marginTop: '4px' }}>
-                    Score band: <b>{selectedCandidate.hasScore ? selectedCandidate.cat : 'Awaiting screening'}</b> ({selectedCandidate.years} experience)
-                  </div>
-                </div>
-                <div style={{ textAlign: 'right' }}>
-                  <span
-                    style={{
-                      background: 'rgba(16, 185, 129, 0.2)',
-                      border: '1px solid #10B981',
-                      color: '#34D399',
-                      padding: '4px 12px',
-                      borderRadius: '20px',
-                      fontSize: '12px',
-                      fontWeight: 700
-                    }}
-                  >
-                    {selectedCandidate.hasScore && selectedCandidate.score >= 80 ? 'High score band · HR review required' : selectedCandidate.hasScore ? 'HR review required' : 'Awaiting ATS score'}
-                  </span>
-                  <div style={{ marginTop: '8px', fontSize: '12px', color: '#94A3B8' }}>
-                    Certification: <b style={{ color: '#fff' }}>{selectedCandidate.cert}</b>
-                  </div>
-                </div>
-              </div>
-
-              {/* Weight Distribution Breakdown */}
-              <div className="card card-pad mb-20" style={{display: selectedCandidate.hasBreakdown ? "block" : "none"}}>
-                <div className="section-title">ATS Scoring Evidence</div>
-                {!selectedCandidate.hasBreakdown && <p className="text-sm text-slate">Category-level scoring evidence has not been returned by the API for this candidate.</p>}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div>
-                    <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Skills Match Score</span>
-                      <span className="mono">{selectedCandidate.skills}%</span>
-                    </div>
-                    <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
-                      <div style={{ width: `${selectedCandidate.skills}%`, height: '100%', background: 'var(--sys-cyan)', borderRadius: '4px' }}></div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Experience Match Score</span>
-                      <span className="mono">{selectedCandidate.exp}%</span>
-                    </div>
-                    <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
-                      <div style={{ width: `${selectedCandidate.exp}%`, height: '100%', background: '#0284C7', borderRadius: '4px' }}></div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Education Match Score</span>
-                      <span className="mono">{selectedCandidate.edu}%</span>
-                    </div>
-                    <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
-                      <div style={{ width: `${selectedCandidate.edu}%`, height: '100%', background: 'var(--gold)', borderRadius: '4px' }}></div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Project Match Score</span>
-                      <span className="mono">{selectedCandidate.proj}%</span>
-                    </div>
-                    <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
-                      <div style={{ width: `${selectedCandidate.proj}%`, height: '100%', background: '#8B5CF6', borderRadius: '4px' }}></div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex justify-between text-xs mb-4" style={{ fontWeight: 600 }}>
-                      <span>Certification Match Score</span>
-                      <span className="mono">{selectedCandidate.certScore}%</span>
-                    </div>
-                    <div style={{ background: '#E2E8F0', borderRadius: '4px', height: '6px', overflow: 'hidden' }}>
-                      <div style={{ width: `${selectedCandidate.certScore}%`, height: '100%', background: 'var(--green)', borderRadius: '4px' }}></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Skills Analysis */}
-              <div className="card card-pad mb-20">
-                <div className="section-title">Skill Evidence</div>
-                <div style={{ marginBottom: '14px' }}>
-                  <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--green)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span>✓ Skills Matched by Screening ({selectedCandidate.matchedSkills.length})</span>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    {selectedCandidate.matchedSkills.map((sk, idx) => (
-                      <span
-                        key={idx}
-                        style={{
-                          background: 'var(--green-light)',
-                          color: 'var(--green)',
-                          border: '1px solid rgba(16, 185, 129, 0.3)',
-                          padding: '4px 10px',
-                          borderRadius: '16px',
-                          fontSize: '12px',
-                          fontWeight: 600
-                        }}
-                      >
-                        ✓ {sk}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--amber)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span>⚠️ Potential Skill Gaps Returned by Screening</span>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                    {selectedCandidate.missingSkills.map((sk, idx) => (
-                      <span
-                        key={idx}
-                        style={{
-                          background: 'var(--amber-light)',
-                          color: 'var(--amber)',
-                          border: '1px solid rgba(245, 158, 11, 0.3)',
-                          padding: '4px 10px',
-                          borderRadius: '16px',
-                          fontSize: '12px',
-                          fontWeight: 500
-                        }}
-                      >
-                        • {sk}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* AI Sourcing Rationale */}
-              <div className="card card-pad mb-20" style={{ background: '#F8FAFC', borderLeft: '4px solid var(--sys-cyan)' }}>
-                <div className="section-title" style={{ color: 'var(--sys-navy)' }}>
-                  🤖 AI Resume Parsing & Evaluation Rationale
-                </div>
-                <p style={{ fontSize: '13px', lineHeight: '1.6', color: 'var(--ink)' }}>
-                  {selectedCandidate.aiRationale}
-                </p>
-                <div className="flex gap-16 mt-12 pt-12" style={{ borderTop: '1px solid var(--hairline)', fontSize: '11.5px', color: 'var(--slate)' }}>
-                  <span>Contact verification: <b>Not provided</b></span>
-                  <span>Duplicate check: <b>Not provided</b></span>
-                  <span>Notice period: <b>Not provided</b></span>
-                </div>
-              </div>
-            </div>
-
-            {/* Drawer Footer Actions */}
-            <div style={{ padding: '16px 24px', borderTop: '1px solid var(--hairline)', background: 'var(--paper)', display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-              <button
-                className="btn btn-outline btn-sm"
-                disabled={!selectedCandidate.applicationId}
-                onClick={() => handleUpdateStatus(selectedCandidate, 'Rejected')}
-              >
-                Reject Candidate
-              </button>
-              <button
-                className="btn btn-outline btn-sm"
-                onClick={() => {
-                  navigate('/hr-interviews');
-                  
-                }}
-              >
-                📅 Open Interview Scheduler
-              </button>
-              <button
-                className="btn btn-primary btn-sm"
-                onClick={() => handleSendInvite(selectedCandidate)}
-              >
-                📤 Prepare Assessment Invite
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

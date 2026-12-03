@@ -12,6 +12,9 @@ from jd_routes import router as jd_router
 from app.db.session import engine
 from app.api.admin_routes import router as admin_router
 from app.api.job_routes import router as job_router
+from app.api.ats_routes import router as ats_router
+from app.api.candidate_routes import router as candidate_router
+from app.api.dashboard_routes import router as dashboard_router
 
 
 app = FastAPI(
@@ -23,6 +26,9 @@ app = FastAPI(
 app.include_router(admin_router)
 app.include_router(auth_router)
 app.include_router(job_router)
+app.include_router(ats_router)
+app.include_router(candidate_router)
+app.include_router(dashboard_router)
 
 app.add_middleware(
     CORSMiddleware,

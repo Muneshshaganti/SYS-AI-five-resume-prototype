@@ -16,4 +16,4 @@ alembic>=1.13,<2.0
 # Authentication and API tests
 PyJWT>=2.8,<3.0
 pwdlib[argon2]>=0.2,<1.0
-httpx2>=2.0,<3.0
+httpx>=0.27,<1.0
