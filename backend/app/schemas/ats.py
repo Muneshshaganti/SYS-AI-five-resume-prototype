@@ -1,4 +1,6 @@
 import re
+from typing import Literal
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -92,6 +94,13 @@ class CandidateEvidence(StrictSchema):
 
 
 class ATSJobCriteria(StrictSchema):
+    jd_role: Literal[
+        "devops_engineer_intern",
+        "manual_automation_testing_intern",
+        "java_developer_intern",
+        "ui_ux_designer_intern",
+        "ai_tester_intern",
+    ] | None = None
     required_skills: list[SkillRequirement] = Field(default_factory=list)
     minimum_experience_years: float | None = Field(default=None, ge=0, le=60)
     minimum_education_level: str | None = Field(default=None, max_length=120)
@@ -107,6 +116,22 @@ class ATSConfigUpdate(StrictSchema):
     weights: ATSWeights = Field(default_factory=ATSWeights)
     thresholds: ATSThresholds = Field(default_factory=ATSThresholds)
     criteria: ATSJobCriteria = Field(default_factory=ATSJobCriteria)
+
+    @model_validator(mode="after")
+    def require_scoring_criteria(self):
+        criteria = self.criteria
+        has_criteria = any((
+            criteria.required_skills,
+            criteria.minimum_experience_years is not None,
+            criteria.minimum_education_level,
+            criteria.relevant_education_fields,
+            criteria.project_keywords,
+            criteria.required_certifications,
+            (criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
+        ))
+        if not has_criteria:
+            raise ValueError("Configure at least one applicable ATS criterion before approval.")
+        return self
 
 
 def _normalize_source(value: str) -> str:
@@ -138,3 +163,106 @@ class ATSEvaluateApplicationRequest(StrictSchema):
                     "(whitespace and letter case may differ)."
                 )
         return self
+
+
+EVIDENCE_STATUSES = {
+    "SCORED",
+    "PENDING_EVIDENCE",
+    "INVALID_EVIDENCE",
+    "MANUAL_REVIEW",
+    "NOT_APPLICABLE",
+}
+
+
+class ATSCategoryEvaluation(StrictSchema):
+    score: float | None = Field(default=None, ge=0, le=100)
+    weight: float = Field(ge=0, le=100)
+    weighted_points: float | None = Field(default=None, ge=0, le=100)
+    evidence_status: Literal[
+        "SCORED",
+        "PENDING_EVIDENCE",
+        "INVALID_EVIDENCE",
+        "MANUAL_REVIEW",
+        "NOT_APPLICABLE",
+    ]
+    explanation: str = Field(min_length=1, max_length=2000)
+    evidence: list[EvidenceQuote] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def score_matches_evidence_status(self):
+        if self.evidence_status == "SCORED" and self.score is None:
+            raise ValueError("SCORED categories must include a score.")
+        if self.evidence_status != "SCORED" and self.score is not None:
+            raise ValueError("Only SCORED categories may include a score.")
+        return self
+
+
+class ATSResultSyncRequest(StrictSchema):
+    result_identity: str = Field(pattern=r"^[a-f0-9]{64}$")
+    application_id: int = Field(gt=0)
+    job_id: int = Field(gt=0)
+    candidate_id: int = Field(gt=0)
+    resume_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    scoring_version: str = Field(min_length=1, max_length=40)
+    config_version: int = Field(ge=1)
+    config_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    jd_role: str = Field(min_length=1, max_length=80)
+    jd_version_number: int = Field(ge=1)
+    jd_content_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    overall_score: float | None = Field(default=None, ge=0, le=100)
+    screening_status: Literal[
+        "STRONG_MATCH",
+        "REVIEW_REQUIRED",
+        "BELOW_THRESHOLD",
+        "PENDING_EVIDENCE",
+        "MANUAL_REVIEW",
+    ]
+    coverage_weight_pct: float = Field(ge=0, le=100)
+    applicable_weight_pct: float = Field(ge=0, le=100)
+    category_scores: dict[str, ATSCategoryEvaluation]
+    matched_skills: list[str] = Field(default_factory=list)
+    missing_skills: list[str] = Field(default_factory=list)
+    explanation: str = Field(min_length=1, max_length=4000)
+    evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
+    recommendation: Literal[
+        "Strong match; HR review required",
+        "Review required by HR",
+        "Below threshold; HR review required",
+        "Evidence pending; HR review required",
+        "Manual review required",
+    ]
+    human_review_required: Literal[True] = True
+    result_s3_key: str = Field(min_length=1, max_length=1024)
+    created_at: str = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def result_contract_is_consistent(self):
+        required = {"skills", "experience", "education", "projects", "certifications", "location"}
+        if set(self.category_scores) != required:
+            raise ValueError("Exactly six canonical ATS categories are required.")
+        if abs(sum(item.weight for item in self.category_scores.values()) - 100) > 0.0001:
+            raise ValueError("Category weights must total 100.")
+        for item in self.category_scores.values():
+            if item.evidence_status == "SCORED":
+                expected_points = round((item.score or 0) * item.weight / 100, 2)
+                if item.weighted_points is None or abs(item.weighted_points - expected_points) > 0.02:
+                    raise ValueError("Weighted points must match the deterministic category score and weight.")
+            elif item.weighted_points is not None:
+                raise ValueError("Only scored categories may include weighted points.")
+        if self.overall_score is not None and self.screening_status in {"PENDING_EVIDENCE", "MANUAL_REVIEW"}:
+            raise ValueError("Pending or manual-review results cannot publish an overall score.")
+        if self.overall_score is None and self.screening_status not in {"PENDING_EVIDENCE", "MANUAL_REVIEW"}:
+            raise ValueError("Scored screening outcomes must include an overall score.")
+        try:
+            datetime.fromisoformat(self.created_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError("created_at must be an ISO 8601 timestamp.") from exc
+        return self
+
+
+class ATSProcessingFailureRequest(StrictSchema):
+    application_id: int = Field(gt=0)
+    resume_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    failure_stage: Literal["CONTEXT", "CONFIGURATION", "EXTRACTION", "MODEL", "PERSISTENCE", "SYNCHRONIZATION"]
+    failure_code: Literal["CONTEXT_UNAVAILABLE", "INVALID_CONFIGURATION", "INVALID_EVIDENCE", "MODEL_UNAVAILABLE", "RESULT_PERSISTENCE_FAILED", "RESULT_SYNC_FAILED", "PROCESSING_FAILED"]
+    retryable: bool = True

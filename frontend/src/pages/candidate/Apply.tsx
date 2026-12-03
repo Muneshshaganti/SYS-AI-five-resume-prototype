@@ -39,7 +39,7 @@ export default function Apply() {
       setJobsLoading(true);
       setJobsError('');
       try {
-        const res = await api.get('/jobs');
+        const res = await api.get('/jobs/open');
         const availableJobs = Array.isArray(res.data) ? res.data : res.data?.jobs || res.data?.items || [];
         setJobs(availableJobs);
         setSelectedJobId((current) => availableJobs.some((job: JobOption) => String(job.id) === String(current)) ? String(current) : String(availableJobs[0]?.id || ''));

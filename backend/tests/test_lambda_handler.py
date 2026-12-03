@@ -59,18 +59,34 @@ class TestLambdaHandler(unittest.TestCase):
             )
         )
 
-    def test_parse_plain_json(self):
-        payload = {"match_score_0_to_100": 75, "matched_skills": ["Python"], "missing_or_weak_skills": [], "relevant_experience": "Relevant experience", "evidence_based_reasoning": "Evidence", "recommendation": "Review manually"}
-        self.assertEqual(lambda_function.parse_response(json.dumps(payload))["match_score_0_to_100"], 75)
+    def evidence_payload(self):
+        return {
+            "candidate_evidence": {
+                "skills": [{"name": "Python", "evidence": [{"source": "Resume", "text": "Built Python APIs for the customer platform", "page": None, "section": None}]}],
+                "experience": None, "education": None, "projects": [], "certifications": [], "location": None,
+            },
+            "evidence_based_reasoning": "The resume contains an exact skill excerpt.",
+        }
+
+    def test_parse_plain_json_evidence_without_scores(self):
+        payload = self.evidence_payload()
+        parsed = lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
+        self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Python")
 
     def test_parse_markdown_fenced_json(self):
-        payload = {"match_score_0_to_100": 75, "matched_skills": ["Python"], "missing_or_weak_skills": [], "relevant_experience": "Relevant experience", "evidence_based_reasoning": "Evidence", "recommendation": "Review manually"}
+        payload = self.evidence_payload()
         wrapped = " ```json\n" + json.dumps(payload) + "\n``` "
-        self.assertEqual(lambda_function.parse_response(wrapped)["match_score_0_to_100"], 75)
+        self.assertEqual(lambda_function.parse_response(wrapped, "Built Python APIs for the customer platform")["candidate_evidence"].skills[0].name, "Python")
 
     def test_parse_malformed_json_fails(self):
-        with self.assertRaises(json.JSONDecodeError):
-            lambda_function.parse_response(" ```json\n{invalid}\n``` ")
+        with self.assertRaisesRegex(ValueError, "invalid JSON"):
+            lambda_function.parse_response(" ```json\n{invalid}\n``` ", "Resume text is long enough")
+
+    def test_model_score_fields_are_rejected(self):
+        payload = self.evidence_payload()
+        payload["score"] = 100
+        with self.assertRaisesRegex(ValueError, "candidate_evidence and evidence_based_reasoning only"):
+            lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
 
 
     @patch.object(lambda_function, "screen_resume")

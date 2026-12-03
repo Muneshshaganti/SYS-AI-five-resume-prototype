@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -30,6 +30,12 @@ class Application(Base):
     status: Mapped[str] = mapped_column(String(40), default="APPLIED", nullable=False, index=True)
     processing_status: Mapped[str] = mapped_column(String(40), default="PENDING", nullable=False, index=True)
     resume_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resume_s3_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    resume_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    identity_photo_s3_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    identity_verification_consented: Mapped[bool] = mapped_column(default=False, nullable=False)
+    identity_verification_consent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    candidate_reported_experience: Mapped[str | None] = mapped_column(String(120), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -41,6 +47,7 @@ class Application(Base):
 
 class ATSResult(Base):
     __tablename__ = "ats_results"
+    __table_args__ = (Index("uq_ats_results_result_identity", "result_identity", unique=True),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -49,6 +56,16 @@ class ATSResult(Base):
     coverage_weight_pct: Mapped[float] = mapped_column(Float, default=0, nullable=False)
     scoring_version: Mapped[str] = mapped_column(String(20), nullable=False)
     config_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    result_identity: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resume_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    config_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    jd_role: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    jd_version_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    jd_content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    applicable_weight_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    human_review_required: Mapped[bool] = mapped_column(default=True, nullable=False)
+    recommendation: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    result_s3_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     category_scores: Mapped[dict] = mapped_column(JSON, nullable=False)
     matched_skills: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     missing_skills: Mapped[list] = mapped_column(JSON, default=list, nullable=False)

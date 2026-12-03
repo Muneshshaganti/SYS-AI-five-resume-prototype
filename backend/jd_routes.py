@@ -32,6 +32,42 @@ SUPPORTED_ROLES = {
 }
 
 
+def get_latest_approved_jd(role: str) -> dict:
+    """Return the latest non-empty approved JD for the configured role."""
+    role = role.strip().lower()
+    if role not in SUPPORTED_ROLES:
+        raise ValueError("Unsupported approved JD role.")
+    response = jd_table.query(KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"))
+    items = list(response.get("Items", []))
+    while response.get("LastEvaluatedKey"):
+        response = jd_table.query(
+            KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"),
+            ExclusiveStartKey=response["LastEvaluatedKey"],
+        )
+        items.extend(response.get("Items", []))
+    approved = [
+        item for item in items
+        if item.get("status") == "approved"
+        and isinstance(item.get("content"), str)
+        and item["content"].strip()
+    ]
+    if not approved:
+        raise ValueError(f"No approved JD version found for role {role}.")
+    return max(approved, key=lambda item: int(item.get("version_number", 0)))
+
+
+def get_approved_jd_version(role: str, version_number: int) -> dict:
+    """Load a specific approved JD version bound to an ATS configuration."""
+    role = role.strip().lower()
+    if role not in SUPPORTED_ROLES:
+        raise ValueError("Unsupported approved JD role.")
+    response = jd_table.get_item(Key={"PK": f"ROLE#{role}", "SK": f"VERSION#{version_number:06d}"})
+    item = response.get("Item")
+    if not item or item.get("status") != "approved" or not str(item.get("content", "")).strip():
+        raise ValueError("The configured approved JD version is unavailable.")
+    return item
+
+
 class JDCreateRequest(BaseModel):
     role: str
     content: str = Field(min_length=20)
@@ -269,4 +305,44 @@ def update_jd(
             status_code=500,
             detail="Unable to update JD."
         )
+
+
+@router.post("/{role}/{version_number}/approve")
+def approve_jd(
+    role: str,
+    version_number: int,
+    current_user: User = Depends(require_role("HR Admin")),
+):
+    """Explicitly approve a draft; Lambda only screens against approved versions."""
+    role = role.strip().lower()
+    if role not in SUPPORTED_ROLES:
+        raise HTTPException(status_code=400, detail="Unsupported JD role.")
+    key = {"PK": f"ROLE#{role}", "SK": f"VERSION#{version_number:06d}"}
+    try:
+        existing = jd_table.get_item(Key=key, ConsistentRead=True).get("Item")
+        if not existing:
+            raise HTTPException(status_code=404, detail="JD version not found.")
+        if not isinstance(existing.get("content"), str) or not existing["content"].strip():
+            raise HTTPException(status_code=409, detail="An empty JD cannot be approved.")
+        if existing.get("status") == "approved":
+            return {"status": "approved", "role": role, "version_number": version_number}
+        jd_table.update_item(
+            Key=key,
+            UpdateExpression="SET #status = :approved, approved_by = :actor, approved_at = :approved_at",
+            ConditionExpression="#status = :draft",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={
+                ":approved": "approved",
+                ":draft": "draft",
+                ":actor": current_user.id,
+                ":approved_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        return {"status": "approved", "role": role, "version_number": version_number}
+    except HTTPException:
+        raise
+    except Exception as error:
+        if error.__class__.__name__ == "ConditionalCheckFailedException":
+            raise HTTPException(status_code=409, detail="JD status changed; refresh before approval.") from error
+        raise HTTPException(status_code=503, detail="Unable to approve the JD version.") from error
 

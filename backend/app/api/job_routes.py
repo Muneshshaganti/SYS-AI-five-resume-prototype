@@ -6,6 +6,7 @@ from app.core.auth import require_role, require_roles
 from app.db.session import get_db
 from app.models.job import Job
 from app.models.user import User
+from app.services.ats_scoring import is_hr_approved_config
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Job Management"])
 
@@ -99,6 +100,37 @@ def get_all_jobs(
 ):
     jobs = db.query(Job).order_by(Job.id.desc()).all()
     return {"status": "success", "total_jobs": len(jobs), "jobs": [serialize_job(job) for job in jobs]}
+
+
+@router.get("/open")
+def get_public_open_jobs(db: Session = Depends(get_db)):
+    """Return only public openings that have an explicitly HR-approved ATS config."""
+    jobs = (
+        db.query(Job)
+        .filter(Job.status.ilike("open") | Job.status.ilike("published") | Job.status.ilike("active"))
+        .order_by(Job.id.desc())
+        .all()
+    )
+    eligible = [
+        job for job in jobs
+        if is_hr_approved_config(job.ats_config)
+    ]
+    return {
+        "total_jobs": len(eligible),
+        "jobs": [
+            {
+                "id": job.id,
+                "job_id": job.id,
+                "job_code": job.job_code,
+                "title": job.title,
+                "department": job.department,
+                "location": job.location,
+                "employment_type": job.employment_type,
+                "description": job.description,
+            }
+            for job in eligible
+        ],
+    }
 
 
 @router.put("/{job_id}")

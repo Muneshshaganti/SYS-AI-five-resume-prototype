@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Clock3, FileText, MapPin, Mail, Phone, ShieldAlert, UserRound } from 'lucide-react';
+import { ArrowLeft, Clock3, FileText, MapPin, Mail, Phone, ShieldAlert, UserRound } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 
 type EvidenceQuote = {
   source?: string;
@@ -32,6 +33,10 @@ type ATSResult = {
   explanation: string;
   scoring_version: string;
   config_version: number;
+  applicable_weight_pct?: number | null;
+  human_review_required?: boolean;
+  recommendation?: string | null;
+  evidence_based_reasoning?: string | null;
   created_at: string;
 };
 
@@ -54,6 +59,7 @@ type Application = {
   processing_status: string;
   resume_file_name?: string | null;
   resume_preview_available?: boolean;
+  candidate_reported_experience?: string | null;
   created_at: string;
   updated_at: string;
   ats_score: ATSResult | null;
@@ -100,6 +106,10 @@ export default function CandidateDetail() {
   const [loadError, setLoadError] = useState('');
   const [decisionSaving, setDecisionSaving] = useState(false);
   const [decisionReason, setDecisionReason] = useState('');
+  const [resumePreviewUrl, setResumePreviewUrl] = useState('');
+  const [resumePreviewLoading, setResumePreviewLoading] = useState(false);
+  const { user } = useAuth();
+  const canDecide = user?.role === 'HR Admin' || user?.role === 'Recruiter';
 
   const loadCandidate = useCallback(async () => {
     if (!id) return;
@@ -132,7 +142,22 @@ export default function CandidateDetail() {
   }, [candidate, applicationId]);
 
   const selectApplication = (nextId: number) => {
+    setResumePreviewUrl('');
     setSearchParams({ applicationId: String(nextId) });
+  };
+
+  const loadResumePreview = async () => {
+    if (!activeApplication) return;
+    setResumePreviewLoading(true);
+    try {
+      const response = await api.get(`/candidates/applications/${activeApplication.id}/resume-preview`);
+      setResumePreviewUrl(response.data?.url || '');
+      if (!response.data?.url) toast.error('The API did not return a resume preview link.');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.detail || 'Secure resume preview is unavailable.');
+    } finally {
+      setResumePreviewLoading(false);
+    }
   };
 
   const updateDecision = async (decision: 'SHORTLISTED' | 'HOLD' | 'REJECTED' | 'SELECTED') => {
@@ -201,7 +226,18 @@ export default function CandidateDetail() {
             <p className="text-sm text-slate mb-8">No resume file is attached to this application.</p>
           )}
           <span className="badge badge-gray">Preview: {activeApplication?.resume_preview_available ? 'Available' : 'Not available'}</span>
-          <p className="text-xs text-slate mt-8">{candidate.unavailable_sections?.resume_preview || 'Secure resume preview URL is not provided by the API.'}</p>
+          {activeApplication?.resume_preview_available && (
+            <div className="mt-8">
+              {resumePreviewUrl ? (
+                <a className="btn btn-outline btn-sm" href={resumePreviewUrl} target="_blank" rel="noreferrer">Open secure preview</a>
+              ) : (
+                <button className="btn btn-outline btn-sm" onClick={() => void loadResumePreview()} disabled={resumePreviewLoading}>
+                  {resumePreviewLoading ? 'Preparing preview…' : 'Prepare secure preview'}
+                </button>
+              )}
+            </div>
+          )}
+          <p className="text-xs text-slate mt-8">{candidate.unavailable_sections?.resume_preview || 'The preview link is time-limited and requires an HR role.'}</p>
         </section>
 
         <section className="card card-pad">
@@ -209,6 +245,7 @@ export default function CandidateDetail() {
           <div className="text-sm mb-8">Applications: <b>{candidate.applications.length}</b></div>
           <div className="text-sm mb-8">Job: <b>{activeApplication?.job_title || 'Not selected'}</b></div>
           <div className="text-sm mb-8">Processing: <b>{formatStatus(activeApplication?.processing_status)}</b></div>
+          <div className="text-sm mb-8">Reported experience: <b>{activeApplication?.candidate_reported_experience || 'Not provided'}</b></div>
           <div className="text-sm">Applied: <b>{dateText(activeApplication?.created_at)}</b></div>
         </section>
       </div>
@@ -250,6 +287,7 @@ export default function CandidateDetail() {
               <div className="card card-pad"><div className="text-xs text-slate">Evidence coverage</div><div className="text-xl font-bold mono">{result.coverage_weight_pct.toFixed(1)}%</div></div>
               <div className="card card-pad"><div className="text-xs text-slate">Scoring version</div><div className="text-sm font-semibold">{result.scoring_version}</div></div>
               <div className="card card-pad"><div className="text-xs text-slate">Configuration version</div><div className="text-sm font-semibold">{result.config_version}</div></div>
+              {result.applicable_weight_pct != null && <div className="card card-pad"><div className="text-xs text-slate">Applicable weight</div><div className="text-sm font-semibold">{result.applicable_weight_pct.toFixed(1)}%</div></div>}
             </div>
 
             <div className="space-y-12">
@@ -298,12 +336,14 @@ export default function CandidateDetail() {
               </div>
             </div>
             <p className="text-sm mt-16">{result.explanation}</p>
+            {result.evidence_based_reasoning && <p className="text-sm mt-8">Evidence extraction notes: {result.evidence_based_reasoning}</p>}
+            {result.recommendation && <p className="text-sm mt-8">Recommendation: <b>{result.recommendation}</b></p>}
             <p className="text-xs text-slate mt-8">ATS output supports HR review. It does not make an automatic hiring decision.</p>
           </>
         )}
       </section>
 
-      <section className="card card-pad">
+      {canDecide && <section className="card card-pad">
         <div className="section-title">HR decision</div>
         <div className="field">
           <label htmlFor="decision-reason">Decision notes (optional)</label>
@@ -315,7 +355,7 @@ export default function CandidateDetail() {
           <button className="btn btn-outline" disabled={!activeApplication || decisionSaving} onClick={() => void updateDecision('REJECTED')}>Reject</button>
           <button className="btn btn-primary" disabled={!activeApplication || decisionSaving} onClick={() => void updateDecision('SELECTED')}>{decisionSaving ? 'Saving…' : 'Select candidate'}</button>
         </div>
-      </section>
+      </section>}
 
       <section className="card card-pad">
         <div className="section-title">Processing and HR history</div>

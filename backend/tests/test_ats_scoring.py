@@ -1,0 +1,170 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from app.schemas.ats import (
+    ATSJobCriteria,
+    ATSWeights,
+    ATSThresholds,
+    CandidateEvidence,
+    CertificationEvidence,
+    EducationEvidence,
+    EvidenceQuote,
+    ExperienceEvidence,
+    LocationEvidence,
+    ProjectEvidence,
+    SkillEvidence,
+    SkillRequirement,
+)
+from app.services.ats_scoring import (
+    build_result_identity,
+    calculate_ats_score,
+    configuration_fingerprint,
+    validate_criteria_against_jd,
+)
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from ats_scoring_core import parse_evidence_response
+
+
+def quote(text):
+    return EvidenceQuote(source="Resume", text=text)
+
+
+class DeterministicATSScoringTests(unittest.TestCase):
+    def test_default_weights_total_one_hundred_and_invalid_weights_are_rejected(self):
+        weights = ATSWeights()
+        self.assertEqual(sum(weights.model_dump().values()), 100)
+        with self.assertRaises(ValidationError):
+            ATSWeights(skills=36)
+
+    def test_alias_and_importance_weighted_skill_score(self):
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Python", aliases=["Python3"], importance=3),
+            SkillRequirement(name="PostgreSQL", aliases=["Postgres"], importance=1),
+        ])
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="python3", evidence=[quote("Built Python3 services")]),
+        ])
+        result = calculate_ats_score(criteria, evidence, thresholds=ATSThresholds(minimum_evidence_coverage=0))
+        self.assertEqual(result["category_scores"]["skills"]["score"], 75.0)
+        self.assertEqual(result["matched_skills"], ["Python"])
+        self.assertEqual(result["missing_skills"], ["PostgreSQL"])
+
+    def test_experience_is_capped_and_must_have_numeric_resume_support(self):
+        criteria = ATSJobCriteria(minimum_experience_years=4)
+        supported = CandidateEvidence(experience=ExperienceEvidence(years=8, evidence=[quote("8 years of software experience")]))
+        result = calculate_ats_score(criteria, supported, thresholds=ATSThresholds(minimum_evidence_coverage=0))
+        self.assertEqual(result["category_scores"]["experience"]["score"], 100.0)
+        unsupported = CandidateEvidence(experience=ExperienceEvidence(years=8, evidence=[quote("Worked as a software engineer")]))
+        invalid = calculate_ats_score(criteria, unsupported)
+        self.assertIsNone(invalid["overall_score"])
+        self.assertEqual(invalid["screening_status"], "MANUAL_REVIEW")
+        self.assertEqual(invalid["category_scores"]["experience"]["evidence_status"], "INVALID_EVIDENCE")
+
+    def test_unknown_education_mapping_requires_manual_review(self):
+        criteria = ATSJobCriteria(minimum_education_level="specialist credential")
+        evidence = CandidateEvidence(education=EducationEvidence(
+            qualification="specialist credential", evidence=[quote("specialist credential awarded")]
+        ))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["category_scores"]["education"]["evidence_status"], "MANUAL_REVIEW")
+
+    def test_projects_certifications_and_location_are_evidence_based(self):
+        criteria = ATSJobCriteria(
+            project_keywords=["RAG"],
+            required_certifications=["AWS Certified Developer"],
+            allowed_locations=["Hyderabad"],
+        )
+        evidence = CandidateEvidence(
+            projects=[ProjectEvidence(title="Search app", evidence=[quote("Built a RAG search application")])],
+            certifications=[CertificationEvidence(name="AWS Certified Developer", evidence=[quote("AWS Certified Developer")])],
+            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+        )
+        result = calculate_ats_score(criteria, evidence, thresholds=ATSThresholds(minimum_evidence_coverage=0))
+        self.assertEqual(result["category_scores"]["projects"]["score"], 100)
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 100)
+        self.assertEqual(result["category_scores"]["location"]["score"], 100)
+
+    def test_remote_location_is_not_applicable_and_denominator_is_normalized(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], remote_allowed=True)
+        evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
+        self.assertEqual(result["applicable_weight_pct"], 35)
+        self.assertEqual(result["coverage_weight_pct"], 100)
+        self.assertEqual(result["overall_score"], 100)
+
+    def test_null_is_pending_but_empty_list_is_completed_without_matches(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")])
+        pending = calculate_ats_score(criteria, CandidateEvidence(skills=None))
+        completed_empty = calculate_ats_score(criteria, CandidateEvidence(skills=[]))
+        self.assertEqual(pending["category_scores"]["skills"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(pending["overall_score"])
+        self.assertEqual(completed_empty["category_scores"]["skills"]["evidence_status"], "SCORED")
+        self.assertEqual(completed_empty["category_scores"]["skills"]["score"], 0)
+
+    def test_insufficient_coverage_does_not_publish_score(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Python")],
+            minimum_experience_years=2,
+            minimum_education_level="Bachelor",
+        )
+        evidence = CandidateEvidence(skills=[], experience=None, education=None)
+        result = calculate_ats_score(criteria, evidence)
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "PENDING_EVIDENCE")
+        self.assertLess(result["coverage_weight_pct"], 80)
+
+    def test_invalid_resume_quote_triggers_manual_review_without_publishing_evidence_or_score(self):
+        response = {
+            "candidate_evidence": {
+                "skills": [{"name": "Python", "evidence": [{"source": "Resume", "text": "Invented Python quote"}]}],
+                "experience": None, "education": None, "projects": [], "certifications": [], "location": None,
+            },
+            "evidence_based_reasoning": "Evidence extraction.",
+        }
+        extracted = parse_evidence_response(json.dumps(response), "The resume mentions Java only.")
+        self.assertEqual(extracted["invalid_categories"], ["skills"])
+        self.assertIsNone(extracted["candidate_evidence"].skills)
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")])
+        result = calculate_ats_score(
+            criteria,
+            extracted["candidate_evidence"],
+            invalid_categories=extracted["invalid_categories"],
+        )
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertEqual(result["category_scores"]["skills"]["evidence_status"], "INVALID_EVIDENCE")
+        self.assertEqual(result["category_scores"]["skills"]["evidence"], [])
+
+    def test_numeric_model_scores_and_unexpected_fields_are_rejected(self):
+        response = {
+            "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
+            "evidence_based_reasoning": "Evidence extraction.",
+            "overall_score": 99,
+        }
+        with self.assertRaisesRegex(ValueError, "may return"):
+            parse_evidence_response(json.dumps(response), "A long enough resume source text.")
+
+    def test_configured_requirements_must_be_in_approved_jd(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern")
+        validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience")
+        with self.assertRaisesRegex(ValueError, "not present"):
+            validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
+
+    def test_result_identity_changes_when_scoring_inputs_change(self):
+        config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
+        fingerprint = configuration_fingerprint(config)
+        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.0.0", config_version=1, config_fingerprint=fingerprint)
+        identity = build_result_identity(**base)
+        changed = build_result_identity(**{**base, "config_version": 2})
+        self.assertNotEqual(identity, changed)
+
+
+if __name__ == "__main__":
+    unittest.main()

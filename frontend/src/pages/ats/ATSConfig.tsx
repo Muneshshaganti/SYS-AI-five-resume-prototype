@@ -19,6 +19,22 @@ const splitList = (value: string) => value.split(',').map((item) => item.trim())
 const listValue = (value: unknown) => Array.isArray(value)
   ? value.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean).join(', ')
   : '';
+const formatSkills = (value: unknown) => Array.isArray(value)
+  ? value.map((item: any) => `${item?.name || ''} | ${(item?.aliases || []).join(', ')} | ${item?.importance ?? 1}`).join('\n')
+  : '';
+const parseSkills = (value: string) => value.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+  const [rawName, rawAliases = '', rawImportance = '1'] = line.split('|');
+  const name = rawName.trim();
+  const importance = Number(rawImportance.trim() || '1');
+  return { name, aliases: splitList(rawAliases), importance };
+}).filter((item) => item.name);
+const JD_ROLES = [
+  ['devops_engineer_intern', 'DevOps Engineer Intern'],
+  ['manual_automation_testing_intern', 'Manual & Automation Testing Intern'],
+  ['java_developer_intern', 'Java Developer Intern'],
+  ['ui_ux_designer_intern', 'UI/UX Designer Intern'],
+  ['ai_tester_intern', 'AI Tester Intern'],
+];
 
 export default function ATSConfig() {
   const navigate = useNavigate();
@@ -30,6 +46,8 @@ export default function ATSConfig() {
   const [loadingConfig, setLoadingConfig] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [configured, setConfigured] = useState(false);
+  const [jdRole, setJdRole] = useState('');
 
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
   const [minimumScore, setMinimumScore] = useState(60);
@@ -73,12 +91,14 @@ export default function ATSConfig() {
       .then((response) => {
         if (!active) return;
         const config = response.data || {};
+        setConfigured(Boolean(config.configured));
+        setJdRole(config.criteria?.jd_role || '');
         setWeights({ ...DEFAULT_WEIGHTS, ...(config.weights || {}) });
         setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
         setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
         setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
         const criteria = config.criteria || {};
-        setRequiredSkills(listValue(criteria.required_skills));
+        setRequiredSkills(formatSkills(criteria.required_skills));
         setMinimumExperience(criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years));
         setMinimumEducation(criteria.minimum_education_level || '');
         setEducationFields(listValue(criteria.relevant_education_fields));
@@ -103,7 +123,18 @@ export default function ATSConfig() {
     && Math.abs(totalWeight - 100) < 0.0001
     && minimumScore >= 0 && minimumScore <= 100
     && strongMatchScore >= minimumScore && strongMatchScore <= 100
-    && minimumCoverage >= 0 && minimumCoverage <= 100;
+    && minimumCoverage >= 0 && minimumCoverage <= 100
+    && Boolean(jdRole)
+    && parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)
+    && Boolean(
+      parseSkills(requiredSkills).length
+      || minimumExperience.trim()
+      || minimumEducation.trim()
+      || educationFields.trim()
+      || projectKeywords.trim()
+      || requiredCertifications.trim()
+      || (allowedLocations.trim() && !remoteAllowed)
+    );
 
   const updateWeight = (key: WeightKey, value: string) => {
     const parsed = Number(value);
@@ -123,12 +154,12 @@ export default function ATSConfig() {
       return;
     }
     if (!valid) {
-      toast.error('Weights must total 100%. Strong-match threshold must be at least the minimum score.');
+      toast.error('Choose an approved JD, configure at least one scoring requirement, total the weights to 100%, and order the screening thresholds correctly.');
       return;
     }
     setSaving(true);
     try {
-      const skills = splitList(requiredSkills).map((name) => ({ name, aliases: [], importance: 1 }));
+      const skills = parseSkills(requiredSkills);
       await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
         weights,
         thresholds: {
@@ -137,6 +168,7 @@ export default function ATSConfig() {
           minimum_evidence_coverage: minimumCoverage,
         },
         criteria: {
+          jd_role: jdRole,
           required_skills: skills,
           minimum_experience_years: minimumExperience.trim() === '' ? null : Number(minimumExperience),
           minimum_education_level: minimumEducation.trim() || null,
@@ -148,7 +180,8 @@ export default function ATSConfig() {
           remote_allowed: remoteAllowed,
         },
       });
-      toast.success('ATS configuration saved for this job.');
+      setConfigured(true);
+      toast.success('ATS configuration saved and approved for this job.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
       toast.error(error?.response?.data?.detail || 'ATS configuration was not saved.');
@@ -171,7 +204,7 @@ export default function ATSConfig() {
       <div className="page-header">
         <div>
           <h1>ATS Configuration</h1>
-          <div className="sub">Configure deterministic Python scoring rules for each job. HR-approved weights must total 100%.</div>
+          <div className="sub">Configure deterministic Python scoring rules for each job. Weights must total 100%.</div>
         </div>
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={handleReset} disabled={saving || loadingConfig}>Reset default weights</button>
@@ -193,6 +226,12 @@ export default function ATSConfig() {
       </div>
 
       {jobsLoading || loadingConfig ? <div className="card card-pad mb-16">Loading saved ATS configuration…</div> : null}
+
+      {!jobsLoading && !loadingConfig && selectedJobId && (
+        <div className={configured ? 'alert alert-green mb-16' : 'alert alert-amber mb-16'} role="status">
+          {configured ? 'This configuration has an explicit HR approval record.' : 'These are proposed defaults only. Save as HR Admin to approve and enable screening for this job.'}
+        </div>
+      )}
 
       <div className="grid-2">
         <section className="card card-pad">
@@ -244,8 +283,17 @@ export default function ATSConfig() {
           <section className="card card-pad">
             <div className="section-title">Job-specific requirements</div>
             <div className="field">
-              <label htmlFor="required-skills">Required skills (comma-separated)</label>
-              <textarea id="required-skills" rows={3} value={requiredSkills} onChange={(event) => setRequiredSkills(event.target.value)} placeholder="Python, FastAPI, PostgreSQL, AWS" />
+              <label htmlFor="approved-jd-role">Approved Job Description role *</label>
+              <select id="approved-jd-role" value={jdRole} onChange={(event) => setJdRole(event.target.value)}>
+                <option value="">Select an approved JD role</option>
+                {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <div className="text-xs text-slate">The backend verifies each configured requirement against the latest approved JD for this role.</div>
+            </div>
+            <div className="field">
+              <label htmlFor="required-skills">Required skills, aliases, and importance</label>
+              <textarea id="required-skills" rows={4} value={requiredSkills} onChange={(event) => setRequiredSkills(event.target.value)} placeholder={'Python | py, python3 | 5\nFastAPI | fast api | 3'} />
+              <div className="text-xs text-slate">One skill per line: <code>name | aliases separated by commas | importance 1–5</code>. A skill counts only when its alias appears in a cited resume excerpt.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-experience">Minimum relevant experience (years)</label>
