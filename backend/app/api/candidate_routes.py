@@ -18,11 +18,6 @@ router = APIRouter(prefix="/api/v1/candidates", tags=["Candidate Management"])
 HR_ROLES = ("HR Admin", "Recruiter", "Interviewer", "Reviewer")
 
 
-def _latest_result_subquery():
-    return (
-        db_query_placeholder
-    )
-
 
 def _latest_result(db: Session, application_id: int):
     return (
