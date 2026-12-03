@@ -133,7 +133,7 @@ def parse_evidence_response(response_text, resume_text, jd_text):
 
     if candidate["skills"] is not None and not isinstance(candidate["skills"], list):
         raise ValueError("Candidate skills must be an array or null.")
-    for item in candidate["skills"]:
+    for item in candidate["skills"] or []:
         if not isinstance(item, dict) or set(item) != {"name", "evidence"}:
             raise ValueError("Candidate skill schema is invalid.")
         excerpt = validate_quote(item["evidence"], resume_text, "Candidate skill")
