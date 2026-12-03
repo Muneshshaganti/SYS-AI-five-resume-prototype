@@ -5,15 +5,13 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.db.session import Base
-from app.models import User, Role, RevokedToken, Job  # noqa: F401
+from app.models import User, Role, RevokedToken, Job, Candidate, Application, ATSResult, ApplicationEvent  # noqa: F401
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Use the same environment-backed URL as the application engine. Escaping '%' is
-# required by ConfigParser when the value is stored in Alembic's config object.
 database_url = os.getenv("DATABASE_URL")
 if not database_url:
     raise RuntimeError("DATABASE_URL must be set in backend/.env before running migrations.")
