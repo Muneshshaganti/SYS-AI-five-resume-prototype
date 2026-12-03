@@ -164,7 +164,7 @@ export default function Dashboard() {
       <section className="card card-pad">
         <div className="section-title">Metrics not yet connected</div>
         <p className="text-sm text-slate">
-          Assessment, interview and final-decision totals display as “Not available” until those modules persist their records and expose reporting endpoints. They are not represented as zero.
+          Assessment and interview totals display as “Not available” until those modules persist their records and expose reporting endpoints. Final decisions are counted from saved application outcomes.
         </p>
       </section>
     </div>
