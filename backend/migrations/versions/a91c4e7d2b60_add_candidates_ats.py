@@ -38,6 +38,7 @@ def upgrade() -> None:
         sa.Column("resume_file_name", sa.String(length=255), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.UniqueConstraint("candidate_id", "job_id", name="uq_application_candidate_job"),
     )
     op.create_index("ix_applications_id", "applications", ["id"])
     op.create_index("ix_applications_candidate_id", "applications", ["candidate_id"])
@@ -63,9 +64,27 @@ def upgrade() -> None:
     op.create_index("ix_ats_results_id", "ats_results", ["id"])
     op.create_index("ix_ats_results_application_id", "ats_results", ["application_id"])
     op.create_index("ix_ats_results_screening_status", "ats_results", ["screening_status"])
+    op.create_table(
+        "application_events",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("application_id", sa.Integer(), sa.ForeignKey("applications.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("event_type", sa.String(length=50), nullable=False),
+        sa.Column("status", sa.String(length=40), nullable=True),
+        sa.Column("message", sa.String(length=500), nullable=False),
+        sa.Column("actor_user_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
+        sa.Column("details", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+    )
+    op.create_index("ix_application_events_id", "application_events", ["id"])
+    op.create_index("ix_application_events_application_id", "application_events", ["application_id"])
+    op.create_index("ix_application_events_event_type", "application_events", ["event_type"])
 
 
 def downgrade() -> None:
+    op.drop_index("ix_application_events_event_type", table_name="application_events")
+    op.drop_index("ix_application_events_application_id", table_name="application_events")
+    op.drop_index("ix_application_events_id", table_name="application_events")
+    op.drop_table("application_events")
     op.drop_index("ix_ats_results_screening_status", table_name="ats_results")
     op.drop_index("ix_ats_results_application_id", table_name="ats_results")
     op.drop_index("ix_ats_results_id", table_name="ats_results")
