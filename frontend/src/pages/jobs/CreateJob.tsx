@@ -45,13 +45,20 @@ export default function CreateJob() {
       return;
     }
 
-    // The current backend ATS schema accepts numeric skill importance (1–5).
-    // Preferred skills receive a lower importance, but are still considered
-    // in the skills category until the API supports a separate optional-skill list.
-    const skills = [
-      ...splitSkills(requiredSkills).map((name) => ({ name, aliases: [], importance: 5, skill_type: 'REQUIRED' })),
-      ...splitSkills(preferredSkills).map((name) => ({ name, aliases: [], importance: 2, skill_type: 'PREFERRED' })),
-    ];
+    // The current backend ATS schema treats every job.skills item as a
+    // scored requirement. Only send required skills until the API supports
+    // a separate preferred/optional skills collection.
+    const skills = splitSkills(requiredSkills).map((name) => ({
+      name,
+      aliases: [],
+      importance: 5,
+    }));
+    const preferredSkillNote = splitSkills(preferredSkills).length
+      ? `Preferred skills: ${splitSkills(preferredSkills).join(', ')}`
+      : '';
+    const jobDescription = [description.trim(), preferredSkillNote]
+      .filter(Boolean)
+      .join('\\n\\n');
 
     setLoading(true);
     try {
@@ -64,7 +71,7 @@ export default function CreateJob() {
         experience_max: maxExperience,
         salary_min: minSalary,
         salary_max: maxSalary,
-        description: description.trim(),
+        description: jobDescription,
         education: education.trim(),
         skills,
       });
@@ -164,8 +171,9 @@ export default function CreateJob() {
               <div className="text-xs text-slate mt-6">Separate skills with commas.</div>
             </div>
             <div className="field">
-              <label htmlFor="preferred-skills">Preferred Skills</label>
+              <label htmlFor="preferred-skills">Preferred Skills (not scored yet)</label>
               <input id="preferred-skills" value={preferredSkills} onChange={(event) => setPreferredSkills(event.target.value)} placeholder="AWS, Docker, CI/CD" />
+              <div className="text-xs text-slate mt-6">Saved in the job description for context. Current ATS scoring uses Required Skills only.</div>
             </div>
             <div className="flex gap-8 justify-end mt-16">
               <button type="button" className="btn btn-outline" onClick={() => navigate('/jobs')} disabled={loading}>Cancel</button>
