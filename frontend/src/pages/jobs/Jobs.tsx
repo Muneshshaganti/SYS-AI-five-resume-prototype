@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
+import toast from 'react-hot-toast';
 
 interface JobRecord {
   id: string;
@@ -27,6 +28,26 @@ export default function Jobs() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [publishingJobId, setPublishingJobId] = useState<string | null>(null);
+
+  const publishJob = async (jobId: string) => {
+    if (!window.confirm('Publish this job opening? It will become visible on the public candidate application page.')) return;
+
+    setPublishingJobId(jobId);
+    try {
+      const response = await api.post('/jobs/' + encodeURIComponent(jobId) + '/publish');
+      const publishedStatus = response.data?.job?.status || 'open';
+      setJobs((current) => current.map((job) => (
+        String(job.id) === jobId ? { ...job, status: publishedStatus } : job
+      )));
+      toast.success('Job published. It is now eligible to appear on the candidate application page.');
+    } catch (requestError: any) {
+      console.error('Failed to publish job', requestError);
+      toast.error(requestError?.response?.data?.detail || 'Job could not be published. Approve its ATS configuration first.');
+    } finally {
+      setPublishingJobId(null);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -171,6 +192,15 @@ export default function Jobs() {
                       <td>
                         <div className="flex gap-6" style={{flexWrap: 'wrap'}}>
                           <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/ats-config?jobId=${encodeURIComponent(job.id)}`)}>Configure ATS</button>
+                          {status === 'DRAFT' && (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => void publishJob(String(job.id))}
+                              disabled={publishingJobId === String(job.id)}
+                            >
+                              {publishingJobId === String(job.id) ? 'Publishing…' : 'Publish Job'}
+                            </button>
+                          )}
                           <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates')}>View candidates →</button>
                         </div>
                       </td>
