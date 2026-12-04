@@ -15,8 +15,8 @@ export default function CreateJob() {
   const [department, setDepartment] = useState('');
   const [location, setLocation] = useState('');
   const [employmentType, setEmploymentType] = useState('FULL_TIME');
-  const [experienceMin, setExperienceMin] = useState('0');
-  const [experienceMax, setExperienceMax] = useState('3');
+  const [experienceMin, setExperienceMin] = useState('');
+  const [experienceMax, setExperienceMax] = useState('');
   const [salaryMinLpa, setSalaryMinLpa] = useState('');
   const [salaryMaxLpa, setSalaryMaxLpa] = useState('');
   const [education, setEducation] = useState('');
@@ -27,13 +27,17 @@ export default function CreateJob() {
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const minExperience = Number(experienceMin);
-    const maxExperience = Number(experienceMax);
+    const minExperience = experienceMin.trim() === '' ? null : Number(experienceMin);
+    const maxExperience = experienceMax.trim() === '' ? null : Number(experienceMax);
     const minSalary = salaryMinLpa === '' ? null : Number(salaryMinLpa) * 100000;
     const maxSalary = salaryMaxLpa === '' ? null : Number(salaryMaxLpa) * 100000;
 
-    if (minExperience < 0 || maxExperience < minExperience) {
-      toast.error('Check the experience range. Maximum experience must be greater than or equal to minimum experience.');
+    if (
+      (minExperience !== null && (!Number.isFinite(minExperience) || minExperience < 0))
+      || (maxExperience !== null && (!Number.isFinite(maxExperience) || maxExperience < 0))
+      || (minExperience !== null && maxExperience !== null && maxExperience < minExperience)
+    ) {
+      toast.error('Check the experience range. Values must be non-negative and the maximum must not be below the minimum.');
       return;
     }
     if (minSalary !== null && maxSalary !== null && maxSalary < minSalary) {
@@ -41,10 +45,20 @@ export default function CreateJob() {
       return;
     }
 
-    const skills = [
-      ...splitSkills(requiredSkills).map((name) => ({ name, importance: 'REQUIRED', weight: 1.0 })),
-      ...splitSkills(preferredSkills).map((name) => ({ name, importance: 'PREFERRED', weight: 0.5 })),
-    ];
+    // The current backend ATS schema treats every job.skills item as a
+    // scored requirement. Only send required skills until the API supports
+    // a separate preferred/optional skills collection.
+    const skills = splitSkills(requiredSkills).map((name) => ({
+      name,
+      aliases: [],
+      importance: 5,
+    }));
+    const preferredSkillNote = splitSkills(preferredSkills).length
+      ? `Preferred skills: ${splitSkills(preferredSkills).join(', ')}`
+      : '';
+    const jobDescription = [description.trim(), preferredSkillNote]
+      .filter(Boolean)
+      .join('\n\n');
 
     setLoading(true);
     try {
@@ -57,7 +71,7 @@ export default function CreateJob() {
         experience_max: maxExperience,
         salary_min: minSalary,
         salary_max: maxSalary,
-        description: description.trim(),
+        description: jobDescription,
         education: education.trim(),
         skills,
       });
@@ -157,8 +171,9 @@ export default function CreateJob() {
               <div className="text-xs text-slate mt-6">Separate skills with commas.</div>
             </div>
             <div className="field">
-              <label htmlFor="preferred-skills">Preferred Skills</label>
+              <label htmlFor="preferred-skills">Preferred Skills (not scored yet)</label>
               <input id="preferred-skills" value={preferredSkills} onChange={(event) => setPreferredSkills(event.target.value)} placeholder="AWS, Docker, CI/CD" />
+              <div className="text-xs text-slate mt-6">Saved in the job description for context. Current ATS scoring uses Required Skills only.</div>
             </div>
             <div className="flex gap-8 justify-end mt-16">
               <button type="button" className="btn btn-outline" onClick={() => navigate('/jobs')} disabled={loading}>Cancel</button>
@@ -176,7 +191,7 @@ export default function CreateJob() {
               <div className="divider"></div>
               <p className="text-sm" style={{whiteSpace: 'pre-wrap'}}>{description || 'Your job description will appear here.'}</p>
               <div className="text-xs text-slate mt-12">
-                Experience: {experienceMin || '0'}–{experienceMax || '—'} years
+                Experience: {experienceMin || 'Not specified'}–{experienceMax || 'Not specified'} years
                 {salaryMinLpa || salaryMaxLpa ? ` · Salary: ${salaryMinLpa || '—'}–${salaryMaxLpa || '—'} LPA` : ''}
               </div>
             </div>
