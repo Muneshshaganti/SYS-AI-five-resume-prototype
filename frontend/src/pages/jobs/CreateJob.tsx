@@ -58,7 +58,7 @@ export default function CreateJob() {
       : '';
     const jobDescription = [description.trim(), preferredSkillNote]
       .filter(Boolean)
-      .join('\\n\\n');
+      .join('\n\n');
 
     setLoading(true);
     try {
