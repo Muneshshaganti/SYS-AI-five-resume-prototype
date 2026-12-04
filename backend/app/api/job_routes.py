@@ -133,6 +133,40 @@ def get_public_open_jobs(db: Session = Depends(get_db)):
     }
 
 
+@router.post("/{job_id}/publish")
+def publish_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("HR Admin")),
+):
+    """Publish a draft job only after HR has approved its ATS configuration."""
+    job = db.query(Job).filter(Job.id == job_id).with_for_update().first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if (job.status or "").casefold() != "draft":
+        raise HTTPException(status_code=409, detail="Only draft jobs can be published")
+
+    if not is_hr_approved_config(job.ats_config):
+        raise HTTPException(
+            status_code=409,
+            detail="Save and approve a valid ATS configuration before publishing this job.",
+        )
+
+    job.status = "open"
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to publish job") from exc
+
+    db.refresh(job)
+    return {
+        "status": "success",
+        "message": "Job published successfully",
+        "job": serialize_job(job),
+    }
+
+
 @router.put("/{job_id}")
 def update_job(
     job_id: int,
