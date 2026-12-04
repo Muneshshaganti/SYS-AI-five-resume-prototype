@@ -15,8 +15,8 @@ export default function CreateJob() {
   const [department, setDepartment] = useState('');
   const [location, setLocation] = useState('');
   const [employmentType, setEmploymentType] = useState('FULL_TIME');
-  const [experienceMin, setExperienceMin] = useState('0');
-  const [experienceMax, setExperienceMax] = useState('3');
+  const [experienceMin, setExperienceMin] = useState('');
+  const [experienceMax, setExperienceMax] = useState('');
   const [salaryMinLpa, setSalaryMinLpa] = useState('');
   const [salaryMaxLpa, setSalaryMaxLpa] = useState('');
   const [education, setEducation] = useState('');
@@ -27,13 +27,17 @@ export default function CreateJob() {
   const handleSave = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    const minExperience = Number(experienceMin);
-    const maxExperience = Number(experienceMax);
+    const minExperience = experienceMin.trim() === '' ? null : Number(experienceMin);
+    const maxExperience = experienceMax.trim() === '' ? null : Number(experienceMax);
     const minSalary = salaryMinLpa === '' ? null : Number(salaryMinLpa) * 100000;
     const maxSalary = salaryMaxLpa === '' ? null : Number(salaryMaxLpa) * 100000;
 
-    if (minExperience < 0 || maxExperience < minExperience) {
-      toast.error('Check the experience range. Maximum experience must be greater than or equal to minimum experience.');
+    if (
+      (minExperience !== null && (!Number.isFinite(minExperience) || minExperience < 0))
+      || (maxExperience !== null && (!Number.isFinite(maxExperience) || maxExperience < 0))
+      || (minExperience !== null && maxExperience !== null && maxExperience < minExperience)
+    ) {
+      toast.error('Check the experience range. Values must be non-negative and the maximum must not be below the minimum.');
       return;
     }
     if (minSalary !== null && maxSalary !== null && maxSalary < minSalary) {
@@ -41,9 +45,12 @@ export default function CreateJob() {
       return;
     }
 
+    // The current backend ATS schema accepts numeric skill importance (1–5).
+    // Preferred skills receive a lower importance, but are still considered
+    // in the skills category until the API supports a separate optional-skill list.
     const skills = [
-      ...splitSkills(requiredSkills).map((name) => ({ name, importance: 'REQUIRED', weight: 1.0 })),
-      ...splitSkills(preferredSkills).map((name) => ({ name, importance: 'PREFERRED', weight: 0.5 })),
+      ...splitSkills(requiredSkills).map((name) => ({ name, aliases: [], importance: 5, skill_type: 'REQUIRED' })),
+      ...splitSkills(preferredSkills).map((name) => ({ name, aliases: [], importance: 2, skill_type: 'PREFERRED' })),
     ];
 
     setLoading(true);
@@ -176,7 +183,7 @@ export default function CreateJob() {
               <div className="divider"></div>
               <p className="text-sm" style={{whiteSpace: 'pre-wrap'}}>{description || 'Your job description will appear here.'}</p>
               <div className="text-xs text-slate mt-12">
-                Experience: {experienceMin || '0'}–{experienceMax || '—'} years
+                Experience: {experienceMin || 'Not specified'}–{experienceMax || 'Not specified'} years
                 {salaryMinLpa || salaryMaxLpa ? ` · Salary: ${salaryMinLpa || '—'}–${salaryMaxLpa || '—'} LPA` : ''}
               </div>
             </div>
