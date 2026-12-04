@@ -199,8 +199,8 @@ class APIFoundationTests(unittest.TestCase):
         script = ScriptDirectory.from_config(config)
         self.assertEqual(len(script.get_heads()), 1)
         revisions = list(script.walk_revisions())
-        self.assertEqual(len(revisions), 6)
-        self.assertEqual(revisions[0].revision, "a91c4e7d2b60")
+        self.assertEqual(len(revisions), 7)
+        self.assertEqual(revisions[0].revision, "c41c2d950f3a")
         self.assertEqual(revisions[-1].revision, "cbb606f98889")
 
 

@@ -13,6 +13,7 @@ const Jobs = lazy(() => import("./pages/jobs/Jobs.tsx"));
 const CreateJob = lazy(() => import("./pages/jobs/CreateJob.tsx"));
 const ATSConfig = lazy(() => import("./pages/ats/ATSConfig.tsx"));
 const CandidatesList = lazy(() => import("./pages/candidates/CandidatesList.tsx"));
+const CandidateDetail = lazy(() => import("./pages/candidates/CandidateDetail.tsx"));
 const AssessmentSetup = lazy(() => import("./pages/assessment/AssessmentSetup.tsx"));
 const Invitations = lazy(() => import("./pages/invitations/Invitations.tsx"));
 const LiveMonitoring = lazy(() => import("./pages/monitoring/LiveMonitoring.tsx"));
@@ -85,6 +86,7 @@ function App() {
           <Route path="jobs/new" element={<CreateJob />} />
           <Route path="ats-config" element={<ATSConfig />} />
           <Route path="candidates" element={<CandidatesList />} />
+          <Route path="candidates/:id" element={<CandidateDetail />} />
           <Route path="assessment" element={<AssessmentSetup />} />
           <Route path="invitations" element={<Invitations />} />
           <Route path="live-monitoring" element={<LiveMonitoring />} />

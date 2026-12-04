@@ -5,12 +5,11 @@ from response_validator import validate_screening_result
 
 def valid_result():
     return {
-        "match_score_0_to_100": 85,
-        "matched_skills": ["Python", "API testing"],
-        "missing_or_weak_skills": ["Performance testing"],
-        "relevant_experience": "Relevant internship experience.",
-        "evidence_based_reasoning": "The resume supports several required skills.",
-        "recommendation": "Shortlist for human review",
+        "candidate_evidence": {
+            "skills": [], "experience": None, "education": None,
+            "projects": [], "certifications": [], "location": None,
+        },
+        "evidence_based_reasoning": "Extraction completed using the resume text.",
     }
 
 
@@ -19,66 +18,28 @@ class TestResponseValidator(unittest.TestCase):
         result = valid_result()
         self.assertEqual(validate_screening_result(result), result)
 
-    def test_accepts_score_boundaries(self):
-        for score in (0, 100):
-            with self.subTest(score=score):
-                result = valid_result()
-                result["match_score_0_to_100"] = score
-                self.assertEqual(
-                    validate_screening_result(result)["match_score_0_to_100"],
-                    score,
-                )
-
     def test_rejects_missing_required_field(self):
         result = valid_result()
         del result["evidence_based_reasoning"]
-        with self.assertRaisesRegex(ValueError, "missing required fields"):
+        with self.assertRaisesRegex(ValueError, "Legacy or unexpected"):
             validate_screening_result(result)
 
-    def test_rejects_out_of_range_score(self):
-        for score in (-1, 101):
-            with self.subTest(score=score):
-                result = valid_result()
-                result["match_score_0_to_100"] = score
-                with self.assertRaisesRegex(ValueError, "between 0 and 100"):
-                    validate_screening_result(result)
-
-    def test_rejects_string_score(self):
+    def test_rejects_legacy_model_score_payload(self):
         result = valid_result()
-        result["match_score_0_to_100"] = "85"
-        with self.assertRaisesRegex(ValueError, "must be a number"):
+        result["match_score_0_to_100"] = 85
+        with self.assertRaisesRegex(ValueError, "Legacy or unexpected"):
             validate_screening_result(result)
 
-    def test_rejects_boolean_score(self):
+    def test_rejects_unexpected_category_score_field(self):
         result = valid_result()
-        result["match_score_0_to_100"] = True
-        with self.assertRaisesRegex(ValueError, "must be a number"):
+        result["score"] = 90
+        with self.assertRaisesRegex(ValueError, "Legacy or unexpected"):
             validate_screening_result(result)
 
-    def test_rejects_non_finite_scores(self):
-        for score in (float("nan"), float("inf"), float("-inf")):
-            with self.subTest(score=score):
-                result = valid_result()
-                result["match_score_0_to_100"] = score
-                with self.assertRaisesRegex(ValueError, "finite number"):
-                    validate_screening_result(result)
-
-    def test_rejects_unsupported_recommendation(self):
+    def test_rejects_missing_candidate_evidence_fields(self):
         result = valid_result()
-        result["recommendation"] = "Hire immediately"
-        with self.assertRaisesRegex(ValueError, "supported screening outcomes"):
-            validate_screening_result(result)
-
-    def test_rejects_non_array_skills(self):
-        result = valid_result()
-        result["matched_skills"] = "Python"
-        with self.assertRaisesRegex(ValueError, "must be a JSON array"):
-            validate_screening_result(result)
-
-    def test_rejects_non_string_skill_items(self):
-        result = valid_result()
-        result["matched_skills"] = ["Python", 123]
-        with self.assertRaisesRegex(ValueError, "must be a string"):
+        del result["candidate_evidence"]["location"]
+        with self.assertRaisesRegex(ValueError, "six candidate evidence categories"):
             validate_screening_result(result)
 
     def test_rejects_empty_reasoning(self):

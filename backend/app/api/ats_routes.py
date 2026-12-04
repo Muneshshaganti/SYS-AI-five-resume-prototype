@@ -1,13 +1,15 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_roles
 from app.db.session import get_db
 from app.models.job import Job
-from app.models.recruitment import Application, ApplicationEvent, ATSResult
+from app.models.recruitment import Application, ATSResult
 from app.models.user import User
-from app.schemas.ats import ATSConfigUpdate, ATSEvaluateApplicationRequest, ATSJobCriteria, ATSWeights, ATSThresholds
-from app.services.ats_scoring import calculate_ats_score
+from app.schemas.ats import ATSConfigUpdate, ATSJobCriteria, ATSWeights, ATSThresholds
+from app.services.ats_scoring import configuration_fingerprint, is_hr_approved_config
 
 
 router = APIRouter(prefix="/api/v1", tags=["ATS Scoring"])
@@ -29,7 +31,14 @@ def _default_config(job: Job) -> dict:
         allowed_locations=[job.location] if job.location and not remote else [],
         remote_allowed=remote,
     )
-    return {"version": 0, "weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": criteria.model_dump()}
+    return {
+        "version": 0,
+        "configured": False,
+        "approval_status": "PROPOSED_DEFAULTS",
+        "weights": ATSWeights().model_dump(),
+        "thresholds": ATSThresholds().model_dump(),
+        "criteria": criteria.model_dump(),
+    }
 
 
 @router.get("/jobs/{job_id}/ats-config")
@@ -37,7 +46,13 @@ def get_ats_config(job_id: int, db: Session = Depends(get_db), current_user: Use
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return job.ats_config or _default_config(job)
+    config = job.ats_config
+    if not config:
+        return _default_config(job)
+    return {
+        **config,
+        "configured": is_hr_approved_config(config),
+    }
 
 
 @router.put("/jobs/{job_id}/ats-config")
@@ -47,12 +62,43 @@ def update_ats_config(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("HR Admin")),
 ):
-    job = db.query(Job).filter(Job.id == job_id).first()
+    job = db.query(Job).filter(Job.id == job_id).with_for_update().first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if not payload.criteria.jd_role:
+        raise HTTPException(status_code=422, detail="Select the approved JD role before saving ATS configuration.")
+    try:
+        from jd_routes import get_latest_approved_jd
+
+        jd = get_latest_approved_jd(payload.criteria.jd_role)
+        from app.services.ats_scoring import validate_criteria_against_jd
+
+        validate_criteria_against_jd(payload.criteria, jd["content"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The approved JD could not be verified.") from exc
+
+    from jd_versioning import calculate_content_hash
+
     version = int((job.ats_config or {}).get("version", 0)) + 1
-    job.ats_config = {"version": version, **payload.model_dump(), "updated_by": current_user.id}
-    db.commit()
+    config = {
+        "version": version,
+        **payload.model_dump(),
+        "jd_version_number": int(jd["version_number"]),
+        "jd_content_sha256": jd.get("content_sha256") or calculate_content_hash(jd["content"]),
+        "configured": True,
+        "approval_status": "HR_APPROVED",
+        "approved_by": current_user.id,
+        "approved_at": datetime.now(timezone.utc).isoformat(),
+    }
+    config["fingerprint"] = configuration_fingerprint(config)
+    job.ats_config = config
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(job)
     return job.ats_config
 
@@ -60,60 +106,16 @@ def update_ats_config(
 @router.post("/ats/applications/{application_id}/evaluate")
 def evaluate_application(
     application_id: int,
-    payload: ATSEvaluateApplicationRequest,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("HR Admin", "Recruiter")),
 ):
     application = db.query(Application).filter(Application.id == application_id).first()
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
-    config = application.job.ats_config or _default_config(application.job)
-    default = _default_config(application.job)
-    criteria = ATSJobCriteria.model_validate(config.get("criteria", default["criteria"]))
-    weights = ATSWeights.model_validate(config.get("weights", ATSWeights().model_dump()))
-    thresholds = ATSThresholds.model_validate(config.get("thresholds", ATSThresholds().model_dump()))
-    result = calculate_ats_score(criteria, payload.evidence, weights, thresholds)
-
-    record = ATSResult(
-        application_id=application.id,
-        overall_score=result["overall_score"],
-        screening_status=result["screening_status"],
-        coverage_weight_pct=result["coverage_weight_pct"],
-        scoring_version=result["scoring_version"],
-        config_version=int(config.get("version", 0)),
-        category_scores=result["category_scores"],
-        matched_skills=result["matched_skills"],
-        missing_skills=result["missing_skills"],
-        evidence={
-            "categories": {key: value["evidence"] for key, value in result["category_scores"].items()},
-            "matched_project_requirements": result["matched_project_requirements"],
-            "missing_project_requirements": result["missing_project_requirements"],
-            "matched_certifications": result["matched_certifications"],
-            "missing_certifications": result["missing_certifications"],
-        },
-        explanation=result["explanation"],
+    raise HTTPException(
+        status_code=409,
+        detail="Evaluations are created by the validated resume-processing pipeline. Manual evidence submissions are disabled.",
     )
-    db.add(record)
-    application.processing_status = (
-        "COMPLETED" if result["overall_score"] is not None
-        else "FAILED" if result["screening_status"] == "MANUAL_REVIEW"
-        else "PENDING_EVIDENCE"
-    )
-    db.add(ApplicationEvent(
-        application_id=application.id,
-        event_type="ATS_EVALUATED",
-        status=result["screening_status"],
-        message="Deterministic ATS evaluation completed.",
-        actor_user_id=current_user.id,
-        details={
-            "score_available": result["overall_score"] is not None,
-            "scoring_version": result["scoring_version"],
-            "config_version": int(config.get("version", 0)),
-        },
-    ))
-    db.commit()
-    db.refresh(record)
-    return {"id": record.id, "application_id": application.id, **result}
 
 
 @router.get("/ats/applications/{application_id}/result")

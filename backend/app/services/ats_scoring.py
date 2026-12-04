@@ -1,12 +1,14 @@
 """Deterministic ATS scoring. LLM-generated overall scores are never accepted."""
 
+import hashlib
+import json
 import re
 from typing import Any
 
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence
 
 
-SCORING_VERSION = "1.0.2"
+SCORING_VERSION = "2.0.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -19,6 +21,59 @@ QUALIFICATION_RANKS = {
 
 def normalize(value: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", "", (value or "").casefold())
+
+
+def configuration_fingerprint(config: dict[str, Any]) -> str:
+    """Fingerprint only the scoring inputs, independent of actor/timestamp metadata."""
+    canonical = {
+        "weights": config["weights"],
+        "thresholds": config["thresholds"],
+        "criteria": config["criteria"],
+    }
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def is_hr_approved_config(config: dict[str, Any] | None) -> bool:
+    if not isinstance(config, dict):
+        return False
+    if (
+        config.get("approval_status") != "HR_APPROVED"
+        or not config.get("approved_by")
+        or not config.get("approved_at")
+        or not config.get("fingerprint")
+    ):
+        return False
+    try:
+        return configuration_fingerprint(config) == config["fingerprint"]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def build_result_identity(
+    *,
+    application_id: int,
+    resume_fingerprint: str,
+    jd_role: str,
+    jd_version_number: int,
+    jd_content_sha256: str,
+    scoring_version: str,
+    config_version: int,
+    config_fingerprint: str,
+) -> str:
+    """Use every input that can change an evaluation in its idempotency key."""
+    identity = {
+        "application_id": application_id,
+        "resume_fingerprint": resume_fingerprint,
+        "jd_role": jd_role,
+        "jd_version_number": jd_version_number,
+        "jd_content_sha256": jd_content_sha256,
+        "scoring_version": scoring_version,
+        "config_version": config_version,
+        "config_fingerprint": config_fingerprint,
+    }
+    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _has_evidence(quotes: list[Any] | None) -> bool:
@@ -42,6 +97,41 @@ def _phrase_in(text: str, phrase: str) -> bool:
         return False
     pattern = r"(?<![A-Za-z0-9])" + re.escape(phrase) + r"(?![A-Za-z0-9])"
     return re.search(pattern, text, flags=re.IGNORECASE) is not None
+
+
+def validate_criteria_against_jd(criteria: ATSJobCriteria | dict[str, Any], jd_text: str) -> ATSJobCriteria:
+    """Fail closed when HR configuration contains criteria absent from its approved JD."""
+    criteria = ATSJobCriteria.model_validate(criteria)
+    if not isinstance(jd_text, str) or not jd_text.strip():
+        raise ValueError("The approved Job Description is empty.")
+    if not criteria.jd_role:
+        raise ValueError("ATS configuration must identify its approved JD role.")
+
+    requirements: list[tuple[str, str]] = []
+    requirements.extend((item.name, "required skill") for item in criteria.required_skills)
+    requirements.extend((item, "education field") for item in criteria.relevant_education_fields)
+    requirements.extend((item, "project requirement") for item in criteria.project_keywords)
+    requirements.extend((item, "certification requirement") for item in criteria.required_certifications)
+    requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
+    if criteria.location:
+        requirements.append((criteria.location, "location requirement"))
+    if criteria.minimum_education_level:
+        requirements.append((criteria.minimum_education_level, "minimum education"))
+
+    for phrase, label in requirements:
+        if not _phrase_in(jd_text, phrase):
+            raise ValueError(f"Configured {label} is not present in the selected approved JD: {phrase}.")
+
+    if criteria.minimum_experience_years is not None:
+        years = criteria.minimum_experience_years
+        number = re.escape(f"{years:g}")
+        pattern = rf"(?<!\d){number}\s*\+?\s*(?:years?|yrs?)\b"
+        if not re.search(pattern, jd_text, flags=re.IGNORECASE):
+            raise ValueError("Configured minimum experience is not supported by a years requirement in the approved JD.")
+
+    if criteria.remote_allowed and not _phrase_in(jd_text, "remote"):
+        raise ValueError("Remote eligibility is not explicitly stated in the approved JD.")
+    return criteria
 
 
 def _quotes_contain(quotes: list[Any] | None, phrase: str) -> bool:
@@ -227,6 +317,7 @@ def calculate_ats_score(
     evidence: CandidateEvidence,
     weights: ATSWeights | None = None,
     thresholds: ATSThresholds | None = None,
+    invalid_categories: list[str] | tuple[str, ...] | set[str] | None = None,
 ) -> dict[str, Any]:
     """Calculate a deterministic, evidence-backed score using HR-configured weights."""
     weights, thresholds = weights or ATSWeights(), thresholds or ATSThresholds()
@@ -241,6 +332,22 @@ def calculate_ats_score(
         "certifications": certs,
         "location": _score_location(criteria, evidence, weights.location),
     }
+    invalid_names = set(invalid_categories or ())
+    unknown_invalid_names = invalid_names.difference(categories)
+    if unknown_invalid_names:
+        raise ValueError("Invalid evidence category names: " + ", ".join(sorted(unknown_invalid_names)))
+    for name in invalid_names:
+        categories[name] = _empty_category(
+            categories[name]["weight"],
+            "INVALID_EVIDENCE",
+            "One or more cited excerpts could not be verified against the extracted resume text.",
+        )
+    if "skills" in invalid_names:
+        matched_skills, missing_skills = [], []
+    if "projects" in invalid_names:
+        matched_projects, missing_projects = [], []
+    if "certifications" in invalid_names:
+        matched_certs, missing_certs = [], []
     invalid = [name for name, item in categories.items() if item["evidence_status"] in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}]
     applicable_weight = sum(
         category["weight"] for category in categories.values()
@@ -282,6 +389,8 @@ def calculate_ats_score(
         "overall_score": overall,
         "screening_status": status,
         "coverage_weight_pct": coverage,
+        "applicable_weight_pct": round(applicable_weight, 2),
+        "assessed_weight_pct": round(assessed_weight, 2),
         "weights_used": weights.model_dump(),
         "thresholds_used": thresholds.model_dump(),
         "category_scores": categories,

@@ -1,9 +1,18 @@
 import csv
-from io import StringIO
+import hashlib
+import logging
+import re
+import uuid
+import zipfile
+from datetime import datetime, timezone
+from io import BytesIO, StringIO
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import EmailStr
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_roles
@@ -11,11 +20,55 @@ from app.db.session import get_db
 from app.models.job import Job
 from app.models.recruitment import Application, ApplicationEvent, ATSResult, Candidate
 from app.models.user import User
-from app.schemas.recruitment import ApplicationDecisionRequest, BulkDecisionRequest, CandidateApplicationSubmit
+from app.schemas.recruitment import ApplicationDecisionRequest, BulkDecisionRequest
+from app.services import storage
+from app.services.ats_scoring import is_hr_approved_config
 
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["Candidate Management"])
 HR_ROLES = ("HR Admin", "Recruiter", "Interviewer", "Reviewer")
+logger = logging.getLogger(__name__)
+
+
+def _read_upload(upload: UploadFile, *, kind: str, maximum_bytes: int) -> tuple[str, str, bytes]:
+    filename = Path(upload.filename or "").name
+    suffix = Path(filename).suffix.casefold()
+    allowed = {
+        "resume": {".pdf", ".docx"},
+        "photo": {".jpg", ".jpeg", ".png"},
+    }[kind]
+    if suffix not in allowed:
+        raise HTTPException(status_code=415, detail=f"Unsupported {kind} file type.")
+    content = upload.file.read(maximum_bytes + 1)
+    if not content or len(content) > maximum_bytes:
+        raise HTTPException(status_code=413, detail=f"{kind.title()} file is empty or exceeds the upload limit.")
+
+    content_types = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+    }
+    content_type = content_types[suffix]
+    supplied_type = (upload.content_type or "").split(";", 1)[0].strip().casefold()
+    if supplied_type and supplied_type != content_type:
+        raise HTTPException(status_code=415, detail=f"The {kind} MIME type does not match its extension.")
+    if suffix == ".pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail="The uploaded resume is not a valid PDF file.")
+    if suffix == ".docx":
+        try:
+            with zipfile.ZipFile(BytesIO(content)) as archive:
+                if "word/document.xml" not in archive.namelist():
+                    raise ValueError("Missing Word document part")
+        except (zipfile.BadZipFile, ValueError) as exc:
+            raise HTTPException(status_code=415, detail="The uploaded resume is not a valid DOCX file.") from exc
+    if suffix in {".jpg", ".jpeg"} and not content.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(status_code=415, detail="The uploaded reference photo is not a valid JPEG file.")
+    if suffix == ".png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=415, detail="The uploaded reference photo is not a valid PNG file.")
+    display_name = re.sub(r"[^\w.() -]", "_", filename).strip(" .")[:255] or f"{kind}{suffix}"
+    return display_name, content_type, content
 
 
 
@@ -43,6 +96,12 @@ def _serialize_result(result: ATSResult | None):
         "explanation": result.explanation,
         "scoring_version": result.scoring_version,
         "config_version": result.config_version,
+        "applicable_weight_pct": result.applicable_weight_pct,
+        "human_review_required": result.human_review_required,
+        "recommendation": result.recommendation or result.evidence.get("recommendation"),
+        "evidence_based_reasoning": result.evidence.get("evidence_based_reasoning"),
+        "jd_role": result.jd_role,
+        "jd_version_number": result.jd_version_number,
         "created_at": result.created_at,
     }
 
@@ -58,7 +117,8 @@ def _serialize_application(application: Application, job: Job, include_history: 
         "status": application.status,
         "processing_status": application.processing_status,
         "resume_file_name": application.resume_file_name,
-        "resume_preview_available": False,
+        "resume_preview_available": bool(application.resume_s3_key),
+        "candidate_reported_experience": application.candidate_reported_experience,
         "created_at": application.created_at,
         "updated_at": application.updated_at,
         "ats_score": _serialize_result(result),
@@ -121,62 +181,133 @@ def _candidate_query(db: Session, search: str | None, job_id: int | None, status
 
 
 @router.post("/applications/submit", status_code=201)
-def submit_application(payload: CandidateApplicationSubmit, db: Session = Depends(get_db)):
-    """Public intake of application metadata; the actual resume upload uses the storage upload flow."""
-    job = db.query(Job).filter(Job.id == payload.job_id).first()
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job.status.casefold() not in {"open", "published", "active"}:
-        raise HTTPException(status_code=409, detail="This job is not accepting applications")
+def submit_application(
+    job_id: int = Form(gt=0),
+    full_name: str = Form(min_length=2, max_length=150),
+    email: EmailStr = Form(),
+    phone: str = Form(min_length=5, max_length=40),
+    location: str = Form(min_length=2, max_length=255),
+    experience: str | None = Form(default=None, max_length=120),
+    identity_verification_consent: bool = Form(),
+    resume: UploadFile = File(),
+    photo: UploadFile = File(),
+    db: Session = Depends(get_db),
+):
+    """Create an application and store its documents privately before returning success."""
+    if not full_name.strip() or not location.strip():
+        raise HTTPException(status_code=422, detail="Name and location are required.")
+    if not identity_verification_consent:
+        raise HTTPException(status_code=422, detail="Identity-verification consent is required for this application flow.")
+    resume_name, resume_type, resume_bytes = _read_upload(resume, kind="resume", maximum_bytes=10 * 1024 * 1024)
+    photo_name, photo_type, photo_bytes = _read_upload(photo, kind="photo", maximum_bytes=5 * 1024 * 1024)
+    resume_hash = hashlib.sha256(resume_bytes).hexdigest()
+    uploaded_keys: list[str] = []
 
-    email = str(payload.email).casefold()
-    candidate = db.query(Candidate).filter(Candidate.email == email).first()
-    if candidate is None:
-        candidate = Candidate(
-            full_name=payload.full_name.strip(),
-            email=email,
-            phone=payload.phone,
-            location=payload.location,
+    try:
+        job = db.query(Job).filter(Job.id == job_id).first()
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if (job.status or "").casefold() not in {"open", "published", "active"}:
+            raise HTTPException(status_code=409, detail="This job is not accepting applications.")
+        config = job.ats_config or {}
+        if not is_hr_approved_config(config):
+            raise HTTPException(status_code=409, detail="This job is not ready to accept applications.")
+
+        normalized_email = str(email).casefold()
+        candidate = db.query(Candidate).filter(func.lower(Candidate.email) == normalized_email).first()
+        if candidate is None:
+            candidate = Candidate(
+                full_name=full_name.strip(),
+                email=normalized_email,
+                phone=phone.strip(),
+                location=location.strip(),
+            )
+            db.add(candidate)
+            db.flush()
+        # Public intake never overwrites an existing candidate profile.
+        existing = db.query(Application).filter(
+            Application.candidate_id == candidate.id,
+            Application.job_id == job.id,
+        ).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="An application for this job already exists.")
+
+        application = Application(
+            candidate_id=candidate.id,
+            job_id=job.id,
+            resume_file_name=resume_name,
+            candidate_reported_experience=experience.strip() if experience and experience.strip() else None,
+            identity_verification_consented=True,
+            identity_verification_consent_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
-        db.add(candidate)
+        db.add(application)
         db.flush()
-    else:
-        candidate.full_name = payload.full_name.strip()
-        if payload.phone is not None:
-            candidate.phone = payload.phone
-        if payload.location is not None:
-            candidate.location = payload.location
 
-    existing = db.query(Application).filter(
-        Application.candidate_id == candidate.id,
-        Application.job_id == job.id,
-    ).first()
-    if existing:
-        raise HTTPException(status_code=409, detail="An application for this job already exists")
-
-    application = Application(
-        candidate_id=candidate.id,
-        job_id=job.id,
-        resume_file_name=payload.resume_file_name,
-    )
-    db.add(application)
-    db.flush()
-    db.add(ApplicationEvent(
-        application_id=application.id,
-        event_type="APPLICATION_SUBMITTED",
-        status=application.status,
-        message="Candidate application received.",
-        details={"resume_file_name_present": bool(payload.resume_file_name)},
-    ))
-    db.commit()
-    db.refresh(application)
-    return {
-        "message": "Application received. Resume storage upload and screening run as separate steps.",
-        "candidate_id": candidate.id,
-        "application_id": application.id,
-        "status": application.status,
-        "processing_status": application.processing_status,
-    }
+        resume_key = f"applications/{application.id}/resumes/{uuid.uuid4().hex}{Path(resume_name).suffix.casefold()}"
+        photo_key = f"applications/{application.id}/identity-photo/{uuid.uuid4().hex}{Path(photo_name).suffix.casefold()}"
+        storage.put_private_object(
+            resume_key,
+            resume_bytes,
+            resume_type,
+            {"application-id": str(application.id), "job-id": str(job.id), "sha256": resume_hash, "document-kind": "resume"},
+        )
+        uploaded_keys.append(resume_key)
+        storage.put_private_object(
+            photo_key,
+            photo_bytes,
+            photo_type,
+            {"application-id": str(application.id), "document-kind": "identity-reference"},
+        )
+        uploaded_keys.append(photo_key)
+        application.resume_s3_key = resume_key
+        application.resume_sha256 = resume_hash
+        application.identity_photo_s3_key = photo_key
+        db.add(ApplicationEvent(
+            application_id=application.id,
+            event_type="APPLICATION_SUBMITTED",
+            status=application.status,
+            message="Candidate application and resume upload were recorded.",
+            details={
+                "resume_file_name": resume_name,
+                "resume_sha256": resume_hash,
+                "identity_verification_consented": True,
+                "identity_reference_file_name": photo_name,
+            },
+        ))
+        db.commit()
+        db.refresh(application)
+        return {
+            "message": "Application and resume upload received.",
+            "candidate_id": candidate.id,
+            "application_id": application.id,
+            "status": application.status,
+            "processing_status": application.processing_status,
+        }
+    except HTTPException:
+        db.rollback()
+        for key in uploaded_keys:
+            try:
+                storage.delete_private_object(key)
+            except Exception:
+                logger.warning("Failed to clean up an uncommitted application document.")
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        for key in uploaded_keys:
+            try:
+                storage.delete_private_object(key)
+            except Exception:
+                logger.warning("Failed to clean up an uncommitted application document.")
+        raise HTTPException(status_code=409, detail="An application for this job already exists.") from exc
+    except Exception as exc:
+        db.rollback()
+        for key in uploaded_keys:
+            try:
+                storage.delete_private_object(key)
+            except Exception:
+                logger.warning("Failed to clean up an uncommitted application document.")
+        logger.exception("Candidate application upload failed.")
+        raise HTTPException(status_code=503, detail="Application submission is temporarily unavailable.") from exc
 
 
 @router.get("/applications")
@@ -296,7 +427,7 @@ def list_candidates(
                 "status": application.status,
                 "processing_status": application.processing_status,
                 "resume_file_name": application.resume_file_name,
-                "resume_preview_available": False,
+                "resume_preview_available": bool(application.resume_s3_key),
                 "created_at": application.created_at,
                 "ats_score": _serialize_result(result),
             }
@@ -333,12 +464,32 @@ def get_candidate(
             for application, job in applications
         ],
         "unavailable_sections": {
-            "resume_preview": "A private S3 preview URL is not yet exposed by this API.",
+            "resume_preview": "Resume preview is available only through a short-lived HR-authorized link." if any(app.resume_s3_key for app, _ in applications) else "No resume has been uploaded for this candidate.",
             "assessment": "Assessment results are not yet persisted in the recruitment database.",
             "interviews": "Interview records are not yet persisted in the recruitment database.",
             "proctoring": "Proctoring review records are not yet connected to this candidate API.",
         },
     }
+
+
+@router.get("/applications/{application_id}/resume-preview")
+def get_resume_preview(
+    application_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(*HR_ROLES)),
+):
+    application = db.query(Application).filter(Application.id == application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    expected_prefix = f"applications/{application.id}/resumes/"
+    if not application.resume_s3_key or not application.resume_s3_key.startswith(expected_prefix):
+        raise HTTPException(status_code=404, detail="No private resume is linked to this application.")
+    try:
+        url = storage.presigned_resume_url(application.resume_s3_key, application.resume_file_name or "resume")
+    except Exception as exc:
+        logger.exception("Secure resume preview URL generation failed for application %s", application.id)
+        raise HTTPException(status_code=503, detail="Secure resume preview is temporarily unavailable.") from exc
+    return {"application_id": application.id, "url": url, "expires_in_seconds": 300}
 
 
 @router.post("/applications/{application_id}/decision")

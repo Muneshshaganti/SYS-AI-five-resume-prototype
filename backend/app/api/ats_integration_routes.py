@@ -1,0 +1,269 @@
+"""Authenticated Lambda context and deterministic result synchronization."""
+
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.internal_auth import verify_internal_signature
+from app.db.session import get_db
+from app.models.recruitment import Application, ApplicationEvent, ATSResult
+from app.schemas.ats import ATSProcessingFailureRequest, ATSResultSyncRequest
+from app.services.ats_scoring import (
+    SCORING_VERSION,
+    build_result_identity,
+    is_hr_approved_config,
+    validate_criteria_against_jd,
+)
+
+
+router = APIRouter(prefix="/api/v1/internal/ats", tags=["Internal ATS Integration"])
+
+
+def _approved_config(application: Application) -> dict:
+    config = application.job.ats_config or {}
+    if not is_hr_approved_config(config):
+        raise HTTPException(status_code=409, detail="An HR-approved ATS configuration is required.")
+    return config
+
+
+def _approved_jd_for_config(config: dict) -> dict:
+    role = (config.get("criteria") or {}).get("jd_role")
+    version_number = config.get("jd_version_number")
+    if not role or not version_number:
+        raise HTTPException(status_code=409, detail="The ATS configuration is not bound to an approved JD version.")
+    try:
+        from jd_routes import get_approved_jd_version
+        from jd_versioning import calculate_content_hash
+
+        jd = get_approved_jd_version(role, int(version_number))
+        jd["content_sha256"] = jd.get("content_sha256") or calculate_content_hash(jd["content"])
+        if jd["content_sha256"] != config.get("jd_content_sha256"):
+            raise HTTPException(status_code=409, detail="The configured JD content fingerprint no longer matches the approved JD.")
+        return jd
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="No approved JD is available for this ATS configuration.") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The approved JD could not be loaded.") from exc
+
+
+@router.get("/applications/{application_id}/context", dependencies=[Depends(verify_internal_signature)])
+def get_screening_context(application_id: int, db: Session = Depends(get_db)):
+    application = db.query(Application).filter(Application.id == application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    if not application.resume_s3_key or not application.resume_sha256:
+        raise HTTPException(status_code=409, detail="This application has no linked, fingerprinted resume object.")
+    config = _approved_config(application)
+    role = (config.get("criteria") or {}).get("jd_role")
+    if not role:
+        raise HTTPException(status_code=409, detail="The approved ATS configuration has no JD role.")
+    jd = _approved_jd_for_config(config)
+    try:
+        criteria = validate_criteria_against_jd(config["criteria"], jd["content"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD.") from exc
+    return {
+        "application_id": application.id,
+        "candidate_id": application.candidate_id,
+        "job_id": application.job_id,
+        "resume_s3_key": application.resume_s3_key,
+        "resume_fingerprint": application.resume_sha256,
+        "scoring_version": SCORING_VERSION,
+        "ats_config": {
+            "version": config["version"],
+            "fingerprint": config["fingerprint"],
+            "weights": config["weights"],
+            "thresholds": config["thresholds"],
+            "criteria": criteria.model_dump(),
+        },
+        "approved_jd": {
+            "role": role,
+            "version_number": int(jd["version_number"]),
+            "content_sha256": jd.get("content_sha256"),
+            "content": jd["content"],
+        },
+    }
+
+
+@router.post("/results", dependencies=[Depends(verify_internal_signature)])
+def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = Depends(get_db)):
+    application = db.query(Application).filter(Application.id == payload.application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    if application.job_id != payload.job_id or application.candidate_id != payload.candidate_id:
+        raise HTTPException(status_code=409, detail="The result identifiers do not match the application.")
+    if not application.resume_sha256 or application.resume_sha256 != payload.resume_fingerprint:
+        raise HTTPException(status_code=409, detail="The result resume fingerprint does not match the application upload.")
+
+    config = _approved_config(application)
+    if payload.scoring_version != SCORING_VERSION:
+        raise HTTPException(status_code=409, detail="The result was produced by an unsupported scoring version.")
+    if payload.config_version != config.get("version") or payload.config_fingerprint != config.get("fingerprint"):
+        raise HTTPException(status_code=409, detail="The result was produced with a stale ATS configuration.")
+    if payload.jd_role != (config.get("criteria") or {}).get("jd_role"):
+        raise HTTPException(status_code=409, detail="The result JD role does not match the approved configuration.")
+    configured_weights = config.get("weights") or {}
+    for name, category in payload.category_scores.items():
+        if name not in configured_weights or abs(category.weight - float(configured_weights[name])) > 0.0001:
+            raise HTTPException(status_code=409, detail="The result category weights do not match the approved configuration.")
+    applicable_weight = sum(
+        item.weight for item in payload.category_scores.values()
+        if item.evidence_status != "NOT_APPLICABLE"
+    )
+    assessed_weight = sum(
+        item.weight for item in payload.category_scores.values()
+        if item.evidence_status == "SCORED"
+    )
+    expected_coverage = (assessed_weight / applicable_weight * 100) if applicable_weight else 0
+    if abs(payload.applicable_weight_pct - applicable_weight) > 0.02 or abs(payload.coverage_weight_pct - expected_coverage) > 0.02:
+        raise HTTPException(status_code=409, detail="The result evidence coverage does not match its category evaluations.")
+    if payload.overall_score is not None:
+        if not assessed_weight:
+            raise HTTPException(status_code=409, detail="A score cannot be published without assessed applicable criteria.")
+        points = sum((item.score or 0) * item.weight / 100 for item in payload.category_scores.values() if item.evidence_status == "SCORED")
+        expected_score = points / (assessed_weight / 100)
+        if abs(payload.overall_score - expected_score) > 0.02:
+            raise HTTPException(status_code=409, detail="The overall score does not match the deterministic category evaluations.")
+        thresholds = config.get("thresholds") or {}
+        expected_status = (
+            "STRONG_MATCH" if expected_score >= float(thresholds.get("strong_match_score", 80))
+            else "REVIEW_REQUIRED" if expected_score >= float(thresholds.get("minimum_score", 60))
+            else "BELOW_THRESHOLD"
+        )
+        if payload.screening_status != expected_status:
+            raise HTTPException(status_code=409, detail="The screening status does not match the HR-approved thresholds.")
+        if payload.coverage_weight_pct < float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80)):
+            raise HTTPException(status_code=409, detail="The evidence coverage is below the approved minimum for publishing a score.")
+    else:
+        category_needs_review = any(
+            item.evidence_status in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}
+            for item in payload.category_scores.values()
+        )
+        minimum_coverage = float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80))
+        should_be_pending = bool(applicable_weight and (not assessed_weight or expected_coverage < minimum_coverage) and not category_needs_review)
+        if (payload.screening_status == "PENDING_EVIDENCE") != should_be_pending:
+            raise HTTPException(status_code=409, detail="The pending/manual-review status does not match evidence coverage and validity.")
+
+    jd = _approved_jd_for_config(config)
+    try:
+        validate_criteria_against_jd(config["criteria"], jd["content"])
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD.") from exc
+    current_hash = jd.get("content_sha256")
+    if payload.jd_version_number != int(jd["version_number"]) or payload.jd_content_sha256 != current_hash:
+        raise HTTPException(status_code=409, detail="The result was produced with a stale approved JD version.")
+
+    expected_identity = build_result_identity(
+        application_id=application.id,
+        resume_fingerprint=payload.resume_fingerprint,
+        jd_role=payload.jd_role,
+        jd_version_number=payload.jd_version_number,
+        jd_content_sha256=payload.jd_content_sha256,
+        scoring_version=payload.scoring_version,
+        config_version=payload.config_version,
+        config_fingerprint=payload.config_fingerprint,
+    )
+    if payload.result_identity != expected_identity:
+        raise HTTPException(status_code=409, detail="The result identity does not match its processing inputs.")
+
+    existing = db.query(ATSResult).filter(ATSResult.result_identity == payload.result_identity).first()
+    if existing:
+        if existing.application_id != application.id:
+            raise HTTPException(status_code=409, detail="This result identity is already attached to another application.")
+        return {"status": "already_synchronized", "result_id": existing.id, "result_identity": existing.result_identity}
+
+    evidence = {
+        "categories": {name: value.model_dump().get("evidence", []) for name, value in payload.category_scores.items()},
+        "category_evaluations": {name: value.model_dump() for name, value in payload.category_scores.items()},
+        "evidence_based_reasoning": payload.evidence_based_reasoning,
+        "recommendation": payload.recommendation,
+        "result_s3_key": payload.result_s3_key,
+        "jd_role": payload.jd_role,
+        "jd_version_number": payload.jd_version_number,
+        "jd_content_sha256": payload.jd_content_sha256,
+    }
+    result = ATSResult(
+        application_id=application.id,
+        overall_score=payload.overall_score,
+        screening_status=payload.screening_status,
+        coverage_weight_pct=payload.coverage_weight_pct,
+        applicable_weight_pct=payload.applicable_weight_pct,
+        scoring_version=payload.scoring_version,
+        config_version=payload.config_version,
+        result_identity=payload.result_identity,
+        resume_fingerprint=payload.resume_fingerprint,
+        config_fingerprint=payload.config_fingerprint,
+        jd_role=payload.jd_role,
+        jd_version_number=payload.jd_version_number,
+        jd_content_sha256=payload.jd_content_sha256,
+        human_review_required=True,
+        recommendation=payload.recommendation,
+        result_s3_key=payload.result_s3_key,
+        category_scores={name: value.model_dump() for name, value in payload.category_scores.items()},
+        matched_skills=payload.matched_skills,
+        missing_skills=payload.missing_skills,
+        evidence=evidence,
+        explanation=payload.explanation,
+        created_at=datetime.fromisoformat(payload.created_at.replace("Z", "+00:00")).replace(tzinfo=None),
+    )
+    db.add(result)
+    application.processing_status = (
+        "COMPLETED" if payload.overall_score is not None
+        else "MANUAL_REVIEW" if payload.screening_status == "MANUAL_REVIEW"
+        else "PENDING_EVIDENCE"
+    )
+    db.add(ApplicationEvent(
+        application_id=application.id,
+        event_type="ATS_RESULT_SYNCHRONIZED",
+        status=payload.screening_status,
+        message="Deterministic ATS result synchronized from the resume processing pipeline.",
+        details={
+            "result_identity": payload.result_identity,
+            "scoring_version": payload.scoring_version,
+            "config_version": payload.config_version,
+            "jd_version_number": payload.jd_version_number,
+        },
+    ))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(ATSResult).filter(ATSResult.result_identity == payload.result_identity).first()
+        if existing and existing.application_id == application.id:
+            return {"status": "already_synchronized", "result_id": existing.id, "result_identity": existing.result_identity}
+        raise HTTPException(status_code=409, detail="The ATS result conflicts with an existing result identity.")
+    db.refresh(result)
+    return {"status": "synchronized", "result_id": result.id, "result_identity": result.result_identity}
+
+
+@router.post("/failures", dependencies=[Depends(verify_internal_signature)])
+def synchronize_processing_failure(payload: ATSProcessingFailureRequest, db: Session = Depends(get_db)):
+    application = db.query(Application).filter(Application.id == payload.application_id).first()
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    if payload.resume_fingerprint and payload.resume_fingerprint != application.resume_sha256:
+        raise HTTPException(status_code=409, detail="The failure belongs to a different application resume version.")
+    completed = db.query(ATSResult).filter(
+        ATSResult.application_id == application.id,
+        ATSResult.resume_fingerprint == application.resume_sha256,
+    ).first()
+    if completed:
+        return {"status": "result_already_synchronized", "result_id": completed.id}
+    application.processing_status = "FAILED"
+    db.add(ApplicationEvent(
+        application_id=application.id,
+        event_type="ATS_PROCESSING_FAILED",
+        status=payload.failure_code,
+        message="Resume screening failed and will follow the configured retry policy.",
+        details={
+            "failure_stage": payload.failure_stage,
+            "failure_code": payload.failure_code,
+            "retryable": payload.retryable,
+        },
+    ))
+    db.commit()
+    return {"status": "failure_recorded", "application_id": application.id}

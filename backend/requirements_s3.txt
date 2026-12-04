@@ -3,3 +3,4 @@
 
 # Lambda supports DOCX resumes in addition to the prototype's PDF input.
 python-docx>=1.1,<2.0
+pydantic>=2.8,<3.0
