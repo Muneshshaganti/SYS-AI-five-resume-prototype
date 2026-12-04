@@ -49,9 +49,13 @@ const ProtectedRoute = ({ children, requireRole }: { children: React.ReactNode, 
 
   if (isLoading) return <PageLoader />;
   if (!isAuthenticated) return <Navigate to="/login" state={{ from: location }} replace />;
-  if (requireRole && user?.role !== requireRole && user?.role !== 'SUPER_ADMIN') {
-     // fallback if lacking role, though typically handled via better UX
-     return <Navigate to="/dashboard" replace />;
+  const normalizeRole = (role?: string) => role?.replace(/[\\s_-]/g, '').toLowerCase();
+  const hasRequiredRole = !requireRole
+    || normalizeRole(user?.role) === normalizeRole(requireRole)
+    || normalizeRole(user?.role) === 'superadmin';
+
+  if (!hasRequiredRole) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return <>{children}</>;
