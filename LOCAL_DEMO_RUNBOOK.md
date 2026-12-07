@@ -2,29 +2,37 @@
 
 This runbook starts the local FastAPI backend, PostgreSQL service already used by the developer checkout, and React/Vite frontend. It does not deploy to AWS or modify production resources.
 
-## 1. Confirm the repository and Git state
+## 1. Create a separate demo worktree safely
 
-Use the existing project copy:
+The original developer checkout may contain local edits or an unfinished merge. Do not switch its branch or discard its work just to test this demo branch.
+
+From the existing repository:
 
 ```bash
 cd ~/Downloads/SYS-AI-five-resume-prototype
 git status --short --branch
 git fetch origin
+git worktree add -b fix/management-demo-workflows ../SYS-AI-five-resume-prototype-demo origin/fix/management-demo-workflows
 ```
 
-Before switching branches, inspect the status output. Do not discard local edits or an unfinished merge. Preserve them or ask the repository owner to review the state before switching.
+The new working copy will be:
 
-When the working tree is safe to switch, check out the demo branch:
-
-```bash
-git switch fix/management-demo-workflows
-git pull --ff-only origin fix/management-demo-workflows
+```text
+~/Downloads/SYS-AI-five-resume-prototype-demo
 ```
 
-If that branch does not exist locally yet, create the tracking branch:
+The original checkout remains unchanged. If Git says the local branch or target folder already exists, stop and inspect `git worktree list` before making any changes.
+
+The new worktree does not contain ignored local files such as `backend/.env` or `.venv`. Copy the local development environment file into the new worktree (do not copy it into Git):
 
 ```bash
-git switch --track origin/fix/management-demo-workflows
+cp ~/Downloads/SYS-AI-five-resume-prototype/backend/.env ~/Downloads/SYS-AI-five-resume-prototype-demo/backend/.env
+```
+
+You can reuse the existing local virtual environment interpreter without copying its folder:
+
+```bash
+source ~/Downloads/SYS-AI-five-resume-prototype/backend/.venv/bin/activate
 ```
 
 ## 2. Start PostgreSQL
