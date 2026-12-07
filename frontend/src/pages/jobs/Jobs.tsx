@@ -9,6 +9,7 @@ interface JobRecord {
   department?: string;
   location?: string;
   status?: string;
+  ats_config_approved?: boolean;
   applicant_count?: number;
   applications_count?: number;
   created_at?: string;
@@ -195,6 +196,7 @@ export default function Jobs() {
                   <th>Location</th>
                   <th>Applicants</th>
                   <th>Status</th>
+                  <th>ATS Approval</th>
                   <th>Created</th>
                   <th>Action</th>
                 </tr>
@@ -212,6 +214,11 @@ export default function Jobs() {
                       <td>{job.location || '—'}</td>
                       <td className="mono">{job.applicant_count ?? job.applications_count ?? 0}</td>
                       <td><span className={`badge ${statusClass}`}>{job.status || 'Unknown'}</span></td>
+                      <td>
+                        <span className={`badge ${job.ats_config_approved ? 'badge-green' : 'badge-amber'}`}>
+                          {job.ats_config_approved ? 'HR approved' : 'Not approved'}
+                        </span>
+                      </td>
                       <td>{job.created_at ? new Date(job.created_at).toLocaleDateString() : '—'}</td>
                       <td>
                         <div className="flex gap-6" style={{flexWrap: 'wrap'}}>
@@ -227,7 +234,8 @@ export default function Jobs() {
                             <button
                               className="btn btn-primary btn-sm"
                               onClick={() => void publishJob(jobId)}
-                              disabled={publishingJobId === jobId}
+                              disabled={publishingJobId === jobId || !job.ats_config_approved}
+                              title={job.ats_config_approved ? 'Publish this HR-approved job' : 'Save and approve ATS configuration first'}
                             >
                               {publishingJobId === jobId ? 'Publishing…' : 'Publish Job'}
                             </button>
