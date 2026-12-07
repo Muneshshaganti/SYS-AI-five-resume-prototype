@@ -21,10 +21,10 @@ Edit `backend/.env` before starting the API. Set `DATABASE_URL` to a local Postg
 Start the API from the `backend` directory:
 
 ```bash
-python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+python -m uvicorn main:app --reload --host 127.0.0.1 --port 8001
 ```
 
-The liveness endpoint is `http://localhost:8000/api/v1/health`, database readiness is `http://localhost:8000/api/v1/health/ready`, and interactive API documentation is `http://localhost:8000/docs`. Readiness returns HTTP 503 if the database cannot be reached.
+The frontend development proxy targets port `8001` by default, so start the API on that port when using the local Vite frontend. The liveness endpoint is `http://localhost:8001/api/v1/health`, database readiness is `http://localhost:8001/api/v1/health/ready`, and interactive API documentation is `http://localhost:8001/docs`. Readiness returns HTTP 503 if the database cannot be reached.
 
 Alembic migrations are not applied automatically at startup. Before applying one, verify that `DATABASE_URL` points only to the intended local development database. Never use these local setup instructions to migrate staging or production.
 

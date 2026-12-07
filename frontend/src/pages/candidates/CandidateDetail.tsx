@@ -36,7 +36,6 @@ type ATSResult = {
   applicable_weight_pct?: number | null;
   human_review_required?: boolean;
   recommendation?: string | null;
-  evidence_based_reasoning?: string | null;
   created_at: string;
 };
 
@@ -90,8 +89,10 @@ const CATEGORIES: Array<{ key: string; label: string }> = [
 const formatStatus = (value?: string | null) =>
   (value || 'Not available').replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (part) => part.toUpperCase());
 
-const scoreText = (score?: number | null) =>
-  score === null || score === undefined ? 'Pending' : score.toFixed(1) + ' / 100';
+const scoreText = (score?: number | null, status?: string | null) => {
+  if (status === 'MANUAL_REVIEW' || status === 'INVALID_EVIDENCE') return 'Manual Review';
+  return score === null || score === undefined ? 'Pending' : score.toFixed(1) + ' / 100';
+};
 
 const dateText = (value?: string) =>
   value ? new Date(value).toLocaleString('en-IN') : 'Not available';
@@ -274,7 +275,7 @@ export default function CandidateDetail() {
             <div className="text-xs text-slate">Scoring is calculated by backend Python logic from validated resume evidence.</div>
           </div>
           <div className="text-right">
-            <div className="text-2xl font-bold mono">{scoreText(result?.total_score)}</div>
+            <div className="text-2xl font-bold mono">{scoreText(result?.total_score, result?.screening_status)}</div>
             <span className="badge badge-indigo">{formatStatus(result?.screening_status || 'PENDING')}</span>
           </div>
         </div>
@@ -297,7 +298,7 @@ export default function CandidateDetail() {
                   <div key={key} className="border rounded-lg p-12">
                     <div className="flex justify-between items-center gap-8 mb-8">
                       <b>{label}</b>
-                      <span className="mono font-semibold">{scoreText(category?.score)}{category ? ' · Weight ' + category.weight + '%' : ''}</span>
+                      <span className="mono font-semibold">{scoreText(category?.score, category?.evidence_status)}{category ? ' · Weight ' + category.weight + '%' : ''}</span>
                     </div>
                     <div className="w-full h-2 rounded bg-slate-100 overflow-hidden mb-8">
                       <div className="h-full bg-indigo-500" style={{ width: category?.score == null ? '0%' : Math.max(0, Math.min(100, category.score)) + '%' }} />
@@ -336,7 +337,6 @@ export default function CandidateDetail() {
               </div>
             </div>
             <p className="text-sm mt-16">{result.explanation}</p>
-            {result.evidence_based_reasoning && <p className="text-sm mt-8">Evidence extraction notes: {result.evidence_based_reasoning}</p>}
             {result.recommendation && <p className="text-sm mt-8">Recommendation: <b>{result.recommendation}</b></p>}
             <p className="text-xs text-slate mt-8">ATS output supports HR review. It does not make an automatic hiring decision.</p>
           </>
@@ -380,7 +380,7 @@ export default function CandidateDetail() {
             {activeApplication.ats_history.map((item) => (
               <div key={item.id} className="flex justify-between items-center py-6 border-b">
                 <span className="text-sm">{dateText(item.created_at)} · {formatStatus(item.screening_status)}</span>
-                <b className="mono text-sm">{scoreText(item.total_score)}</b>
+                <b className="mono text-sm">{scoreText(item.total_score, item.screening_status)}</b>
               </div>
             ))}
           </div>

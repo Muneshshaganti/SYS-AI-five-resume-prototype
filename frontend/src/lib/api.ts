@@ -1,8 +1,12 @@
 /// <reference types="vite/client" />
 import axios from 'axios';
 
-const rawUrl = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
-const API_URL = rawUrl.endsWith('/api/v1') ? rawUrl : `${rawUrl}/api/v1`;
+// In local development, use the Vite /api proxy so the browser talks to one
+// origin. Set VITE_API_URL when the frontend is deployed separately.
+const configuredApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const API_URL = configuredApiUrl
+  ? (configuredApiUrl.endsWith('/api/v1') ? configuredApiUrl : `${configuredApiUrl}/api/v1`)
+  : '/api/v1';
 
 export const api = axios.create({
   baseURL: API_URL,

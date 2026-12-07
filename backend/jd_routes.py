@@ -1,6 +1,8 @@
 
 import os
 from datetime import datetime, timezone
+from functools import lru_cache
+from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
@@ -20,8 +22,12 @@ router = APIRouter(
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 TABLE_NAME = "sys-ai-jd-versions"
 
-dynamodb = boto3.resource("dynamodb", region_name=AWS_REGION)
-jd_table = dynamodb.Table(TABLE_NAME)
+
+@lru_cache(maxsize=1)
+def get_jd_table() -> Any:
+    """Create the DynamoDB resource on first JD operation, not during API import."""
+    return boto3.resource("dynamodb", region_name=AWS_REGION).Table(TABLE_NAME)
+
 
 SUPPORTED_ROLES = {
     "devops_engineer_intern",
@@ -37,10 +43,10 @@ def get_latest_approved_jd(role: str) -> dict:
     role = role.strip().lower()
     if role not in SUPPORTED_ROLES:
         raise ValueError("Unsupported approved JD role.")
-    response = jd_table.query(KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"))
+    response = get_jd_table().query(KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"))
     items = list(response.get("Items", []))
     while response.get("LastEvaluatedKey"):
-        response = jd_table.query(
+        response = get_jd_table().query(
             KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"),
             ExclusiveStartKey=response["LastEvaluatedKey"],
         )
@@ -61,7 +67,7 @@ def get_approved_jd_version(role: str, version_number: int) -> dict:
     role = role.strip().lower()
     if role not in SUPPORTED_ROLES:
         raise ValueError("Unsupported approved JD role.")
-    response = jd_table.get_item(Key={"PK": f"ROLE#{role}", "SK": f"VERSION#{version_number:06d}"})
+    response = get_jd_table().get_item(Key={"PK": f"ROLE#{role}", "SK": f"VERSION#{version_number:06d}"})
     item = response.get("Item")
     if not item or item.get("status") != "approved" or not str(item.get("content", "")).strip():
         raise ValueError("The configured approved JD version is unavailable.")
@@ -99,14 +105,14 @@ def create_jd(
         )
 
     try:
-        response = jd_table.query(
+        response = get_jd_table().query(
             KeyConditionExpression=Key("PK").eq(f"ROLE#{role}")
         )
 
         items = response.get("Items", [])
 
         while "LastEvaluatedKey" in response:
-            response = jd_table.query(
+            response = get_jd_table().query(
                 KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"),
                 ExclusiveStartKey=response["LastEvaluatedKey"]
             )
@@ -131,7 +137,7 @@ def create_jd(
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
 
-        jd_table.put_item(
+        get_jd_table().put_item(
             Item=item,
             ConditionExpression="attribute_not_exists(PK) AND attribute_not_exists(SK)"
         )
@@ -174,14 +180,14 @@ def get_jd_versions(
         )
 
     try:
-        response = jd_table.query(
+        response = get_jd_table().query(
             KeyConditionExpression=Key("PK").eq(f"ROLE#{role}")
         )
 
         items = response.get("Items", [])
 
         while "LastEvaluatedKey" in response:
-            response = jd_table.query(
+            response = get_jd_table().query(
                 KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"),
                 ExclusiveStartKey=response["LastEvaluatedKey"]
             )
@@ -235,7 +241,7 @@ def update_jd(
 
     try:
         # Retrieve the existing JD version
-        response = jd_table.get_item(
+        response = get_jd_table().get_item(
             Key={
                 "PK": pk,
                 "SK": sk
@@ -260,7 +266,7 @@ def update_jd(
         updated_at = datetime.now(timezone.utc).isoformat()
 
         # Update the existing draft
-        jd_table.update_item(
+        get_jd_table().update_item(
             Key={
                 "PK": pk,
                 "SK": sk
@@ -319,14 +325,14 @@ def approve_jd(
         raise HTTPException(status_code=400, detail="Unsupported JD role.")
     key = {"PK": f"ROLE#{role}", "SK": f"VERSION#{version_number:06d}"}
     try:
-        existing = jd_table.get_item(Key=key, ConsistentRead=True).get("Item")
+        existing = get_jd_table().get_item(Key=key, ConsistentRead=True).get("Item")
         if not existing:
             raise HTTPException(status_code=404, detail="JD version not found.")
         if not isinstance(existing.get("content"), str) or not existing["content"].strip():
             raise HTTPException(status_code=409, detail="An empty JD cannot be approved.")
         if existing.get("status") == "approved":
             return {"status": "approved", "role": role, "version_number": version_number}
-        jd_table.update_item(
+        get_jd_table().update_item(
             Key=key,
             UpdateExpression="SET #status = :approved, approved_by = :actor, approved_at = :approved_at",
             ConditionExpression="#status = :draft",

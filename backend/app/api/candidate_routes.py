@@ -81,6 +81,17 @@ def _latest_result(db: Session, application_id: int):
     )
 
 
+def _csv_cell(value: object | None) -> str:
+    """Keep untrusted text from being interpreted as a spreadsheet formula."""
+    if value is None:
+        return ""
+    text = str(value)
+    first_value = text.lstrip(" \t\r\n\ufeff")
+    if first_value.startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
 def _serialize_result(result: ATSResult | None):
     if result is None:
         return None
@@ -366,20 +377,20 @@ def export_candidates(
     ])
     for application, candidate, job, result in rows:
         writer.writerow([
-            application.id,
-            candidate.id,
-            candidate.full_name,
-            candidate.email,
-            candidate.phone or "",
-            candidate.location or "",
-            job.id,
-            job.title,
-            "" if result is None or result.overall_score is None else result.overall_score,
-            "" if result is None else result.screening_status,
-            application.status,
-            application.processing_status,
-            "; ".join(result.matched_skills or []) if result else "",
-            "; ".join(result.missing_skills or []) if result else "",
+            _csv_cell(application.id),
+            _csv_cell(candidate.id),
+            _csv_cell(candidate.full_name),
+            _csv_cell(candidate.email),
+            _csv_cell(candidate.phone),
+            _csv_cell(candidate.location),
+            _csv_cell(job.id),
+            _csv_cell(job.title),
+            _csv_cell(None if result is None else result.overall_score),
+            _csv_cell(None if result is None else result.screening_status),
+            _csv_cell(application.status),
+            _csv_cell(application.processing_status),
+            _csv_cell("; ".join(result.matched_skills or []) if result else None),
+            _csv_cell("; ".join(result.missing_skills or []) if result else None),
         ])
     stream.seek(0)
     return StreamingResponse(

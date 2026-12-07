@@ -34,6 +34,7 @@ const STATUS_OPTIONS = ['APPLIED', 'SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED'
 const SCREENING_OPTIONS = ['STRONG_MATCH', 'REVIEW_REQUIRED', 'BELOW_THRESHOLD', 'PENDING_EVIDENCE', 'MANUAL_REVIEW'];
 
 function scoreLabel(result: ATSResult | null | undefined) {
+  if (result?.screening_status === 'MANUAL_REVIEW') return 'Manual Review';
   return result?.total_score === null || result?.total_score === undefined
     ? 'Pending'
     : result.total_score.toFixed(1) + '/100';
@@ -286,7 +287,6 @@ export default function CandidatesList() {
             ) : rows.length === 0 ? (
               <tr><td colSpan={9}>{error ? 'Candidate data is unavailable.' : 'No candidate applications match these filters.'}</td></tr>
             ) : rows.map((row) => {
-              const hasScore = row.ats_score?.total_score !== null && row.ats_score?.total_score !== undefined;
               return (
                 <tr key={row.application_id}>
                   <td>
@@ -310,9 +310,7 @@ export default function CandidatesList() {
                     <div>{row.job_title}</div>
                     <div className="text-xs text-slate">{row.job_code || 'Job ID ' + row.job_id}</div>
                   </td>
-                  <td className="mono">
-                    {hasScore ? <b>{scoreLabel(row.ats_score)}</b> : <span className="badge badge-gray">Pending</span>}
-                  </td>
+                  <td className="mono"><b>{scoreLabel(row.ats_score)}</b></td>
                   <td><span className="badge badge-indigo">{statusLabel(row.ats_score?.screening_status || 'PENDING')}</span></td>
                   <td>{statusLabel(row.status)}</td>
                   <td>{statusLabel(row.processing_status)}</td>
