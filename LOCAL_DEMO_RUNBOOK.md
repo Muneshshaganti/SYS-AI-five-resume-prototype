@@ -63,8 +63,8 @@ The readiness endpoint checks the backend's configured database connection. A he
 Open Terminal tab 1:
 
 ```bash
-cd ~/Downloads/SYS-AI-five-resume-prototype/backend
-source .venv/bin/activate
+cd ~/Downloads/SYS-AI-five-resume-prototype-demo/backend
+source ~/Downloads/SYS-AI-five-resume-prototype/backend/.venv/bin/activate
 PYTHONPATH=.. python -m uvicorn main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
@@ -81,7 +81,7 @@ If port 8001 is already occupied by the correct backend, do not start a second c
 Open Terminal tab 2:
 
 ```bash
-cd ~/Downloads/SYS-AI-five-resume-prototype/frontend
+cd ~/Downloads/SYS-AI-five-resume-prototype-demo/frontend
 npm ci
 npm run lint
 npm run build
