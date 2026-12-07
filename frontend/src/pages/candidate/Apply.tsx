@@ -98,7 +98,7 @@ export default function Apply() {
       });
 
       toast.success('Application submitted successfully!');
-      navigate('/candidate-view/invitation');
+      navigate('/candidate-view/submitted');
     } catch (err: any) {
       console.error("Application submit error:", err);
       toast.error(err?.response?.data?.detail || 'Application submission failed. Please check inputs.');
