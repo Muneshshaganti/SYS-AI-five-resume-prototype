@@ -43,7 +43,7 @@ export default function Decisions() {
       setLoading(true);
       setError('');
       try {
-        const response = await api.get('/candidates');
+        const response = await api.get('/candidates/');
         if (active) setCandidates(readCandidates(response.data));
       } catch (requestError) {
         console.error('Failed to load decision candidates', requestError);
