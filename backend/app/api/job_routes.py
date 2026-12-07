@@ -55,6 +55,7 @@ def serialize_job(job: Job) -> dict:
         "education": job.education,
         "skills": job.skills or [],
         "status": job.status,
+        "ats_config_approved": is_hr_approved_config(job.ats_config),
         "created_by": job.created_by,
         "created_at": job.created_at,
     }
