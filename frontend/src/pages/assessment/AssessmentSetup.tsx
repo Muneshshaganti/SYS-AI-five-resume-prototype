@@ -1,5 +1,4 @@
 import React, { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
 
@@ -568,7 +567,6 @@ const AVAILABLE_SECTION_TYPES = [
 ];
 
 export default function AssessmentSetup() {
-  const navigate = useNavigate();
 
   // Selected Level (Master Prompt Section 2)
   const [selectedLevel, setSelectedLevel] = useState<ExperienceLevel>('Mid Level');
@@ -581,6 +579,7 @@ export default function AssessmentSetup() {
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [validationReport, setValidationReport] = useState<any>(null);
+  const [generationError, setGenerationError] = useState('');
 
   // Modals state
   const [showAddSectionModal, setShowAddSectionModal] = useState(false);
@@ -613,7 +612,8 @@ export default function AssessmentSetup() {
     setSections(LEVEL_TEMPLATES[newLevel]);
     setQuestions([]);
     setValidationReport(null);
-    toast.success(`Loaded default ${newLevel} assessment blueprint template!`);
+    setGenerationError('');
+    toast.success(`Loaded default ${newLevel} template in the current browser preview.`);
   };
 
   // Section Ordering (Master Prompt Section 7)
@@ -702,9 +702,11 @@ export default function AssessmentSetup() {
     return { totalQuestions, totalDuration, totalMarks, aiCount, manualCount };
   }, [sections, questions]);
 
-  // Generate Questions with AI (Master Prompt Section 11, 12, 13, 17)
+  // Generate questions only from the assessment API; do not synthesize fake AI output.
   const handleGenerateQuestions = async () => {
     setIsGenerating(true);
+    setGenerationError('');
+    setValidationReport(null);
     try {
       const payload = {
         candidate_level: selectedLevel,
@@ -726,42 +728,19 @@ export default function AssessmentSetup() {
       };
 
       const res = await api.post('/assessments/dynamic-generate', payload);
-      if (res.data && res.data.questions) {
-        setQuestions(res.data.questions);
-        setValidationReport(res.data.validation_report);
-        toast.success(`AI generated & validated ${res.data.questions.length} questions for ${selectedLevel} level!`);
+      const generatedQuestions = Array.isArray(res.data?.questions) ? res.data.questions : [];
+      if (generatedQuestions.length === 0) {
+        throw new Error('The assessment API did not return generated questions.');
       }
-    } catch (err) {
-      console.warn('Backend dynamic generate fallback to client synthesis', err);
-      // Fallback synthetic questions
-      const fallbackQs: QuestionItem[] = sections.flatMap((sec, sIdx) => {
-        return Array.from({ length: sec.questionCount }).map((_, qIdx) => ({
-          id: `q-syn-${sIdx}-${qIdx}`,
-          sectionName: sec.name,
-          questionText: `[${selectedLevel.toUpperCase()}] ${sec.name}: Analyze the impact of scalability and maintainability when structuring solutions for ${roleTitle}.`,
-          questionType: sec.questionTypes[0] || 'MCQ',
-          difficulty: sec.difficulty === 'Level-Default' ? 'Medium' : sec.difficulty,
-          skill: sec.name,
-          marks: Math.round(sec.marks / sec.questionCount),
-          options: ['Option A: Industry Best Practice', 'Option B: Naive Iteration', 'Option C: Unscalable Method', 'Option D: Deprecated Anti-pattern'],
-          correctAnswer: 'Option A: Industry Best Practice',
-          explanation: `Tests level-appropriate application of ${sec.name} competencies.`,
-          source: 'AI_GENERATED',
-          version: 1,
-          modifiedByHr: false
-        }));
-      });
-
-      setQuestions(fallbackQs);
-      setValidationReport({
-        correctness_score: 100,
-        jd_relevance_pct: 96,
-        level_match: true,
-        calibrated_difficulty: selectedLevel,
-        duplicates_detected: 0,
-        rubrics_attached: fallbackQs.length
-      });
-      toast.success(`Synthesized & validated ${fallbackQs.length} questions for ${selectedLevel} level!`);
+      setQuestions(generatedQuestions);
+      setValidationReport(res.data?.validation_report || null);
+      toast.success(`The backend returned ${generatedQuestions.length} questions.`);
+    } catch (err: any) {
+      console.error('Assessment question generation is unavailable', err);
+      const message = err?.response?.data?.detail
+        || 'Question generation is not connected to the backend yet. No synthetic questions or validation scores were created.';
+      setGenerationError(message);
+      toast.error(message);
     } finally {
       setIsGenerating(false);
     }
@@ -795,10 +774,10 @@ export default function AssessmentSetup() {
     setManualQText('');
     setManualQExplanation('');
     setManualQSkill('');
-    toast.success('Manual question added to assessment blueprint!');
+    toast.success('Added to this browser preview only. It has not been saved to the backend.');
   };
 
-  // Question Regeneration with Mode (Master Prompt Section 15)
+  // Regeneration requires the backend endpoint; never claim a local text mutation is an AI result.
   const handleRegenerateQuestion = async (q: QuestionItem, mode: 'SIMILAR' | 'HARDER' | 'EASIER' | 'DIFFERENT_CONCEPT') => {
     try {
       const res = await api.post('/assessments/questions/regenerate', {
@@ -808,20 +787,18 @@ export default function AssessmentSetup() {
         section_name: q.sectionName,
         skill: q.skill
       });
-      if (res.data) {
-        setQuestions(prev => prev.map(item => item.id === q.id ? { ...res.data, source: 'AI_GENERATED', version: q.version + 1 } : item));
-        toast.success(`Regenerated question (${mode.toLowerCase()} mode)`);
+      if (!res.data || !res.data.questionText) {
+        throw new Error('The backend did not return a regenerated question.');
       }
-    } catch {
-      // Local fallback regeneration
-      const modifiedText = `[${mode}] Alternative test for ${q.skill} (${selectedLevel}): Optimize execution time and handle boundary limits under load.`;
       setQuestions(prev => prev.map(item => item.id === q.id ? {
-        ...item,
-        questionText: modifiedText,
-        difficulty: mode === 'HARDER' ? 'Hard' : mode === 'EASIER' ? 'Easy' : item.difficulty,
-        version: item.version + 1
+        ...res.data,
+        source: 'AI_GENERATED',
+        version: q.version + 1
       } : item));
-      toast.success(`Regenerated question (${mode.toLowerCase()} mode)`);
+      toast.success('Question regenerated by the backend.');
+    } catch (error: any) {
+      console.error('Question regeneration is unavailable', error);
+      toast.error(error?.response?.data?.detail || 'Question regeneration is not connected. No local substitute was generated.');
     }
   };
 
@@ -834,19 +811,18 @@ export default function AssessmentSetup() {
       modifiedByHr: true
     } : q));
     setEditingQuestion(null);
-    toast.success('Question updated! Saved as v' + (editingQuestion.version + 1));
+    toast.success('Updated in this browser preview only. It has not been saved to the backend.');
   };
 
   // Delete question
   const handleDeleteQuestion = (id: string) => {
     setQuestions(prev => prev.filter(q => q.id !== id));
-    toast.success('Question removed.');
+    toast.success('Removed from this browser preview only. The backend was not changed.');
   };
 
-  // Approve and publish (Master Prompt Section 18)
+  // There is no assessment blueprint approval/publish API in the current backend.
   const handleApproveAndPublish = () => {
-    toast.success(`Assessment blueprint approved for ${selectedLevel} level!`);
-    navigate('/invitations');
+    toast.error('Assessment approval and invitation publishing are not connected to the backend. Nothing was approved or sent.');
   };
 
   return (
@@ -861,18 +837,25 @@ export default function AssessmentSetup() {
             </span>
           </div>
           <div className="sub">
-            Dynamic template generator · Level-calibrated sections · AI + Manual question authoring
+            Assessment blueprint preview · Generated questions and approval require backend integration
           </div>
         </div>
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={() => handleLevelChange(selectedLevel)}>
             🔄 Reset Level Defaults
           </button>
-          <button className="btn btn-primary" onClick={handleApproveAndPublish}>
-            Approve & Send Invitations →
+          <button className="btn btn-outline" onClick={handleApproveAndPublish} disabled title="Assessment approval and invitation APIs are not connected yet">
+            Approval unavailable
           </button>
         </div>
       </div>
+
+      <div className="alert alert-amber mb-16" role="status">
+        <span className="alert-icon">ℹ️</span>
+        <span>Section and manual-question edits are browser-only previews. AI generation, validation, durable saving, blueprint approval, invitations, and candidate exam delivery are not connected to backend APIs in this build.</span>
+      </div>
+
+      {generationError && <div className="alert alert-amber mb-16" role="alert">{generationError}</div>}
 
       {/* Candidate Level Selector (Master Prompt Section 2, 13) */}
       <div className="card card-pad mb-16" style={{ background: '#fff', border: '1px solid var(--hairline-strong)' }}>
@@ -1279,10 +1262,10 @@ export default function AssessmentSetup() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span style={{ fontSize: '18px' }}>🛡️</span>
                   <span style={{ fontWeight: 700, color: '#065F46', fontSize: '13.5px' }}>
-                    Question Validation Agent Passed (100% Verified)
+                    Backend Validation Report
                   </span>
                 </div>
-                <span className="badge badge-green">Validated</span>
+                <span className="badge badge-gray">API response</span>
               </div>
               <div
                 style={{
@@ -1294,9 +1277,9 @@ export default function AssessmentSetup() {
                   color: '#047857'
                 }}
               >
-                <div>✓ Level Match: <strong>{validationReport.calibrated_difficulty}</strong></div>
-                <div>✓ JD Relevance: <strong>{validationReport.jd_relevance_pct}%</strong></div>
-                <div>✓ Duplicate Check: <strong>0 Duplicates</strong></div>
+                <div>Level Match: <strong>{validationReport.level_match == null ? 'Not supplied' : String(validationReport.level_match)}</strong></div>
+                <div>JD Relevance: <strong>{validationReport.jd_relevance_pct == null ? 'Not supplied' : `${validationReport.jd_relevance_pct}%`}</strong></div>
+                <div>Duplicates: <strong>{validationReport.duplicates_detected == null ? 'Not supplied' : validationReport.duplicates_detected}</strong></div>
               </div>
             </div>
           )}
