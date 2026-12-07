@@ -69,7 +69,7 @@ export const useAuth = create<AuthState>((set) => ({
       localStorage.setItem('user_role', user.role);
       localStorage.setItem('user_email', user.email);
       set({ user, isAuthenticated: true, isLoading: false });
-    } catch (error) {
+    } catch (_error) {
       clearStoredAuth();
       set({ user: null, isAuthenticated: false, isLoading: false });
     }

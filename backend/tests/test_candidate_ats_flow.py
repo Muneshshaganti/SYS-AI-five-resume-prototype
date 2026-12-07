@@ -3,6 +3,8 @@ import json
 import os
 import time
 import unittest
+import csv
+from io import StringIO
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -14,8 +16,7 @@ os.environ["ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
 os.environ["ATS_SYNC_SECRET"] = "test-only-internal-ats-secret-value-at-least-32-bytes"
 os.environ["AWS_EC2_METADATA_DISABLED"] = "true"
 
-with patch("boto3.resource"):
-    import main as api_main
+import main as api_main
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -185,6 +186,20 @@ class CandidateATSFlowTests(unittest.TestCase):
             preview = self.client.get(f"/api/v1/candidates/applications/{payload['application_id']}/resume-preview", headers=headers)
         self.assertEqual(preview.status_code, 200)
         self.assertEqual(preview.json()["expires_in_seconds"], 300)
+
+    def test_candidate_csv_export_neutralizes_spreadsheet_formulas(self):
+        job_id = self.add_job()
+        candidate_id, _application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            candidate = db.query(Candidate).filter(Candidate.id == candidate_id).one()
+            candidate.full_name = "=HYPERLINK(\"https://attacker.example\",\"Open\")"
+            db.commit()
+
+        response = self.client.get("/api/v1/candidates/export.csv", headers=self.login())
+        self.assertEqual(response.status_code, 200)
+        rows = list(csv.reader(StringIO(response.text)))
+        name_column = rows[0].index("Name")
+        self.assertEqual(rows[1][name_column], "'=HYPERLINK(\"https://attacker.example\",\"Open\")")
 
     def test_ats_configuration_is_versioned_and_bound_to_approved_jd(self):
         job_id = self.add_job(ats_config=None)

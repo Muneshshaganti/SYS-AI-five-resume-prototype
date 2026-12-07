@@ -126,7 +126,6 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 "skills": [{"name": "Python", "evidence": [{"source": "Resume", "text": "Invented Python quote"}]}],
                 "experience": None, "education": None, "projects": [], "certifications": [], "location": None,
             },
-            "evidence_based_reasoning": "Evidence extraction.",
         }
         extracted = parse_evidence_response(json.dumps(response), "The resume mentions Java only.")
         self.assertEqual(extracted["invalid_categories"], ["skills"])
@@ -145,10 +144,17 @@ class DeterministicATSScoringTests(unittest.TestCase):
     def test_numeric_model_scores_and_unexpected_fields_are_rejected(self):
         response = {
             "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
-            "evidence_based_reasoning": "Evidence extraction.",
             "overall_score": 99,
         }
         with self.assertRaisesRegex(ValueError, "may return"):
+            parse_evidence_response(json.dumps(response), "A long enough resume source text.")
+
+    def test_free_form_model_reasoning_is_rejected(self):
+        response = {
+            "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
+            "evidence_based_reasoning": "The candidate looks promising.",
+        }
+        with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
             parse_evidence_response(json.dumps(response), "A long enough resume source text.")
 
     def test_configured_requirements_must_be_in_approved_jd(self):

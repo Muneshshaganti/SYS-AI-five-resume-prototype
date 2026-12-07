@@ -364,9 +364,8 @@ def _result_schema():
                 "required": ["skills", "experience", "education", "projects", "certifications", "location"],
                 "additionalProperties": False,
             },
-            "evidence_based_reasoning": {"type": "string"},
         },
-        "required": ["candidate_evidence", "evidence_based_reasoning"], "additionalProperties": False,
+        "required": ["candidate_evidence"], "additionalProperties": False,
     }
 
 
@@ -422,7 +421,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
     criteria_summary = json.dumps(criteria.model_dump(), ensure_ascii=False, sort_keys=True)
     prompt = "\n".join([
         "Extract candidate evidence from this resume for the configured criteria and approved job description.",
-        "Return only the exact JSON schema. Never score, rank, recommend, hire, or reject the candidate.",
+        "Return only the exact JSON schema. Extract evidence only. Never score, explain, rank, recommend, hire, or reject the candidate.",
         "Every evidence.text value must be a verbatim excerpt from RESUME TEXT. Do not paraphrase evidence.",
         "Use null when extraction for a category is unavailable. Use an empty array when extraction completed and no relevant items were found.",
         "Only report explicit resume content. Never infer protected or unrelated personal characteristics, location, qualifications, or experience.",
@@ -459,7 +458,9 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         "matched_skills": scored["matched_skills"], "missing_skills": scored["missing_skills"],
         "matched_project_requirements": scored["matched_project_requirements"], "missing_project_requirements": scored["missing_project_requirements"],
         "matched_certifications": scored["matched_certifications"], "missing_certifications": scored["missing_certifications"],
-        "candidate_evidence": extracted["candidate_evidence"].model_dump(), "evidence_based_reasoning": extracted["evidence_based_reasoning"],
+        "candidate_evidence": extracted["candidate_evidence"].model_dump(),
+        # Kept as a Python-generated compatibility field for older API schemas.
+        "evidence_based_reasoning": scored["explanation"],
         "explanation": scored["explanation"], "recommendation": _recommendation(scored["screening_status"]), "model": MODEL,
         "input_tokens": getattr(usage, "prompt_token_count", None) if usage else None,
         "output_tokens": getattr(usage, "candidates_token_count", None) if usage else None,

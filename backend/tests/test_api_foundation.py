@@ -1,3 +1,4 @@
+import importlib
 import os
 import unittest
 from pathlib import Path
@@ -21,10 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-with patch("boto3.resource"):
-    # jd_routes creates a DynamoDB resource at import. Keep the router mounted
-    # in tests while preventing any SDK client construction or service call.
-    import main as api_main
+import main as api_main
 from app.core.config import get_frontend_origins
 from app.core.security import hash_password
 from app.db.session import Base, get_db
@@ -91,6 +89,15 @@ class APIFoundationTests(unittest.TestCase):
         response = self.client.get("/api/v1/health")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "success")
+
+    def test_jd_router_import_defers_dynamodb_resource_creation(self) -> None:
+        import jd_routes
+
+        with patch("boto3.resource") as resource_factory:
+            importlib.reload(jd_routes)
+
+        resource_factory.assert_not_called()
+        self.assertEqual(jd_routes.get_jd_table.cache_info().currsize, 0)
 
     def test_readiness_reports_database_connection(self) -> None:
         response = self.client.get("/api/v1/health/ready")
