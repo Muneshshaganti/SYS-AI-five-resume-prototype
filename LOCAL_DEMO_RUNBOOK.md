@@ -49,15 +49,6 @@ If the existing container is stopped, start it without deleting or recreating it
 docker start sysai-postgres
 ```
 
-Check database readiness:
-
-```bash
-cd ~/Downloads/SYS-AI-five-resume-prototype/backend
-curl -i http://127.0.0.1:8001/api/v1/health/ready
-```
-
-The readiness endpoint checks the backend's configured database connection. A healthy response is HTTP 200 with `{"status":"success","database":"connected"}`.
-
 ## 3. Start the FastAPI backend
 
 Open Terminal tab 1:
@@ -67,6 +58,14 @@ cd ~/Downloads/SYS-AI-five-resume-prototype-demo/backend
 source ~/Downloads/SYS-AI-five-resume-prototype/backend/.venv/bin/activate
 PYTHONPATH=.. python -m uvicorn main:app --host 127.0.0.1 --port 8001 --reload
 ```
+
+After Uvicorn starts, confirm the database connection from a second terminal:
+
+```bash
+curl -i http://127.0.0.1:8001/api/v1/health/ready
+```
+
+The readiness endpoint checks the backend's configured database connection. A healthy response is HTTP 200 with `{"status":"success","database":"connected"}`.
 
 Keep this terminal running. API documentation is available at:
 
