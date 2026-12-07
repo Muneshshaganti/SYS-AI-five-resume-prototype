@@ -55,24 +55,36 @@ def get_approved_ats_configuration(
 # 2. SKILLS MATCHING
 # ============================================================
 
+
 def match_skills(
     required_skills: list[str],
     candidate_skills: list[str]
 ) -> dict:
 
-    def normalize(skill: str) -> str:
-        return skill.strip().lower()
+    def normalize(skill) -> str:
+        if isinstance(skill, dict):
+            skill = skill.get("name", "")
 
-    required = {
-        normalize(skill): skill
-        for skill in required_skills
-        if skill and skill.strip()
-    }
+        return str(skill).strip().lower()
+
+    required = {}
+
+    for skill in required_skills:
+        normalized = normalize(skill)
+
+        if normalized:
+            original = (
+                skill.get("name")
+                if isinstance(skill, dict)
+                else skill
+            )
+
+            required[normalized] = str(original).strip()
 
     candidate = {
         normalize(skill)
         for skill in candidate_skills
-        if skill and skill.strip()
+        if normalize(skill)
     }
 
     matched_skills = [
@@ -102,7 +114,6 @@ def match_skills(
         "total_required_skills": total_required,
         "total_matched_skills": len(matched_skills)
     }
-
 
 # ============================================================
 # 3. EXPERIENCE MATCHING

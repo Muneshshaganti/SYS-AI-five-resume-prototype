@@ -2,6 +2,7 @@
 import os
 import uuid
 import hashlib
+import json
 import boto3
 
 from botocore.exceptions import ClientError
@@ -12,6 +13,9 @@ from fastapi import UploadFile, HTTPException
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 S3_BUCKET_NAME = os.getenv("S3_BUCKET_NAME", "sys-ai-resumes")
 MAX_RESUME_SIZE = int(os.getenv("MAX_RESUME_SIZE_MB", "5")) * 1024 * 1024
+
+# Candidate profile storage
+PROFILE_PREFIX = "candidate-profiles/"
 
 # Allowed file formats
 ALLOWED_EXTENSIONS = {
@@ -123,4 +127,94 @@ def upload_resume_to_s3(
         raise HTTPException(
             status_code=500,
             detail="Unable to upload resume to S3"
+        )
+
+
+def get_candidate_profile_from_s3(resume_s3_key: str):
+    """
+    Retrieve Gemini-extracted candidate profile from S3.
+
+    The profile filename uses the same SHA-256 calculation
+    implemented in Lambda.
+    """
+
+    if not resume_s3_key:
+        raise HTTPException(
+            status_code=400,
+            detail="Resume S3 key is required"
+        )
+
+    # Must match Lambda's exact calculation:
+    # identity = f"{bucket}/{resume_key}"
+    identity = f"{S3_BUCKET_NAME}/{resume_s3_key}"
+
+    profile_id = hashlib.sha256(
+        identity.encode("utf-8")
+    ).hexdigest()
+
+    profile_s3_key = f"{PROFILE_PREFIX}{profile_id}.json"
+
+    try:
+        response = s3_client.get_object(
+            Bucket=S3_BUCKET_NAME,
+            Key=profile_s3_key
+        )
+
+        try:
+            profile_data = json.loads(
+                response["Body"].read().decode("utf-8")
+            )
+        finally:
+            response["Body"].close()
+
+        if profile_data.get("status") != "SUCCESS":
+            raise HTTPException(
+                status_code=422,
+                detail="Candidate profile extraction was not successful"
+            )
+
+        if profile_data.get("source_key") != resume_s3_key:
+            raise HTTPException(
+                status_code=422,
+                detail="Candidate profile does not match the resume"
+            )
+
+        candidate_profile = profile_data.get("profile")
+
+        if not isinstance(candidate_profile, dict):
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid candidate profile structure"
+            )
+
+        print(
+            f"Candidate profile retrieved successfully: {profile_s3_key}"
+        )
+
+        return candidate_profile
+
+    except ClientError as exc:
+
+        error_code = exc.response.get(
+            "Error", {}
+        ).get("Code", "")
+
+        if error_code in ("NoSuchKey", "404", "NotFound"):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Candidate profile is not available yet. "
+                    "Resume extraction may still be processing."
+                )
+            )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve candidate profile from S3"
+        )
+
+    except json.JSONDecodeError:
+        raise HTTPException(
+            status_code=422,
+            detail="Candidate profile JSON is invalid"
         )

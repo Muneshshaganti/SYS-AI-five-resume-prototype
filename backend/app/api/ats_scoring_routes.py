@@ -1,4 +1,6 @@
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -8,6 +10,9 @@ from app.schemas.ats_scoring import (
     ATSScoringResponse,
 )
 from app.services.ats_scoring_service import score_candidate
+
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(
@@ -30,6 +35,8 @@ def create_ats_score(
 
     except ValueError as exc:
         db.rollback()
+        logger.exception("ATS scoring validation failed")
+
         raise HTTPException(
             status_code=400,
             detail=str(exc)
@@ -37,6 +44,8 @@ def create_ats_score(
 
     except Exception:
         db.rollback()
+        logger.exception("ATS scoring failed with an unexpected error")
+
         raise HTTPException(
             status_code=500,
             detail="ATS scoring failed. Check backend logs."

@@ -47,7 +47,7 @@ export default function CandidatesList() {
       setLoading(true);
       setLoadError('');
       try {
-        const response = await api.get('/candidates');
+        const response = await api.get('/resume-intake/candidates');
         const rows = Array.isArray(response.data)
           ? response.data
           : response.data?.candidates || response.data?.items || [];

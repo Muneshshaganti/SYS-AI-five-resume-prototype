@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.models.ats_configuration import ATSConfiguration
+from app.models.job import Job
 from app.models.user import User
 from app.schemas.ats_configuration import (
     ATSConfigurationCreate,
@@ -20,22 +21,30 @@ router = APIRouter(
     tags=["ATS Configuration"]
 )
 
-SUPPORTED_ROLES = [
-    "devops_engineer_intern",
-    "ai_tester_intern",
-    "manual_automation_testing_intern",
-    "java_developer_intern",
-    "ui_ux_designer_intern",
-]
 
+# ============================================================
+# 1. DYNAMIC ROLE VALIDATION
+# ============================================================
 
-def validate_role(role: str):
-    if role not in SUPPORTED_ROLES:
+def validate_role(db: Session, role: str):
+    job = (
+        db.query(Job)
+        .filter(Job.role_code == role)
+        .first()
+    )
+
+    if not job:
         raise HTTPException(
-            status_code=400,
-            detail="Unsupported role"
+            status_code=404,
+            detail=f"No job found for role: {role}"
         )
 
+    return job
+
+
+# ============================================================
+# 2. GET NEXT CONFIGURATION VERSION
+# ============================================================
 
 def get_next_version(db: Session, role: str) -> int:
     latest = (
@@ -48,7 +57,10 @@ def get_next_version(db: Session, role: str) -> int:
     return latest.version_number + 1 if latest else 1
 
 
-# 1. Create ATS configuration
+# ============================================================
+# 3. CREATE ATS CONFIGURATION
+# ============================================================
+
 @router.post(
     "/",
     response_model=ATSConfigurationResponse
@@ -58,7 +70,7 @@ def create_ats_configuration(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    validate_role(config_data.role)
+    validate_role(db, config_data.role)
 
     new_config = ATSConfiguration(
         role=config_data.role,
@@ -81,7 +93,10 @@ def create_ats_configuration(
     return new_config
 
 
-# 2. Get latest ATS configuration for a role
+# ============================================================
+# 4. GET LATEST ATS CONFIGURATION
+# ============================================================
+
 @router.get(
     "/{role}",
     response_model=ATSConfigurationResponse
@@ -91,7 +106,7 @@ def get_ats_configuration(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    validate_role(role)
+    validate_role(db, role)
 
     config = (
         db.query(ATSConfiguration)
@@ -109,7 +124,10 @@ def get_ats_configuration(
     return config
 
 
-# 3. Get version history
+# ============================================================
+# 5. GET CONFIGURATION VERSION HISTORY
+# ============================================================
+
 @router.get(
     "/{role}/versions",
     response_model=list[ATSConfigurationResponse]
@@ -119,7 +137,7 @@ def get_ats_configuration_versions(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    validate_role(role)
+    validate_role(db, role)
 
     return (
         db.query(ATSConfiguration)
@@ -129,7 +147,10 @@ def get_ats_configuration_versions(
     )
 
 
-# 4. Edit an existing draft configuration
+# ============================================================
+# 6. UPDATE EXISTING DRAFT CONFIGURATION
+# ============================================================
+
 @router.put(
     "/{config_id}",
     response_model=ATSConfigurationResponse
@@ -140,9 +161,11 @@ def update_ats_configuration(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    config = db.query(ATSConfiguration).filter(
-        ATSConfiguration.id == config_id
-    ).first()
+    config = (
+        db.query(ATSConfiguration)
+        .filter(ATSConfiguration.id == config_id)
+        .first()
+    )
 
     if not config:
         raise HTTPException(
@@ -165,7 +188,10 @@ def update_ats_configuration(
     return config
 
 
-# 5. Submit configuration for approval
+# ============================================================
+# 7. SUBMIT CONFIGURATION FOR APPROVAL
+# ============================================================
+
 @router.post(
     "/{config_id}/submit",
     response_model=ATSConfigurationResponse
@@ -175,9 +201,11 @@ def submit_ats_configuration(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    config = db.query(ATSConfiguration).filter(
-        ATSConfiguration.id == config_id
-    ).first()
+    config = (
+        db.query(ATSConfiguration)
+        .filter(ATSConfiguration.id == config_id)
+        .first()
+    )
 
     if not config:
         raise HTTPException(
@@ -199,7 +227,10 @@ def submit_ats_configuration(
     return config
 
 
-# 6. Approve configuration
+# ============================================================
+# 8. APPROVE CONFIGURATION
+# ============================================================
+
 @router.post(
     "/{config_id}/approve",
     response_model=ATSConfigurationResponse
@@ -209,9 +240,11 @@ def approve_ats_configuration(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    config = db.query(ATSConfiguration).filter(
-        ATSConfiguration.id == config_id
-    ).first()
+    config = (
+        db.query(ATSConfiguration)
+        .filter(ATSConfiguration.id == config_id)
+        .first()
+    )
 
     if not config:
         raise HTTPException(
@@ -235,7 +268,10 @@ def approve_ats_configuration(
     return config
 
 
-# 7. Reset to the latest approved configuration
+# ============================================================
+# 9. RESET TO LATEST APPROVED CONFIGURATION
+# ============================================================
+
 @router.post(
     "/{role}/reset",
     response_model=ATSConfigurationResponse
@@ -245,7 +281,7 @@ def reset_ats_configuration(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("HR Admin"))
 ):
-    validate_role(role)
+    validate_role(db, role)
 
     approved_config = (
         db.query(ATSConfiguration)

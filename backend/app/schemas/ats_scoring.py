@@ -30,9 +30,7 @@ class JobRequirements(BaseModel):
 
 class ATSScoringRequest(BaseModel):
     resume_s3_key: str
-    role: str
-    candidate: CandidateProfile
-    job_requirements: JobRequirements
+    
 
 
 class ATSScoringResponse(BaseModel):

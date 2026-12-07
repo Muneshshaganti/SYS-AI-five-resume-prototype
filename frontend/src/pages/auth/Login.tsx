@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
@@ -17,21 +18,28 @@ export default function Login() {
     setError('');
 
     try {
-      // Backend expects JSON: { email, password }
-      const response = await api.post('/auth/login', {
-        email: email,
-        password: password
+      // Backend expects form data: username and password
+      const formData = new URLSearchParams();
+      formData.append('username', email);
+      formData.append('password', password);
+
+      const response = await api.post('/auth/login', formData, {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
       });
 
       const { access_token, user } = response.data;
+
       if (!access_token) {
         throw new Error('The login API did not return an access token.');
       }
 
       let profile = user;
+
       if (!profile?.id || !profile?.role) {
-        // Some auth APIs return the token first and expose the actual profile through /auth/me.
         localStorage.setItem('access_token', access_token);
+
         const meResponse = await api.get('/auth/me');
         profile = meResponse.data;
       }
@@ -39,15 +47,25 @@ export default function Login() {
       if (!profile?.id || !profile?.role) {
         localStorage.removeItem('access_token');
         localStorage.removeItem('user_role');
-        throw new Error('Login succeeded, but the authenticated user profile is incomplete. Please contact the administrator.');
-      }
-      login(access_token, profile);
 
+        throw new Error(
+          'Login succeeded, but the authenticated user profile is incomplete. Please contact the administrator.'
+        );
+      }
+
+      login(access_token, profile);
       navigate('/dashboard');
+
     } catch (err: any) {
       localStorage.removeItem('access_token');
       localStorage.removeItem('user_role');
-      setError(err.response?.data?.detail || err.message || 'Login failed. Please check your credentials.');
+
+      setError(
+        err.response?.data?.detail ||
+        err.message ||
+        'Login failed. Please check your credentials.'
+      );
+
     } finally {
       setLoading(false);
     }

@@ -32,6 +32,14 @@ class CandidateApplication(Base):
         index=True
     )
 
+    # Selected job from the candidate portal
+    # Nullable temporarily to support existing application records
+    job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("jobs.id"),
+        nullable=True,
+        index=True
+    )
+
     batch_id: Mapped[int] = mapped_column(
         ForeignKey("resume_batches.id"),
         nullable=False,
@@ -60,6 +68,18 @@ class CandidateApplication(Base):
         nullable=True
     )
 
+    # Candidate details
+    location: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True
+    )
+
+    experience: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    # Resume information
     resume_s3_key: Mapped[str] = mapped_column(
         String(500),
         nullable=False
@@ -86,6 +106,28 @@ class CandidateApplication(Base):
         index=True
     )
 
+    # Reference photo information
+    photo_s3_key: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True
+    )
+
+    photo_file_name: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True
+    )
+
+    photo_mime_type: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    photo_file_size: Mapped[int | None] = mapped_column(
+        BigInteger,
+        nullable=True
+    )
+
+    # Identity verification consent
     consent_obtained: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
@@ -112,19 +154,16 @@ class CandidateApplication(Base):
         index=True
     )
 
-    # Actual Lambda processing failure reason
     processing_error: Mapped[str | None] = mapped_column(
         Text,
         nullable=True
     )
 
-    # Reference to screening result
     screening_result_id: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True
     )
 
-    # Processing timestamps
     processing_started_at: Mapped[datetime | None] = mapped_column(
         DateTime,
         nullable=True
