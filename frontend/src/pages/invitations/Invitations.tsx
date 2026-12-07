@@ -40,7 +40,7 @@ export default function Invitations() {
       setLoading(true);
       setLoadError('');
       try {
-        const response = await api.get('/candidates');
+        const response = await api.get('/candidates/');
         const rows = getRows(response.data);
         if (active) {
           setCandidates(rows);
