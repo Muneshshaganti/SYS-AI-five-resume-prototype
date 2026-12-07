@@ -1,23 +1,38 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
+import toast from 'react-hot-toast';
 
 interface JobRecord {
-  id: string;
+  id: string | number;
   title: string;
   department?: string;
   location?: string;
   status?: string;
+  ats_config_approved?: boolean;
   applicant_count?: number;
   applications_count?: number;
   created_at?: string;
 }
 
-function readJobs(payload: any): JobRecord[] {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.jobs)) return payload.jobs;
-  if (Array.isArray(payload?.items)) return payload.items;
+function readJobs(payload: unknown): JobRecord[] {
+  if (Array.isArray(payload)) return payload as JobRecord[];
+  if (payload && typeof payload === 'object') {
+    const data = payload as { jobs?: unknown; items?: unknown };
+    if (Array.isArray(data.jobs)) return data.jobs as JobRecord[];
+    if (Array.isArray(data.items)) return data.items as JobRecord[];
+  }
   return [];
+}
+
+function apiErrorMessage(error: any): string {
+  const status = error?.response?.status;
+  const detail = error?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (status === 401) return 'Your HR session has expired. Sign out and sign in again.';
+  if (status === 403) return 'Your account does not have permission to manage jobs.';
+  if (!error?.response) return 'The API could not be reached. Check that the backend is running on port 8001.';
+  return `Could not complete the request (HTTP ${status || 'unknown'}).`;
 }
 
 export default function Jobs() {
@@ -27,27 +42,48 @@ export default function Jobs() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [publishingJobId, setPublishingJobId] = useState<string | null>(null);
+
+  const loadJobs = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      // Use the canonical slash route to avoid a redirect before auth middleware.
+      const response = await api.get('/jobs/');
+      setJobs(readJobs(response.data));
+    } catch (requestError) {
+      console.error('Failed to load jobs', requestError);
+      setError(apiErrorMessage(requestError));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-
-    const loadJobs = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const response = await api.get('/jobs');
-        if (active) setJobs(readJobs(response.data));
-      } catch (requestError) {
-        console.error('Failed to load jobs', requestError);
-        if (active) setError('Could not load jobs. Check the API connection and try again.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
     void loadJobs();
-    return () => { active = false; };
-  }, []);
+  }, [loadJobs]);
+
+  const publishJob = async (jobId: string) => {
+    if (!window.confirm('Publish this job opening? It will become visible on the public candidate application page.')) return;
+
+    setPublishingJobId(jobId);
+    try {
+      const response = await api.post('/jobs/' + encodeURIComponent(jobId) + '/publish');
+      const publishedJob = response.data?.job as JobRecord | undefined;
+      setJobs((current) => current.map((job) => (
+        String(job.id) === jobId
+          ? { ...job, ...(publishedJob || {}), status: publishedJob?.status || 'open' }
+          : job
+      )));
+      toast.success('Job published successfully.');
+      await loadJobs();
+    } catch (requestError) {
+      console.error('Failed to publish job', requestError);
+      toast.error(apiErrorMessage(requestError));
+    } finally {
+      setPublishingJobId(null);
+    }
+  };
 
   const filteredJobs = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -61,12 +97,20 @@ export default function Jobs() {
       const normalizedStatus = (job.status || 'UNKNOWN').toUpperCase();
       const matchesStatus = statusFilter === 'ALL'
         || (statusFilter === 'OPEN' && ['OPEN', 'ACTIVE', 'PUBLISHED'].includes(normalizedStatus))
-        || (statusFilter === 'CLOSED' && ['CLOSED', 'ARCHIVED', 'INACTIVE'].includes(normalizedStatus))
-        || (statusFilter === 'DRAFT' && normalizedStatus === 'DRAFT');
+        || (statusFilter === 'DRAFT' && normalizedStatus === 'DRAFT')
+        || (statusFilter === 'CLOSED' && ['CLOSED', 'ARCHIVED', 'INACTIVE'].includes(normalizedStatus));
 
       return matchesQuery && matchesStatus;
     });
   }, [jobs, query, statusFilter]);
+
+  const openCount = jobs.filter((job) =>
+    ['OPEN', 'ACTIVE', 'PUBLISHED'].includes((job.status || '').toUpperCase())
+  ).length;
+  const applicantCount = jobs.reduce(
+    (total, job) => total + Number(job.applicant_count ?? job.applications_count ?? 0),
+    0
+  );
 
   return (
     <div className="w-full">
@@ -75,9 +119,14 @@ export default function Jobs() {
           <h1>Job Management</h1>
           <div className="sub">Create openings, track applicants and manage recruitment pipelines.</div>
         </div>
-        <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>
-          + Create Job
-        </button>
+        <div className="flex gap-8">
+          <button className="btn btn-outline" onClick={() => void loadJobs()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>
+            + Create Job
+          </button>
+        </div>
       </div>
 
       <div className="grid-3 mb-20">
@@ -86,15 +135,11 @@ export default function Jobs() {
           <div className="lbl">Total Jobs</div>
         </div>
         <div className="card card-pad stripe-green">
-          <div className="val mono" style={{fontSize: '22px'}}>
-            {jobs.filter((job) => ['OPEN', 'ACTIVE', 'PUBLISHED'].includes((job.status || '').toUpperCase())).length}
-          </div>
+          <div className="val mono" style={{fontSize: '22px'}}>{openCount}</div>
           <div className="lbl">Open Jobs</div>
         </div>
         <div className="card card-pad stripe-amber">
-          <div className="val mono" style={{fontSize: '22px'}}>
-            {jobs.reduce((total, job) => total + Number(job.applicant_count ?? job.applications_count ?? 0), 0)}
-          </div>
+          <div className="val mono" style={{fontSize: '22px'}}>{applicantCount}</div>
           <div className="lbl">Applicants Across Jobs</div>
         </div>
       </div>
@@ -127,6 +172,7 @@ export default function Jobs() {
           <div className="alert alert-amber" role="alert">
             <span className="alert-icon">⚠️</span>
             <span>{error}</span>
+            <button className="btn btn-outline btn-sm" onClick={() => void loadJobs()}>Try again</button>
           </div>
         ) : filteredJobs.length === 0 ? (
           <div className="text-center p-24">
@@ -150,27 +196,50 @@ export default function Jobs() {
                   <th>Location</th>
                   <th>Applicants</th>
                   <th>Status</th>
+                  <th>ATS Approval</th>
                   <th>Created</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredJobs.map((job) => {
+                  const jobId = String(job.id);
                   const status = (job.status || 'Unknown').toUpperCase();
-                  const statusClass = ['OPEN', 'ACTIVE', 'PUBLISHED'].includes(status)
-                    ? 'badge-green'
-                    : status === 'DRAFT' ? 'badge-amber' : 'badge-gray';
+                  const isOpen = ['OPEN', 'ACTIVE', 'PUBLISHED'].includes(status);
+                  const statusClass = isOpen ? 'badge-green' : status === 'DRAFT' ? 'badge-amber' : 'badge-gray';
                   return (
-                    <tr key={job.id}>
+                    <tr key={jobId}>
                       <td><b>{job.title || 'Untitled role'}</b></td>
                       <td>{job.department || '—'}</td>
                       <td>{job.location || '—'}</td>
                       <td className="mono">{job.applicant_count ?? job.applications_count ?? 0}</td>
                       <td><span className={`badge ${statusClass}`}>{job.status || 'Unknown'}</span></td>
+                      <td>
+                        <span className={`badge ${job.ats_config_approved ? 'badge-green' : 'badge-amber'}`}>
+                          {job.ats_config_approved ? 'HR approved' : 'Not approved'}
+                        </span>
+                      </td>
                       <td>{job.created_at ? new Date(job.created_at).toLocaleDateString() : '—'}</td>
                       <td>
                         <div className="flex gap-6" style={{flexWrap: 'wrap'}}>
-                          <button className="btn btn-ghost btn-sm" onClick={() => navigate(`/ats-config?jobId=${encodeURIComponent(job.id)}`)}>Configure ATS</button>
+                          {!isOpen && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => navigate(`/ats-config?jobId=${encodeURIComponent(jobId)}`)}
+                            >
+                              Configure ATS
+                            </button>
+                          )}
+                          {status === 'DRAFT' && (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={() => void publishJob(jobId)}
+                              disabled={publishingJobId === jobId || !job.ats_config_approved}
+                              title={job.ats_config_approved ? 'Publish this HR-approved job' : 'Save and approve ATS configuration first'}
+                            >
+                              {publishingJobId === jobId ? 'Publishing…' : 'Publish Job'}
+                            </button>
+                          )}
                           <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates')}>View candidates →</button>
                         </div>
                       </td>

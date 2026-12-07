@@ -36,8 +36,6 @@ export const useAuth = create<AuthState>((set) => ({
     set({ user: userData, isAuthenticated: true, isLoading: false });
   },
 
-  // Revoke the JWT on the backend first. Clear local state even if the
-  // network is unavailable or the token has already expired.
   logout: async () => {
     try {
       if (localStorage.getItem('access_token')) {
@@ -64,14 +62,25 @@ export const useAuth = create<AuthState>((set) => ({
       const response = await api.get('/auth/me');
       const user = response.data as AuthUser;
       if (!user?.id || !user?.role || user.is_active === false) {
-        throw new Error('The backend returned an incomplete or inactive user profile.');
+        throw Object.assign(new Error('The backend returned an incomplete or inactive user profile.'), {
+          response: { status: user?.is_active === false ? 403 : 502 },
+        });
       }
       localStorage.setItem('user_role', user.role);
       localStorage.setItem('user_email', user.email);
       set({ user, isAuthenticated: true, isLoading: false });
-    } catch (_error) {
-      clearStoredAuth();
-      set({ user: null, isAuthenticated: false, isLoading: false });
+    } catch (error: any) {
+      const status = error?.response?.status;
+      if (status === 401 || status === 403) {
+        clearStoredAuth();
+        set({ user: null, isAuthenticated: false, isLoading: false });
+        return;
+      }
+
+      // A transient API/network failure must not be treated as an invalid login.
+      // Keep the stored token so the next protected request can retry normally.
+      console.warn('Could not refresh the HR profile; preserving the current session.', error);
+      set({ isAuthenticated: true, isLoading: false });
     }
   },
 }));

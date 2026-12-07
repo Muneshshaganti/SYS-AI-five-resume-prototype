@@ -21,7 +21,7 @@ export default function RecruiterJobs() {
   useEffect(() => {
     const fetchJobs = async () => {
       try {
-        const response = await api.get('/jobs')
+        const response = await api.get('/jobs/')
         setJobs(response.data.jobs || [])
       } catch (error) {
         console.error('Failed to fetch jobs:', error)

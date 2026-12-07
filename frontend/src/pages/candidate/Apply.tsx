@@ -64,7 +64,7 @@ export default function Apply() {
       return;
     }
     if (!photo) {
-      toast.error('Please upload the reference photo required for the assessment identity check.');
+      toast.error('Please upload the identity-reference photo required by the application intake API.');
       return;
     }
     if (!identityConsent) {
@@ -98,7 +98,7 @@ export default function Apply() {
       });
 
       toast.success('Application submitted successfully!');
-      navigate('/candidate-view/invitation');
+      navigate('/candidate-view/submitted');
     } catch (err: any) {
       console.error("Application submit error:", err);
       toast.error(err?.response?.data?.detail || 'Application submission failed. Please check inputs.');
@@ -186,26 +186,26 @@ export default function Apply() {
           </div>
 
           <div className="field mt-12">
-            <label>Reference Photo * <span style={{fontWeight: 400, color: 'var(--slate)'}}>(JPG, PNG — face clearly visible)</span></label>
+            <label>Identity Reference Photo * <span style={{fontWeight: 400, color: 'var(--slate)'}}>(JPG or PNG — max 5MB)</span></label>
             <label style={{border: '2px dashed var(--amber)', borderRadius: '8px', padding: '20px', textAlign: 'center', background: 'var(--amber-light)', cursor: 'pointer', display: 'block'}}>
               <input type="file" accept="image/jpeg,image/png" style={{display: 'none'}} onChange={e => setPhoto(e.target.files?.[0] || null)} />
               <div style={{fontSize: '28px', marginBottom: '8px'}}>📷</div>
               <div style={{fontSize: '13px', fontWeight: 600, color: 'var(--amber)'}}>
-                {photo ? photo.name : 'Required: Upload Your Photograph'}
+                {photo ? photo.name : 'Upload your identity-reference photo'}
               </div>
-              <div className="text-xs text-slate mt-6">Used for face verification during the proctored assessment. Must match your live webcam.</div>
+              <div className="text-xs text-slate mt-6">The application API stores this file privately as an identity-reference document. Automated face matching and live webcam verification are not connected in this build.</div>
             </label>
           </div>
 
           <div className="field mt-12">
             <label style={{display: 'flex', alignItems: 'flex-start', gap: '10px', fontWeight: 500}}>
               <input type="checkbox" checked={identityConsent} onChange={(event) => setIdentityConsent(event.target.checked)} required style={{marginTop: '3px'}} />
-              <span>I consent to use of this reference photo for identity verification during the assessment for this application.</span>
+              <span>I consent to submitting this photo with my application and storing it as an identity-reference file, subject to the organization’s privacy notice and retention policy.</span>
             </label>
           </div>
           <div className="alert alert-amber mt-12">
             <span className="alert-icon">ℹ️</span>
-            <span>Before production use, the organization must provide an approved privacy notice, retention policy and consent-recording process. The submission sends an identity-verification consent field; the API must persist that consent.</span>
+            <span>The application API records this consent and stores the photo in private object storage. The organization must provide an approved privacy notice and retention policy. Automated face matching is not enabled in this build.</span>
           </div>
 
           <button type="submit" disabled={loading || jobsLoading || jobs.length === 0 || !identityConsent} className="btn btn-primary w-full mt-16" style={{justifyContent: 'center', padding: '12px'}}>
