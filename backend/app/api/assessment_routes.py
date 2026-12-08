@@ -326,7 +326,7 @@ def list_blueprints(
     return {"total": len(rows), "assessments": [_blueprint_payload(_load_blueprint(db, row.id)) for row in rows]}
 
 
-@router.get("/{blueprint_id}")
+@router.get("/blueprint/{blueprint_id}")
 def get_blueprint(
     blueprint_id: int,
     db: Session = Depends(get_db),
