@@ -5,7 +5,7 @@ import toast from 'react-hot-toast';
 type Job = { id: number; title: string; department?: string; status?: string };
 type Question = { id: number; question_text: string; question_type: string; difficulty: string; marks: number; options: string[]; source: string; version: number };
 type Section = { id?: number; name: string; description: string; duration_minutes: number; questions: Question[] };
-type Blueprint = { id: number; job_id: number; title: string; description?: string | null; duration_minutes: number; passing_score: number; status: string; sections: Section[]; question_count: number };
+type Blueprint = { id: number; job_id: number; title: string; description?: string | null; duration_minutes: number; passing_score: number; status: string; version: number; sections: Section[]; question_count: number };
 const defaultSections: Section[] = [
   { name: 'Technical Knowledge', description: 'Core role-specific concepts and fundamentals', duration_minutes: 15, questions: [] },
   { name: 'Problem Solving', description: 'Practical reasoning, debugging and applied scenarios', duration_minutes: 20, questions: [] },
