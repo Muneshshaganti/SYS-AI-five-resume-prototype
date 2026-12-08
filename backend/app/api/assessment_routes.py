@@ -152,7 +152,7 @@ def _public_invitation(db: Session, token: str) -> AssessmentInvitation:
         .filter(AssessmentInvitation.token_hash == _token_hash(token))
         .first()
     )
-    if not invitation or invitation.status in {"REVOKED", "EXPIRED"}:
+    if not invitation or invitation.status in {"REVOKED", "EXPIRED", "DECLINED"}:
         raise HTTPException(status_code=404, detail="Invitation is invalid or unavailable.")
     if invitation.expires_at <= _now() and invitation.status not in {"SUBMITTED"}:
         invitation.status = "EXPIRED"
@@ -225,7 +225,7 @@ def _create_invitation(
     actor: User,
     expires_in_hours: int,
     channels: list[str],
-) -> tuple[AssessmentInvitation, list[dict]]:
+) -> tuple[AssessmentInvitation, list[dict], str]:
     existing = db.query(AssessmentInvitation).filter(
         AssessmentInvitation.application_id == application.id,
         AssessmentInvitation.blueprint_id == blueprint.id,
@@ -376,6 +376,52 @@ def publish_blueprint(
     blueprint.published_at = _now()
     db.commit()
     return {"status": "published", "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id))}
+
+
+@router.post("/{blueprint_id}/sections/{section_id}/questions")
+def create_question(
+    blueprint_id: int,
+    section_id: int,
+    payload: QuestionInput,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    """Persist a manually-authored question without replacing existing question history."""
+    blueprint = _load_blueprint(db, blueprint_id)
+    if blueprint.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Questions can only be added to a draft assessment.")
+    section = db.query(AssessmentSection).filter(
+        AssessmentSection.id == section_id,
+        AssessmentSection.blueprint_id == blueprint.id,
+    ).first()
+    if not section:
+        raise HTTPException(status_code=404, detail="Assessment section not found.")
+    question = AssessmentQuestion(
+        section_id=section.id,
+        question_text=payload.question_text.strip(),
+        question_type=payload.question_type,
+        difficulty=payload.difficulty,
+        marks=payload.marks,
+        options=payload.options,
+        answer_key=payload.answer_key,
+        rubric=payload.rubric,
+        source=payload.source,
+    )
+    db.add(question)
+    db.flush()
+    db.add(AssessmentQuestionVersion(
+        question_id=question.id,
+        version_number=1,
+        snapshot=_question_snapshot(question),
+        changed_by=actor.id,
+    ))
+    db.commit()
+    return {
+        "status": "created",
+        "question_id": question.id,
+        "version": question.version,
+        "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id)),
+    }
 
 
 @router.post("/{blueprint_id}/generate")
@@ -622,7 +668,7 @@ def retry_invitation_delivery(
     invitation.token_hash = _token_hash(token)
     invitation.status = "PENDING"
     base_url = os.getenv("FRONTEND_PUBLIC_URL", "http://127.0.0.1:5173").rstrip("/")
-    delivery = _record_delivery(db, invitation, channel, recipient, f"{base_url}/candidate-view/invitation?token={token}")
+    delivery = _record_delivery(db, invitation, channel, recipient, f"{base_url}/candidate-view/invitation#token={token}")
     if delivery["status"] == "ACCEPTED":
         invitation.status = "SENT"
         invitation.sent_at = _now()
@@ -742,6 +788,10 @@ def start_attempt(
     if invitation.attempt:
         if invitation.attempt.status == "SUBMITTED":
             raise HTTPException(status_code=409, detail="This assessment has already been submitted.")
+        if invitation.attempt.expires_at <= _now():
+            _submit_attempt(db, invitation, invitation.attempt)
+            db.commit()
+            raise HTTPException(status_code=410, detail="The assessment time limit expired. The attempt was submitted automatically.")
         return {"attempt_id": invitation.attempt.id, "status": invitation.attempt.status, "expires_at": invitation.attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
     attempt = AssessmentAttempt(
         invitation_id=invitation.id,
@@ -764,6 +814,10 @@ def get_attempt_questions(
     attempt = invitation.attempt
     if not attempt or attempt.status != "IN_PROGRESS":
         raise HTTPException(status_code=409, detail="No active assessment attempt exists.")
+    if attempt.expires_at <= _now():
+        _submit_attempt(db, invitation, attempt)
+        db.commit()
+        raise HTTPException(status_code=410, detail="The assessment time limit expired. Your saved answers were submitted automatically.")
     saved = {answer.question_id: answer.answer_payload for answer in attempt.answers}
     return {"attempt_id": attempt.id, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "answers": saved}
 
