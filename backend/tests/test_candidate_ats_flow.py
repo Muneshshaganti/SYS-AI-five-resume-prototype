@@ -313,5 +313,143 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(dashboard.json()["processing_failures"], 1)
 
 
+    def _create_published_assessment(self, job_id, *, include_subjective=False):
+        headers = self.login()
+        questions = [{
+            "question_text": "Which Python type stores key value pairs?",
+            "question_type": "MCQ",
+            "difficulty": "Easy",
+            "marks": 5,
+            "options": ["List", "Dictionary", "Tuple", "Set"],
+            "answer_key": "Dictionary",
+            "source": "MANUAL",
+        }]
+        if include_subjective:
+            questions.append({
+                "question_text": "Explain how you would debug a production API timeout.",
+                "question_type": "SUBJECTIVE",
+                "difficulty": "Medium",
+                "marks": 5,
+                "options": [],
+                "answer_key": None,
+                "rubric": {"criteria": ["Diagnosis", "Evidence", "Mitigation"]},
+                "source": "MANUAL",
+            })
+        created = self.client.post("/api/v1/assessments/", headers=headers, json={
+            "job_id": job_id,
+            "title": "Backend Engineer Assessment",
+            "description": "Assessment integration test",
+            "duration_minutes": 45,
+            "passing_score": 70,
+            "sections": [{
+                "name": "Backend Fundamentals",
+                "description": "Python and production operations",
+                "duration_minutes": 30,
+                "questions": questions,
+            }],
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        blueprint_id = created.json()["id"]
+        published = self.client.post(f"/api/v1/assessments/{blueprint_id}/publish", headers=headers)
+        self.assertEqual(published.status_code, 200, published.text)
+        return blueprint_id, headers
+
+    def _issue_invitation(self, blueprint_id, application_id, headers):
+        with patch("app.api.assessment_routes.assessment_notifications.send_email", return_value={
+            "status": "NOT_CONFIGURED", "provider": "SMTP", "summary": "Test-only provider not configured.",
+        }):
+            response = self.client.post("/api/v1/assessments/invitations", headers=headers, json={
+                "blueprint_id": blueprint_id,
+                "application_ids": [application_id],
+                "expires_in_hours": 24,
+                "channels": ["EMAIL"],
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        invitation = response.json()["invitations"][0]
+        self.assertEqual(invitation["deliveries"][0]["status"], "NOT_CONFIGURED")
+        token = invitation["candidate_invitation_url"].split("#token=", 1)[1]
+        return invitation["invitation_id"], token
+
+    def test_assessment_invitation_token_consent_autosave_and_objective_grading(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        blueprint_id, headers = self._create_published_assessment(job_id)
+        _invitation_id, token = self._issue_invitation(blueprint_id, application_id, headers)
+        candidate_headers = {"X-Assessment-Token": token}
+
+        missing_header = self.client.get("/api/v1/candidate-assessments/invitation")
+        self.assertEqual(missing_header.status_code, 422)
+        invitation = self.client.get("/api/v1/candidate-assessments/invitation", headers=candidate_headers)
+        self.assertEqual(invitation.status_code, 200, invitation.text)
+        self.assertEqual(invitation.json()["assessment_title"], "Backend Engineer Assessment")
+
+        consent = self.client.post("/api/v1/candidate-assessments/invitation/consent", headers=candidate_headers, json={"consent": True})
+        self.assertEqual(consent.status_code, 200, consent.text)
+        started = self.client.post("/api/v1/candidate-assessments/invitation/start", headers=candidate_headers)
+        self.assertEqual(started.status_code, 200, started.text)
+        questions = self.client.get("/api/v1/candidate-assessments/invitation/questions", headers=candidate_headers)
+        self.assertEqual(questions.status_code, 200, questions.text)
+        question_id = questions.json()["questions"][0]["id"]
+
+        saved = self.client.put("/api/v1/candidate-assessments/invitation/answers", headers=candidate_headers, json={
+            "question_id": question_id, "answer": "Dictionary",
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        reloaded = self.client.get("/api/v1/candidate-assessments/invitation/questions", headers=candidate_headers)
+        self.assertEqual(reloaded.json()["answers"][str(question_id)], "Dictionary")
+
+        submitted = self.client.post("/api/v1/candidate-assessments/invitation/submit", headers=candidate_headers)
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["review_status"], "AUTO_GRADED")
+        duplicate = self.client.post("/api/v1/candidate-assessments/invitation/submit", headers=candidate_headers)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json()["status"], "already_submitted")
+        result = self.client.get("/api/v1/candidate-assessments/invitation/result", headers=candidate_headers)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["score"], 100.0)
+
+    def test_subjective_assessment_requires_hr_review_and_declined_token_is_blocked(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        blueprint_id, headers = self._create_published_assessment(job_id, include_subjective=True)
+        _invitation_id, token = self._issue_invitation(blueprint_id, application_id, headers)
+        candidate_headers = {"X-Assessment-Token": token}
+        self.client.post("/api/v1/candidate-assessments/invitation/consent", headers=candidate_headers, json={"consent": True})
+        self.client.post("/api/v1/candidate-assessments/invitation/start", headers=candidate_headers)
+        questions = self.client.get("/api/v1/candidate-assessments/invitation/questions", headers=candidate_headers).json()["questions"]
+        mcq = next(item for item in questions if item["question_type"] == "MCQ")
+        subjective = next(item for item in questions if item["question_type"] == "SUBJECTIVE")
+        for item, answer in ((mcq, "Dictionary"), (subjective, "I would inspect traces, logs and dependencies, then isolate the slow component.")):
+            saved = self.client.put("/api/v1/candidate-assessments/invitation/answers", headers=candidate_headers, json={
+                "question_id": item["id"], "answer": answer,
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+        submitted = self.client.post("/api/v1/candidate-assessments/invitation/submit", headers=candidate_headers)
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["review_status"], "PENDING")
+        pending_result = self.client.get("/api/v1/candidate-assessments/invitation/result", headers=candidate_headers)
+        self.assertEqual(pending_result.json()["status"], "pending_hr_review")
+        rows = self.client.get("/api/v1/assessments/results", headers=headers)
+        self.assertEqual(rows.status_code, 200, rows.text)
+        result_id = rows.json()["results"][0]["id"]
+        reviewed = self.client.post(f"/api/v1/assessments/results/{result_id}/review", headers=headers, json={
+            "score": 85, "notes": "Strong reasoning; review completed by HR.",
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        final_result = self.client.get("/api/v1/candidate-assessments/invitation/result", headers=candidate_headers)
+        self.assertEqual(final_result.json()["status"], "reviewed")
+        self.assertEqual(final_result.json()["score"], 85.0)
+
+        # A second application can receive an invitation that is explicitly declined.
+        _candidate_two, application_two = self.add_application(job_id, email="candidate-two@example.com")
+        _invitation_two, declined_token = self._issue_invitation(blueprint_id, application_two, headers)
+        declined_headers = {"X-Assessment-Token": declined_token}
+        declined = self.client.post("/api/v1/candidate-assessments/invitation/consent", headers=declined_headers, json={"consent": False})
+        self.assertEqual(declined.status_code, 403)
+        blocked = self.client.get("/api/v1/candidate-assessments/invitation", headers=declined_headers)
+        self.assertEqual(blocked.status_code, 404)
+
+
+
 if __name__ == "__main__":
     unittest.main()
