@@ -16,6 +16,7 @@ from app.api.ats_routes import router as ats_router
 from app.api.ats_integration_routes import router as ats_integration_router
 from app.api.candidate_routes import router as candidate_router
 from app.api.dashboard_routes import router as dashboard_router
+from app.api.assessment_routes import router as assessment_router, candidate_router as candidate_assessment_router
 
 
 app = FastAPI(
@@ -31,6 +32,8 @@ app.include_router(ats_router)
 app.include_router(ats_integration_router)
 app.include_router(candidate_router)
 app.include_router(dashboard_router)
+app.include_router(assessment_router)
+app.include_router(candidate_assessment_router)
 
 app.add_middleware(
     CORSMiddleware,
