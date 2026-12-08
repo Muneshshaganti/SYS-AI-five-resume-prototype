@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 
@@ -24,7 +24,7 @@ export default function Submitted() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setError('');
     try {
       if (type === 'assessment') {
@@ -41,9 +41,9 @@ export default function Submitted() {
     } catch (requestError: any) {
       setError(requestError?.response?.data?.detail || requestError.message || 'Status could not be refreshed.');
     } finally { setLoading(false); }
-  };
+  }, [type]);
 
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   return <div className="cand-shell"><div className="cand-card" style={{ textAlign: 'center' }}>
     <div style={{ fontSize: '44px', marginBottom: '10px' }}>✓</div>
