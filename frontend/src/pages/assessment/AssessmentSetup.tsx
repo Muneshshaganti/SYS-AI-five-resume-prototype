@@ -3,7 +3,7 @@ import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
 
 type Job = { id: number; title: string; department?: string; status?: string };
-type Question = { id: number; question_text: string; question_type: string; difficulty: string; marks: number; options: string[]; source: string; version: number };
+type Question = { id: number; question_text: string; question_type: string; difficulty: string; marks: number; options: string[]; source: string; version: number; active?: boolean };
 type Section = { id?: number; name: string; description: string; duration_minutes: number; questions: Question[] };
 type Blueprint = { id: number; job_id: number; title: string; description?: string | null; duration_minutes: number; passing_score: number; status: string; version: number; sections: Section[]; question_count: number };
 const defaultSections: Section[] = [
@@ -34,7 +34,10 @@ export default function AssessmentSetup() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const questionCount = useMemo(() => blueprint?.sections.reduce((sum, section) => sum + section.questions.length, 0) ?? 0, [blueprint]);
+  const questionCount = useMemo(
+    () => blueprint?.sections.reduce((sum, section) => sum + section.questions.filter((question) => question.active !== false).length, 0) ?? 0,
+    [blueprint],
+  );
 
   const loadBlueprints = async (selectedJob: string) => {
     if (!selectedJob) { setBlueprints([]); return; }
@@ -196,12 +199,15 @@ export default function AssessmentSetup() {
         {sections.map((section) => <div key={section.id} className="mb-16">
           <h3>{section.name}</h3>
           {section.questions.map((question) => <div key={question.id} className="border-b py-8">
-            <div className="flex justify-between gap-8"><div><b>{question.question_text}</b><div className="text-xs text-slate">{question.question_type} · {question.difficulty} · {question.marks} marks · {question.source} · v{question.version}</div>
-              {question.options?.length > 0 && <div className="text-xs text-slate">{question.options.join(' · ')}</div>}</div>
-              {blueprint.status === 'DRAFT' && <button className="btn btn-ghost btn-sm" onClick={() => void deactivateQuestion(question.id)}>Deactivate</button>}
+            <div className="flex justify-between gap-8"><div>
+              <b className={question.active === false ? 'text-slate line-through' : ''}>{question.question_text}</b>
+              <div className="text-xs text-slate">{question.question_type} · {question.difficulty} · {question.marks} marks · {question.source} · v{question.version} · {question.active === false ? 'Inactive' : 'Active'}</div>
+              {question.options?.length > 0 && <div className="text-xs text-slate">{question.options.join(' · ')}</div>}
+            </div>
+            {blueprint.status === 'DRAFT' && question.active !== false && <button className="btn btn-ghost btn-sm" onClick={() => void deactivateQuestion(question.id)}>Deactivate</button>}
             </div>
           </div>)}
-          {section.questions.length === 0 && <div className="text-sm text-slate">No questions saved in this section yet.</div>}
+          {section.questions.filter((question) => question.active !== false).length === 0 && <div className="text-sm text-slate">No active questions in this section yet.</div>}
         </div>)}
       </div>
       {blueprint.status === 'DRAFT' && <div className="card card-pad">
