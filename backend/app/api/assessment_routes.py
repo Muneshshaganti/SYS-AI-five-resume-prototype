@@ -90,38 +90,96 @@ def _blueprint_payload(blueprint: AssessmentBlueprint, *, include_keys: bool = T
 
 
 def _write_sections(db: Session, blueprint: AssessmentBlueprint, sections, actor_id: int) -> None:
-    blueprint.sections.clear()
+    """Apply draft structure updates without deleting section/question history."""
+    existing_sections = list(blueprint.sections)
+    by_name = {section.name.strip().casefold(): section for section in existing_sections}
+
+    # Move current positions out of the target range first to avoid the unique
+    # (blueprint_id, position) constraint during section reordering.
+    for section in existing_sections:
+        section.position += 100000
     db.flush()
+
+    requested_ids: set[int] = set()
     for position, section_data in enumerate(sections):
-        section = AssessmentSection(
-            blueprint_id=blueprint.id,
-            name=section_data.name.strip(),
-            description=section_data.description,
-            position=position,
-            duration_minutes=section_data.duration_minutes,
-        )
-        db.add(section)
-        db.flush()
-        for q in section_data.questions:
-            question = AssessmentQuestion(
-                section_id=section.id,
-                question_text=q.question_text.strip(),
-                question_type=q.question_type,
-                difficulty=q.difficulty,
-                marks=q.marks,
-                options=q.options,
-                answer_key=q.answer_key,
-                rubric=q.rubric,
-                source=q.source,
+        normalized_name = section_data.name.strip().casefold()
+        section = by_name.get(normalized_name)
+        if section is None:
+            section = AssessmentSection(
+                blueprint_id=blueprint.id,
+                name=section_data.name.strip(),
+                description=section_data.description,
+                position=position,
+                duration_minutes=section_data.duration_minutes,
             )
-            db.add(question)
+            db.add(section)
             db.flush()
-            db.add(AssessmentQuestionVersion(
-                question_id=question.id,
-                version_number=1,
-                snapshot=_question_snapshot(question),
-                changed_by=actor_id,
-            ))
+            existing_sections.append(section)
+            by_name[normalized_name] = section
+        else:
+            section.name = section_data.name.strip()
+            section.description = section_data.description
+            section.duration_minutes = section_data.duration_minutes
+            section.position = position
+        requested_ids.add(section.id)
+
+        active_questions = {
+            question.question_text.strip().casefold(): question
+            for question in section.questions
+            if question.active
+        }
+        for question_data in section_data.questions:
+            normalized_text = question_data.question_text.strip().casefold()
+            question = active_questions.get(normalized_text)
+            if question is None:
+                question = AssessmentQuestion(
+                    section_id=section.id,
+                    question_text=question_data.question_text.strip(),
+                    question_type=question_data.question_type,
+                    difficulty=question_data.difficulty,
+                    marks=question_data.marks,
+                    options=question_data.options,
+                    answer_key=question_data.answer_key,
+                    rubric=question_data.rubric,
+                    source=question_data.source,
+                )
+                db.add(question)
+                db.flush()
+                db.add(AssessmentQuestionVersion(
+                    question_id=question.id,
+                    version_number=1,
+                    snapshot=_question_snapshot(question),
+                    changed_by=actor_id,
+                ))
+                active_questions[normalized_text] = question
+                continue
+
+            previous_snapshot = _question_snapshot(question)
+            question.question_text = question_data.question_text.strip()
+            question.question_type = question_data.question_type
+            question.difficulty = question_data.difficulty
+            question.marks = question_data.marks
+            question.options = question_data.options
+            question.answer_key = question_data.answer_key
+            question.rubric = question_data.rubric
+            question.source = question_data.source
+            current_snapshot = _question_snapshot(question)
+            if current_snapshot != previous_snapshot:
+                question.version += 1
+                question.updated_at = _now()
+                db.add(AssessmentQuestionVersion(
+                    question_id=question.id,
+                    version_number=question.version,
+                    snapshot=current_snapshot,
+                    changed_by=actor_id,
+                ))
+
+    # A section omitted from an update remains in the blueprint, with all its
+    # questions and version rows intact. It is placed after explicitly ordered sections.
+    next_position = len(sections)
+    retained = [item for item in existing_sections if item.id not in requested_ids]
+    for offset, section in enumerate(retained):
+        section.position = next_position + offset
 
 
 def _load_blueprint(db: Session, blueprint_id: int) -> AssessmentBlueprint:
