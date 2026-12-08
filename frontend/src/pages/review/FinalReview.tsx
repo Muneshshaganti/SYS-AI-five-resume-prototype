@@ -13,7 +13,7 @@ type AssessmentResult = {
   auto_score: number;
   total_marks: number;
   percentage?: number | null;
-  breakdown: { questions?: { question_id: number; question_type: string; marks: number; awarded: number | null; grading: string }[] };
+  breakdown: { objective_max_marks?: number; questions?: { question_id: number; question_type: string; marks: number; awarded: number | null; grading: string }[] };
   requires_hr_review: boolean;
   review_status: string;
   hr_score?: number | null;
@@ -77,10 +77,10 @@ export default function FinalReview() {
 
   const exportCsv = () => {
     const rows = [
-      ['Result ID', 'Application ID', 'Candidate', 'Email', 'Assessment', 'Auto Score', 'Total Marks', 'Objective Percentage', 'Review Status', 'HR Score', 'HR Notes'],
+      ['Result ID', 'Application ID', 'Candidate', 'Email', 'Assessment', 'Objective Points', 'Objective Max Marks', 'Objective Percentage', 'Review Status', 'HR Score', 'HR Notes'],
       ...visible.map((item) => [
         item.id, item.application_id, item.candidate_name, item.candidate_email, item.assessment_title,
-        item.auto_score, item.total_marks, item.percentage ?? '', item.review_status,
+        item.auto_score, item.breakdown?.objective_max_marks ?? 0, item.percentage ?? '', item.review_status,
         item.hr_score ?? '', item.hr_review_notes ?? '',
       ]),
     ];
@@ -125,7 +125,7 @@ export default function FinalReview() {
               <span className="badge">{item.review_status.replaceAll('_', ' ')}</span>
             </div>
             <div className="grid-2 mt-12">
-              <div><span className="text-xs text-slate">Objective points</span><div><b>{item.auto_score} / {item.total_marks}</b></div></div>
+              <div><span className="text-xs text-slate">Objective points</span><div><b>{item.auto_score} / {item.breakdown?.objective_max_marks ?? 0}</b></div></div>
               <div><span className="text-xs text-slate">Objective percentage</span><div><b>{item.percentage == null ? 'Not finalised — manual review required' : item.percentage + '%'}</b></div></div>
               <div><span className="text-xs text-slate">HR score</span><div><b>{item.hr_score == null ? 'Pending' : item.hr_score + '%'}</b></div></div>
               <div><span className="text-xs text-slate">Submitted</span><div><b>{new Date(item.created_at).toLocaleString()}</b></div></div>
