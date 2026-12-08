@@ -213,9 +213,17 @@ def _public_invitation(db: Session, token: str) -> AssessmentInvitation:
     if not invitation or invitation.status in {"REVOKED", "EXPIRED", "DECLINED"}:
         raise HTTPException(status_code=404, detail="Invitation is invalid or unavailable.")
     if invitation.expires_at <= _now() and invitation.status not in {"SUBMITTED"}:
-        invitation.status = "EXPIRED"
+        # If the candidate already started, persist a final result before closing
+        # the invitation so a later result lookup remains available.
+        if invitation.attempt and invitation.attempt.status == "IN_PROGRESS":
+            _submit_attempt(db, invitation, invitation.attempt)
+        else:
+            invitation.status = "EXPIRED"
         db.commit()
-        raise HTTPException(status_code=410, detail="This assessment invitation has expired.")
+        raise HTTPException(
+            status_code=410,
+            detail="This assessment invitation has expired. Any active attempt was submitted automatically.",
+        )
     return invitation
 
 
