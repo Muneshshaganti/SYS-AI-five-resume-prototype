@@ -5,7 +5,7 @@ import re
 import secrets
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO, StringIO
 from pathlib import Path
 
@@ -276,6 +276,7 @@ def submit_application(
         application.resume_sha256 = resume_hash
         receipt_token = secrets.token_urlsafe(32)
         application.receipt_token_hash = hashlib.sha256(receipt_token.encode("utf-8")).hexdigest()
+        application.receipt_token_expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=30)
         application.identity_photo_s3_key = photo_key
         db.add(ApplicationEvent(
             application_id=application.id,
@@ -340,8 +341,12 @@ def get_application_receipt(
         .filter(Application.receipt_token_hash == token_hash)
         .first()
     )
-    if not application:
-        raise HTTPException(status_code=404, detail="Application receipt not found.")
+    if (
+        not application
+        or application.receipt_token_expires_at is None
+        or application.receipt_token_expires_at <= datetime.now(timezone.utc).replace(tzinfo=None)
+    ):
+        raise HTTPException(status_code=404, detail="Application receipt not found or expired.")
     candidate = db.query(Candidate).filter(Candidate.id == application.candidate_id).first()
     job = db.query(Job).filter(Job.id == application.job_id).first()
     latest_ats = _latest_result(db, application.id)
