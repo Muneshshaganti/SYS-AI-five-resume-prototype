@@ -437,8 +437,16 @@ def publish_blueprint(
         raise HTTPException(status_code=409, detail="Add at least one active question before publishing.")
     for question in questions:
         if question.question_type == "MCQ":
-            if len(question.options or []) < 2 or question.answer_key in (None, "", [], {}):
-                raise HTTPException(status_code=409, detail=f"MCQ question {question.id} needs options and a server-side correct answer.")
+            options = question.options or []
+            if (
+                len(options) < 2
+                or len(options) > 10
+                or any(not isinstance(option, str) or not option.strip() for option in options)
+                or len({option.strip().casefold() for option in options}) != len(options)
+                or not isinstance(question.answer_key, str)
+                or question.answer_key not in options
+            ):
+                raise HTTPException(status_code=409, detail=f"MCQ question {question.id} needs unique options and a correct answer that exactly matches one option.")
     blueprint.status = "PUBLISHED"
     blueprint.published_at = _now()
     db.commit()
@@ -543,9 +551,6 @@ def generate_questions(
         if len(question_text) < 8 or len(question_text) > 5000:
             continue
         normalized_text = question_text.casefold()
-        if normalized_text in existing_text_by_section[section.id]:
-            continue
-
         qtype = str(item.get("question_type", "SUBJECTIVE")).upper()
         if qtype not in {"MCQ", "SUBJECTIVE", "SCENARIO"}:
             qtype = "SUBJECTIVE"
@@ -575,6 +580,8 @@ def generate_questions(
         difficulty = str(item.get("difficulty", "Medium"))[:30]
         rubric = item.get("rubric") if isinstance(item.get("rubric"), dict) else None
         valid_candidates += 1
+        if normalized_text in existing_text_by_section[section.id]:
+            continue
         question = AssessmentQuestion(
             section_id=section.id,
             question_text=question_text,
