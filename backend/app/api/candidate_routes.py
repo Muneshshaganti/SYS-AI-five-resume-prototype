@@ -337,7 +337,6 @@ def get_application_receipt(
     token_hash = hashlib.sha256(receipt_token.encode("utf-8")).hexdigest()
     application = (
         db.query(Application)
-        .options()
         .filter(Application.receipt_token_hash == token_hash)
         .first()
     )
