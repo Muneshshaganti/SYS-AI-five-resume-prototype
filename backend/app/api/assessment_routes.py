@@ -23,7 +23,7 @@ from app.models.recruitment import Application, ApplicationEvent, Candidate
 from app.models.user import User
 from app.schemas.assessment import (
     AnswerSaveRequest, BlueprintCreate, BlueprintUpdate, ConsentRequest,
-    HRReviewRequest, InvitationCreate,
+    HRReviewRequest, InvitationCreate, QuestionInput,
 )
 from app.services import assessment_notifications
 
@@ -448,6 +448,83 @@ def generate_questions(
     return {"status": "generated", "generated_count": saved, "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id))}
 
 
+@router.put("/questions/{question_id}")
+def update_question(
+    question_id: int,
+    payload: QuestionInput,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    question = (
+        db.query(AssessmentQuestion)
+        .options(joinedload(AssessmentQuestion.section).joinedload(AssessmentSection.blueprint))
+        .filter(AssessmentQuestion.id == question_id)
+        .first()
+    )
+    if not question:
+        raise HTTPException(status_code=404, detail="Assessment question not found.")
+    if question.section.blueprint.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Questions in a published assessment are immutable.")
+    question.version += 1
+    question.question_text = payload.question_text.strip()
+    question.question_type = payload.question_type
+    question.difficulty = payload.difficulty
+    question.marks = payload.marks
+    question.options = payload.options
+    question.answer_key = payload.answer_key
+    question.rubric = payload.rubric
+    question.source = payload.source
+    question.updated_at = _now()
+    db.add(AssessmentQuestionVersion(
+        question_id=question.id,
+        version_number=question.version,
+        snapshot=_question_snapshot(question),
+        changed_by=actor.id,
+    ))
+    db.commit()
+    return {"status": "updated", "question_id": question.id, "version": question.version}
+
+
+@router.delete("/questions/{question_id}")
+def deactivate_question(
+    question_id: int,
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*HR)),
+):
+    question = (
+        db.query(AssessmentQuestion)
+        .options(joinedload(AssessmentQuestion.section).joinedload(AssessmentSection.blueprint))
+        .filter(AssessmentQuestion.id == question_id)
+        .first()
+    )
+    if not question:
+        raise HTTPException(status_code=404, detail="Assessment question not found.")
+    if question.section.blueprint.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Questions in a published assessment are immutable.")
+    question.active = False
+    question.updated_at = _now()
+    db.commit()
+    return {"status": "deactivated", "question_id": question.id}
+
+
+@router.get("/provider-status")
+def provider_status(_actor: User = Depends(require_roles(*REVIEWERS))):
+    smtp_ready = bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_FROM", "").strip())
+    whatsapp_ready = bool(
+        os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
+        and os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+        and os.getenv("WHATSAPP_TEMPLATE_NAME", "").strip()
+    )
+    gemini_ready = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
+    return {
+        "email": "CONFIGURED" if smtp_ready else "NOT_CONFIGURED",
+        "whatsapp": "CONFIGURED" if whatsapp_ready else "NOT_CONFIGURED",
+        "assessment_ai": "CONFIGURED" if gemini_ready else "NOT_CONFIGURED",
+        "proctoring": "NOT_CONFIGURED",
+        "code_execution": "NOT_CONFIGURED",
+    }
+
+
 @router.post("/invitations")
 def issue_invitations(
     payload: InvitationCreate,
@@ -550,7 +627,12 @@ def retry_invitation_delivery(
         invitation.status = "SENT"
         invitation.sent_at = _now()
     db.commit()
-    return {"status": delivery["status"], "delivery": delivery, "invitation_status": invitation.status}
+    return {
+        "status": delivery["status"],
+        "delivery": delivery,
+        "invitation_status": invitation.status,
+        "candidate_invitation_url": f"{base_url}/candidate-view/invitation#token={token}",
+    }
 
 
 @router.post("/invitations/{invitation_id}/revoke")
