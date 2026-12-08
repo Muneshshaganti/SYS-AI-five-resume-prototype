@@ -720,30 +720,74 @@ def retry_invitation_delivery(
 ):
     invitation = (
         db.query(AssessmentInvitation)
-        .options(joinedload(AssessmentInvitation.application).joinedload(Application.candidate), joinedload(AssessmentInvitation.application).joinedload(Application.job), joinedload(AssessmentInvitation.blueprint))
-        .filter(AssessmentInvitation.id == invitation_id).first()
+        .options(
+            joinedload(AssessmentInvitation.application).joinedload(Application.candidate),
+            joinedload(AssessmentInvitation.application).joinedload(Application.job),
+            joinedload(AssessmentInvitation.blueprint),
+        )
+        .filter(AssessmentInvitation.id == invitation_id)
+        .first()
     )
     if not invitation:
         raise HTTPException(status_code=404, detail="Invitation not found.")
-    if invitation.status in {"SUBMITTED", "REVOKED", "EXPIRED"} or invitation.expires_at <= _now():
+
+    # Serialize token rotation for this invitation. A retry reissues one fresh
+    # token through every channel previously used, keeping all sent links valid.
+    invitation = (
+        db.query(AssessmentInvitation)
+        .populate_existing()
+        .with_for_update()
+        .filter(AssessmentInvitation.id == invitation_id)
+        .first()
+    )
+    if invitation.status in {"SUBMITTED", "REVOKED", "EXPIRED", "DECLINED"} or invitation.expires_at <= _now():
         raise HTTPException(status_code=409, detail="This invitation cannot be redelivered.")
-    recipient = invitation.application.candidate.email if channel == "EMAIL" else (invitation.application.candidate.phone or "")
-    if not recipient:
+
+    candidate = invitation.application.candidate
+    requested_recipient = candidate.email if channel == "EMAIL" else (candidate.phone or "")
+    if not requested_recipient:
         raise HTTPException(status_code=409, detail=f"Candidate has no {channel.lower()} recipient.")
+
+    previous_channels = {
+        item[0] for item in db.query(NotificationDelivery.channel)
+        .filter(NotificationDelivery.invitation_id == invitation.id)
+        .distinct()
+        .all()
+    }
+    channels_to_resend = sorted(previous_channels | {channel})
     token = secrets.token_urlsafe(48)
     invitation.token_hash = _token_hash(token)
     invitation.status = "PENDING"
     base_url = os.getenv("FRONTEND_PUBLIC_URL", "http://127.0.0.1:5173").rstrip("/")
-    delivery = _record_delivery(db, invitation, channel, recipient, f"{base_url}/candidate-view/invitation#token={token}")
-    if delivery["status"] == "ACCEPTED":
+    invitation_url = f"{base_url}/candidate-view/invitation#token={token}"
+
+    deliveries = []
+    for resend_channel in channels_to_resend:
+        recipient = candidate.email if resend_channel == "EMAIL" else (candidate.phone or "")
+        if not recipient:
+            deliveries.append({
+                "channel": resend_channel,
+                "status": "NOT_CONFIGURED",
+                "provider": "NONE",
+                "summary": f"Candidate has no {resend_channel.lower()} recipient; no message was sent.",
+            })
+            continue
+        deliveries.append(_record_delivery(
+            db, invitation, resend_channel, recipient, invitation_url,
+        ))
+
+    if any(item["status"] == "ACCEPTED" for item in deliveries):
         invitation.status = "SENT"
         invitation.sent_at = _now()
     db.commit()
+    requested_delivery = next(item for item in deliveries if item["channel"] == channel)
     return {
-        "status": delivery["status"],
-        "delivery": delivery,
+        "status": requested_delivery["status"],
+        "delivery": requested_delivery,
+        "deliveries": deliveries,
         "invitation_status": invitation.status,
-        "candidate_invitation_url": f"{base_url}/candidate-view/invitation#token={token}",
+        "candidate_invitation_url": invitation_url,
+        "token_rotated": True,
     }
 
 
