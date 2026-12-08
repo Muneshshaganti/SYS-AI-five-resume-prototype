@@ -34,6 +34,7 @@ export default function Exam() {
   }, []);
 
   useEffect(() => {
+    const pendingTimers = timers.current;
     const token = sessionStorage.getItem(TOKEN_KEY) || '';
     tokenRef.current = token;
     if (!token) {
@@ -50,7 +51,7 @@ export default function Exam() {
       })
       .catch((requestError: any) => setError(requestError?.response?.data?.detail || 'Assessment could not be started.'))
       .finally(() => setLoading(false));
-    return () => timers.current.forEach((timer) => clearTimeout(timer));
+    return () => pendingTimers.forEach((timer) => clearTimeout(timer));
   }, []);
 
   const changeAnswer = (questionId: number, answer: any) => {
