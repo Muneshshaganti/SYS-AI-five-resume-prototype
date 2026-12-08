@@ -98,7 +98,7 @@ export default function Invitations() {
         setCreatedLinks((items) => [{
           application_id: invitation?.application_id || 0,
           candidate_invitation_url: response.data.candidate_invitation_url,
-          deliveries: [response.data.delivery],
+          deliveries: response.data.deliveries || [response.data.delivery],
         }, ...items]);
       }
       await loadInvitations();
