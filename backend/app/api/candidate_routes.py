@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from io import BytesIO, StringIO
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import EmailStr
 from sqlalchemy import func, or_
@@ -326,9 +326,9 @@ def submit_application(
         raise HTTPException(status_code=503, detail="Application submission is temporarily unavailable.") from exc
 
 
-@router.get("/applications/receipt/{receipt_token}")
+@router.get("/applications/receipt")
 def get_application_receipt(
-    receipt_token: str,
+    receipt_token: str = Header(..., alias="X-Application-Receipt"),
     db: Session = Depends(get_db),
 ):
     """Return only the application stages associated with a one-time receipt capability."""
