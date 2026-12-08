@@ -1,0 +1,781 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+from datetime import datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, joinedload
+
+from app.core.auth import require_roles
+from app.db.session import get_db
+from app.models.assessment import (
+    AssessmentAnswer, AssessmentAttempt, AssessmentBlueprint, AssessmentInvitation,
+    AssessmentQuestion, AssessmentQuestionVersion, AssessmentResult, AssessmentSection,
+    NotificationDelivery,
+)
+from app.models.job import Job
+from app.models.recruitment import Application, ApplicationEvent, Candidate
+from app.models.user import User
+from app.schemas.assessment import (
+    AnswerSaveRequest, BlueprintCreate, BlueprintUpdate, ConsentRequest,
+    HRReviewRequest, InvitationCreate,
+)
+from app.services import assessment_notifications
+
+
+router = APIRouter(prefix="/api/v1/assessments", tags=["Assessments"])
+candidate_router = APIRouter(prefix="/api/v1/candidate-assessments", tags=["Candidate Assessments"])
+HR = ("HR Admin", "Recruiter")
+REVIEWERS = ("HR Admin", "Recruiter", "Interviewer", "Reviewer")
+
+
+def _now() -> datetime:
+    return datetime.utcnow()
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _question_snapshot(question: AssessmentQuestion) -> dict:
+    return {
+        "question_text": question.question_text,
+        "question_type": question.question_type,
+        "difficulty": question.difficulty,
+        "marks": question.marks,
+        "options": question.options or [],
+        "answer_key": question.answer_key,
+        "rubric": question.rubric,
+        "source": question.source,
+    }
+
+
+def _blueprint_payload(blueprint: AssessmentBlueprint, *, include_keys: bool = True) -> dict:
+    sections = []
+    for section in blueprint.sections:
+        questions = []
+        for question in section.questions:
+            item = {
+                "id": question.id,
+                "question_text": question.question_text,
+                "question_type": question.question_type,
+                "difficulty": question.difficulty,
+                "marks": question.marks,
+                "options": question.options or [],
+                "source": question.source,
+                "version": question.version,
+            }
+            if include_keys:
+                item["answer_key"] = question.answer_key
+                item["rubric"] = question.rubric
+            questions.append(item)
+        sections.append({
+            "id": section.id, "name": section.name, "description": section.description,
+            "position": section.position, "duration_minutes": section.duration_minutes,
+            "questions": questions,
+        })
+    return {
+        "id": blueprint.id, "job_id": blueprint.job_id, "title": blueprint.title,
+        "description": blueprint.description, "duration_minutes": blueprint.duration_minutes,
+        "passing_score": blueprint.passing_score, "status": blueprint.status,
+        "version": blueprint.version, "published_at": blueprint.published_at,
+        "created_at": blueprint.created_at, "sections": sections,
+        "question_count": sum(len(section["questions"]) for section in sections),
+    }
+
+
+def _write_sections(db: Session, blueprint: AssessmentBlueprint, sections, actor_id: int) -> None:
+    blueprint.sections.clear()
+    db.flush()
+    for position, section_data in enumerate(sections):
+        section = AssessmentSection(
+            blueprint_id=blueprint.id,
+            name=section_data.name.strip(),
+            description=section_data.description,
+            position=position,
+            duration_minutes=section_data.duration_minutes,
+        )
+        db.add(section)
+        db.flush()
+        for q in section_data.questions:
+            question = AssessmentQuestion(
+                section_id=section.id,
+                question_text=q.question_text.strip(),
+                question_type=q.question_type,
+                difficulty=q.difficulty,
+                marks=q.marks,
+                options=q.options,
+                answer_key=q.answer_key,
+                rubric=q.rubric,
+                source=q.source,
+            )
+            db.add(question)
+            db.flush()
+            db.add(AssessmentQuestionVersion(
+                question_id=question.id,
+                version_number=1,
+                snapshot=_question_snapshot(question),
+                changed_by=actor_id,
+            ))
+
+
+def _load_blueprint(db: Session, blueprint_id: int) -> AssessmentBlueprint:
+    blueprint = (
+        db.query(AssessmentBlueprint)
+        .options(joinedload(AssessmentBlueprint.sections).joinedload(AssessmentSection.questions))
+        .filter(AssessmentBlueprint.id == blueprint_id)
+        .first()
+    )
+    if not blueprint:
+        raise HTTPException(status_code=404, detail="Assessment blueprint not found.")
+    return blueprint
+
+
+def _public_invitation(db: Session, token: str) -> AssessmentInvitation:
+    if not token or len(token) < 32 or len(token) > 256:
+        raise HTTPException(status_code=404, detail="Invitation is invalid or unavailable.")
+    invitation = (
+        db.query(AssessmentInvitation)
+        .options(
+            joinedload(AssessmentInvitation.application).joinedload(Application.candidate),
+            joinedload(AssessmentInvitation.application).joinedload(Application.job),
+            joinedload(AssessmentInvitation.blueprint)
+                .joinedload(AssessmentBlueprint.sections)
+                .joinedload(AssessmentSection.questions),
+            joinedload(AssessmentInvitation.attempt).joinedload(AssessmentAttempt.result),
+        )
+        .filter(AssessmentInvitation.token_hash == _token_hash(token))
+        .first()
+    )
+    if not invitation or invitation.status in {"REVOKED", "EXPIRED"}:
+        raise HTTPException(status_code=404, detail="Invitation is invalid or unavailable.")
+    if invitation.expires_at <= _now() and invitation.status not in {"SUBMITTED"}:
+        invitation.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(status_code=410, detail="This assessment invitation has expired.")
+    return invitation
+
+
+def _invitation_summary(invitation: AssessmentInvitation) -> dict:
+    attempt = invitation.attempt
+    return {
+        "id": invitation.id,
+        "status": invitation.status,
+        "expires_at": invitation.expires_at,
+        "consented_at": invitation.consented_at,
+        "candidate_name": invitation.application.candidate.full_name,
+        "job_title": invitation.application.job.title,
+        "assessment_title": invitation.blueprint.title,
+        "duration_minutes": invitation.blueprint.duration_minutes,
+        "attempt_status": attempt.status if attempt else None,
+        "submitted_at": attempt.submitted_at if attempt else None,
+    }
+
+
+def _record_delivery(
+    db: Session,
+    invitation: AssessmentInvitation,
+    channel: str,
+    recipient: str,
+    invitation_url: str,
+) -> dict:
+    previous_attempt = (
+        db.query(NotificationDelivery)
+        .filter(
+            NotificationDelivery.invitation_id == invitation.id,
+            NotificationDelivery.channel == channel,
+        )
+        .count()
+    )
+    attempt_number = previous_attempt + 1
+    idem = hashlib.sha256(f"assessment-invitation:{invitation.id}:{channel}:{attempt_number}".encode()).hexdigest()
+    if channel == "EMAIL":
+        result = assessment_notifications.send_email(
+            recipient,
+            f"Assessment invitation: {invitation.blueprint.title}",
+            f"Hello {invitation.application.candidate.full_name},\n\nYou are invited to complete {invitation.blueprint.title} for {invitation.application.job.title}.\nOpen your secure assessment link: {invitation_url}\n\nThis link expires at {invitation.expires_at.isoformat()} UTC.",
+        )
+    else:
+        result = assessment_notifications.send_whatsapp(recipient, invitation_url)
+    delivery = NotificationDelivery(
+        invitation_id=invitation.id,
+        idempotency_key=idem,
+        channel=channel,
+        provider=result.get("provider", "UNKNOWN"),
+        recipient=recipient,
+        status=result["status"],
+        provider_message_id=result.get("message_id"),
+        response_code=result.get("status"),
+        response_summary=result.get("summary", "Provider response recorded."),
+        attempt_count=1,
+    )
+    db.add(delivery)
+    return {"channel": channel, "status": delivery.status, "provider": delivery.provider, "summary": delivery.response_summary}
+
+
+def _create_invitation(
+    db: Session,
+    application: Application,
+    blueprint: AssessmentBlueprint,
+    actor: User,
+    expires_in_hours: int,
+    channels: list[str],
+) -> tuple[AssessmentInvitation, list[dict]]:
+    existing = db.query(AssessmentInvitation).filter(
+        AssessmentInvitation.application_id == application.id,
+        AssessmentInvitation.blueprint_id == blueprint.id,
+    ).first()
+    if existing:
+        raise HTTPException(status_code=409, detail=f"Application {application.id} already has an invitation for this assessment.")
+    token = secrets.token_urlsafe(48)
+    invitation = AssessmentInvitation(
+        application_id=application.id,
+        blueprint_id=blueprint.id,
+        token_hash=_token_hash(token),
+        status="PENDING",
+        expires_at=_now() + timedelta(hours=expires_in_hours),
+        created_by=actor.id,
+    )
+    db.add(invitation)
+    db.flush()
+    base_url = os.getenv("FRONTEND_PUBLIC_URL", "http://127.0.0.1:5173").rstrip("/")
+    invitation_url = f"{base_url}/candidate-view/invitation?token={token}"
+    deliveries = []
+    for channel in channels:
+        recipient = application.candidate.email if channel == "EMAIL" else (application.candidate.phone or "")
+        if not recipient:
+            result = {"status": "NOT_CONFIGURED", "provider": "NONE", "summary": f"Candidate has no {channel.lower()} recipient."}
+            count = db.query(NotificationDelivery).filter(
+                NotificationDelivery.invitation_id == invitation.id,
+                NotificationDelivery.channel == channel,
+            ).count()
+            db.add(NotificationDelivery(
+                invitation_id=invitation.id,
+                idempotency_key=hashlib.sha256(f"assessment-invitation:{invitation.id}:{channel}:{count+1}".encode()).hexdigest(),
+                channel=channel,
+                provider=result["provider"],
+                recipient="",
+                status=result["status"],
+                response_code=result["status"],
+                response_summary=result["summary"],
+                attempt_count=1,
+            ))
+            deliveries.append({"channel": channel, **result})
+        else:
+            deliveries.append(_record_delivery(db, invitation, channel, recipient, invitation_url))
+    if any(item["status"] == "ACCEPTED" for item in deliveries):
+        invitation.status = "SENT"
+        invitation.sent_at = _now()
+    return invitation, deliveries
+
+
+def _attempt_questions(blueprint: AssessmentBlueprint) -> list[dict]:
+    result = []
+    for section in blueprint.sections:
+        for question in section.questions:
+            if not question.active:
+                continue
+            result.append({
+                "id": question.id,
+                "section": section.name,
+                "question_text": question.question_text,
+                "question_type": question.question_type,
+                "difficulty": question.difficulty,
+                "marks": question.marks,
+                "options": question.options or [],
+            })
+    return result
+
+
+@router.post("/")
+def create_blueprint(
+    payload: BlueprintCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    job = db.query(Job).filter(Job.id == payload.job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    blueprint = AssessmentBlueprint(
+        job_id=job.id, title=payload.title.strip(), description=payload.description,
+        duration_minutes=payload.duration_minutes, passing_score=payload.passing_score,
+        status="DRAFT", version=1, created_by=actor.id,
+    )
+    db.add(blueprint)
+    db.flush()
+    _write_sections(db, blueprint, payload.sections, actor.id)
+    db.commit()
+    return _blueprint_payload(_load_blueprint(db, blueprint.id))
+
+
+@router.get("/")
+def list_blueprints(
+    job_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    query = db.query(AssessmentBlueprint)
+    if job_id is not None:
+        query = query.filter(AssessmentBlueprint.job_id == job_id)
+    rows = query.order_by(AssessmentBlueprint.created_at.desc()).all()
+    return {"total": len(rows), "assessments": [_blueprint_payload(_load_blueprint(db, row.id)) for row in rows]}
+
+
+@router.get("/{blueprint_id}")
+def get_blueprint(
+    blueprint_id: int,
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    return _blueprint_payload(_load_blueprint(db, blueprint_id))
+
+
+@router.put("/{blueprint_id}")
+def update_blueprint(
+    blueprint_id: int,
+    payload: BlueprintUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    blueprint = _load_blueprint(db, blueprint_id)
+    if blueprint.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Only draft assessments can be edited.")
+    for field in ("title", "description", "duration_minutes", "passing_score"):
+        value = getattr(payload, field)
+        if value is not None:
+            setattr(blueprint, field, value.strip() if field == "title" else value)
+    if payload.sections is not None:
+        blueprint.version += 1
+        _write_sections(db, blueprint, payload.sections, actor.id)
+    db.commit()
+    return _blueprint_payload(_load_blueprint(db, blueprint.id))
+
+
+@router.post("/{blueprint_id}/publish")
+def publish_blueprint(
+    blueprint_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    blueprint = _load_blueprint(db, blueprint_id)
+    if blueprint.status == "PUBLISHED":
+        return {"status": "already_published", "assessment": _blueprint_payload(blueprint)}
+    questions = [q for section in blueprint.sections for q in section.questions if q.active]
+    if not questions:
+        raise HTTPException(status_code=409, detail="Add at least one active question before publishing.")
+    for question in questions:
+        if question.question_type == "MCQ":
+            if len(question.options or []) < 2 or question.answer_key in (None, "", [], {}):
+                raise HTTPException(status_code=409, detail=f"MCQ question {question.id} needs options and a server-side correct answer.")
+    blueprint.status = "PUBLISHED"
+    blueprint.published_at = _now()
+    db.commit()
+    return {"status": "published", "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id))}
+
+
+@router.post("/{blueprint_id}/generate")
+def generate_questions(
+    blueprint_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    blueprint = _load_blueprint(db, blueprint_id)
+    if blueprint.status != "DRAFT":
+        raise HTTPException(status_code=409, detail="Questions can only be generated for a draft assessment.")
+    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY or GOOGLE_API_KEY is not configured for the FastAPI service.")
+    job = db.query(Job).filter(Job.id == blueprint.job_id).first()
+    prompt = {
+        "task": "Generate interview assessment questions for the job. Return strict JSON only.",
+        "job": {"title": job.title, "department": job.department, "description": job.description or "", "skills": job.skills or []},
+        "assessment": {"title": blueprint.title, "sections": [{"name": s.name, "description": s.description} for s in blueprint.sections]},
+        "schema": {"questions": [{"section_name": "section name", "question_text": "question", "question_type": "MCQ or SUBJECTIVE or SCENARIO", "difficulty": "Easy/Medium/Hard", "marks": 5, "options": ["A","B","C","D"], "correct_option": "A", "rubric": {"criteria": ["criterion"]}}]},
+        "rules": ["Generate four choices and correct_option for MCQ.", "For subjective and scenario questions, include a rubric, but do not assign a candidate score.", "Do not include candidate personal data.", "Generate up to 5 questions per section."],
+    }
+    try:
+        from google import genai
+        client = genai.Client(api_key=api_key)
+        response = client.models.generate_content(
+            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            contents=json.dumps(prompt, ensure_ascii=False),
+            config={"response_mime_type": "application/json"},
+        )
+        generated = json.loads(response.text or "{}").get("questions", [])
+    except Exception:
+        raise HTTPException(status_code=502, detail="The configured AI provider did not return valid assessment questions.")
+    sections_by_name = {section.name.casefold(): section for section in blueprint.sections}
+    saved = 0
+    for item in generated:
+        section = sections_by_name.get(str(item.get("section_name", "")).casefold())
+        if not section:
+            continue
+        qtype = str(item.get("question_type", "SUBJECTIVE")).upper()
+        if qtype not in {"MCQ", "SUBJECTIVE", "SCENARIO"}:
+            qtype = "SUBJECTIVE"
+        answer_key = item.get("correct_option") if qtype == "MCQ" else None
+        if qtype == "MCQ" and (not item.get("options") or not answer_key or answer_key not in item["options"]):
+            continue
+        question = AssessmentQuestion(
+            section_id=section.id,
+            question_text=str(item.get("question_text", "")).strip(),
+            question_type=qtype,
+            difficulty=str(item.get("difficulty", "Medium")),
+            marks=float(item.get("marks", 5)),
+            options=item.get("options", []) if qtype == "MCQ" else [],
+            answer_key=answer_key,
+            rubric=item.get("rubric") if qtype != "MCQ" else None,
+            source="AI_GENERATED",
+        )
+        if len(question.question_text) < 8:
+            continue
+        db.add(question)
+        db.flush()
+        db.add(AssessmentQuestionVersion(
+            question_id=question.id, version_number=1,
+            snapshot=_question_snapshot(question), changed_by=actor.id,
+        ))
+        saved += 1
+    if not saved:
+        db.rollback()
+        raise HTTPException(status_code=502, detail="The AI provider returned no valid questions for the configured sections.")
+    db.commit()
+    return {"status": "generated", "generated_count": saved, "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id))}
+
+
+@router.post("/invitations")
+def issue_invitations(
+    payload: InvitationCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    blueprint = _load_blueprint(db, payload.blueprint_id)
+    if blueprint.status != "PUBLISHED":
+        raise HTTPException(status_code=409, detail="Publish the assessment before inviting candidates.")
+    if len(set(payload.application_ids)) != len(payload.application_ids):
+        raise HTTPException(status_code=422, detail="Application IDs must be unique.")
+    applications = (
+        db.query(Application).options(joinedload(Application.candidate), joinedload(Application.job))
+        .filter(Application.id.in_(payload.application_ids)).all()
+    )
+    by_id = {application.id: application for application in applications}
+    missing = sorted(set(payload.application_ids) - set(by_id))
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Application records not found: {missing}")
+    for application in applications:
+        if application.job_id != blueprint.job_id:
+            raise HTTPException(status_code=409, detail=f"Application {application.id} belongs to a different job.")
+        if application.status in {"REJECTED", "WITHDRAWN"}:
+            raise HTTPException(status_code=409, detail=f"Application {application.id} is not eligible for assessment.")
+    created = []
+    try:
+        for application in applications:
+            invitation, deliveries = _create_invitation(
+                db, application, blueprint, actor, payload.expires_in_hours, payload.channels,
+            )
+            created.append({"invitation_id": invitation.id, "application_id": application.id, "status": invitation.status, "deliveries": deliveries})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="One or more applications already have invitations for this assessment.")
+    return {"total": len(created), "invitations": created}
+
+
+@router.get("/invitations")
+def list_invitations(
+    blueprint_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    query = db.query(AssessmentInvitation).options(
+        joinedload(AssessmentInvitation.application).joinedload(Application.candidate),
+        joinedload(AssessmentInvitation.blueprint),
+        joinedload(AssessmentInvitation.notifications),
+        joinedload(AssessmentInvitation.attempt),
+    )
+    if blueprint_id:
+        query = query.filter(AssessmentInvitation.blueprint_id == blueprint_id)
+    items = query.order_by(AssessmentInvitation.created_at.desc()).all()
+    return {
+        "total": len(items),
+        "invitations": [{
+            "id": item.id, "application_id": item.application_id,
+            "candidate_name": item.application.candidate.full_name,
+            "candidate_email": item.application.candidate.email,
+            "assessment_title": item.blueprint.title,
+            "status": item.status, "expires_at": item.expires_at,
+            "attempt_status": item.attempt.status if item.attempt else None,
+            "deliveries": [{
+                "id": d.id, "channel": d.channel, "provider": d.provider,
+                "status": d.status, "attempt_count": d.attempt_count,
+                "summary": d.response_summary, "created_at": d.created_at,
+            } for d in item.notifications],
+        } for item in items],
+    }
+
+
+@router.post("/invitations/{invitation_id}/retry")
+def retry_invitation_delivery(
+    invitation_id: int,
+    channel: str = Query(..., pattern="^(EMAIL|WHATSAPP)$"),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    invitation = (
+        db.query(AssessmentInvitation)
+        .options(joinedload(AssessmentInvitation.application).joinedload(Application.candidate), joinedload(AssessmentInvitation.application).joinedload(Application.job), joinedload(AssessmentInvitation.blueprint))
+        .filter(AssessmentInvitation.id == invitation_id).first()
+    )
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Invitation not found.")
+    if invitation.status in {"SUBMITTED", "REVOKED", "EXPIRED"} or invitation.expires_at <= _now():
+        raise HTTPException(status_code=409, detail="This invitation cannot be redelivered.")
+    recipient = invitation.application.candidate.email if channel == "EMAIL" else (invitation.application.candidate.phone or "")
+    if not recipient:
+        raise HTTPException(status_code=409, detail=f"Candidate has no {channel.lower()} recipient.")
+    token = secrets.token_urlsafe(48)
+    invitation.token_hash = _token_hash(token)
+    invitation.status = "PENDING"
+    base_url = os.getenv("FRONTEND_PUBLIC_URL", "http://127.0.0.1:5173").rstrip("/")
+    delivery = _record_delivery(db, invitation, channel, recipient, f"{base_url}/candidate-view/invitation?token={token}")
+    if delivery["status"] == "ACCEPTED":
+        invitation.status = "SENT"
+        invitation.sent_at = _now()
+    db.commit()
+    return {"status": delivery["status"], "delivery": delivery, "invitation_status": invitation.status}
+
+
+@router.get("/results")
+def list_assessment_results(
+    blueprint_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    query = db.query(AssessmentResult).join(AssessmentAttempt).join(AssessmentInvitation).options(
+        joinedload(AssessmentResult.attempt)
+            .joinedload(AssessmentAttempt.invitation)
+            .joinedload(AssessmentInvitation.application)
+            .joinedload(Application.candidate),
+    )
+    if blueprint_id:
+        query = query.filter(AssessmentInvitation.blueprint_id == blueprint_id)
+    rows = query.order_by(AssessmentResult.created_at.desc()).all()
+    return {"total": len(rows), "results": [{
+        "id": result.id, "attempt_id": result.attempt_id,
+        "candidate_name": result.attempt.invitation.application.candidate.full_name,
+        "candidate_email": result.attempt.invitation.application.candidate.email,
+        "application_id": result.attempt.invitation.application_id,
+        "assessment_title": result.attempt.invitation.blueprint.title,
+        "auto_score": result.auto_score, "total_marks": result.total_marks,
+        "percentage": result.percentage, "breakdown": result.breakdown,
+        "requires_hr_review": result.requires_hr_review, "review_status": result.review_status,
+        "hr_score": result.hr_score, "hr_review_notes": result.hr_review_notes,
+        "created_at": result.created_at,
+    } for result in rows]}
+
+
+@router.post("/results/{result_id}/review")
+def review_assessment_result(
+    result_id: int,
+    payload: HRReviewRequest,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*HR)),
+):
+    result = db.query(AssessmentResult).filter(AssessmentResult.id == result_id).first()
+    if not result:
+        raise HTTPException(status_code=404, detail="Assessment result not found.")
+    if result.review_status == "REVIEWED":
+        raise HTTPException(status_code=409, detail="This result has already been reviewed.")
+    result.hr_score = payload.score
+    result.hr_review_notes = payload.notes
+    result.review_status = "REVIEWED"
+    result.reviewed_by = actor.id
+    result.reviewed_at = _now()
+    db.commit()
+    return {"status": "reviewed", "result_id": result.id, "hr_score": result.hr_score, "reviewed_at": result.reviewed_at}
+
+
+@candidate_router.get("/{token}")
+def candidate_invitation_status(token: str, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    return _invitation_summary(invitation)
+
+
+@candidate_router.post("/{token}/consent")
+def candidate_consent(token: str, payload: ConsentRequest, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    if not payload.consent:
+        invitation.status = "DECLINED"
+        db.commit()
+        raise HTTPException(status_code=403, detail="Assessment consent was declined.")
+    if invitation.attempt and invitation.attempt.status == "SUBMITTED":
+        raise HTTPException(status_code=409, detail="This assessment has already been submitted.")
+    invitation.consented_at = _now()
+    invitation.status = "CONSENTED"
+    db.commit()
+    return {"status": "consented", "invitation": _invitation_summary(invitation)}
+
+
+@candidate_router.post("/{token}/start")
+def start_attempt(token: str, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    if not invitation.consented_at or invitation.status not in {"CONSENTED", "IN_PROGRESS"}:
+        raise HTTPException(status_code=409, detail="Record assessment consent before starting.")
+    if invitation.blueprint.status != "PUBLISHED":
+        raise HTTPException(status_code=409, detail="This assessment is no longer published.")
+    if invitation.attempt:
+        if invitation.attempt.status == "SUBMITTED":
+            raise HTTPException(status_code=409, detail="This assessment has already been submitted.")
+        return {"attempt_id": invitation.attempt.id, "status": invitation.attempt.status, "expires_at": invitation.attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
+    attempt = AssessmentAttempt(
+        invitation_id=invitation.id,
+        status="IN_PROGRESS",
+        expires_at=min(invitation.expires_at, _now() + timedelta(minutes=invitation.blueprint.duration_minutes)),
+    )
+    db.add(attempt)
+    invitation.status = "IN_PROGRESS"
+    db.commit()
+    db.refresh(attempt)
+    return {"attempt_id": attempt.id, "status": attempt.status, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
+
+
+@candidate_router.get("/{token}/questions")
+def get_attempt_questions(token: str, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if not attempt or attempt.status != "IN_PROGRESS":
+        raise HTTPException(status_code=409, detail="No active assessment attempt exists.")
+    saved = {answer.question_id: answer.answer_payload for answer in attempt.answers}
+    return {"attempt_id": attempt.id, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "answers": saved}
+
+
+@candidate_router.put("/{token}/answers")
+def save_answer(token: str, payload: AnswerSaveRequest, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if not attempt or attempt.status != "IN_PROGRESS":
+        raise HTTPException(status_code=409, detail="No active assessment attempt is available.")
+    if attempt.expires_at <= _now():
+        raise HTTPException(status_code=410, detail="The assessment time limit has expired.")
+    question = (
+        db.query(AssessmentQuestion).join(AssessmentSection)
+        .filter(AssessmentQuestion.id == payload.question_id, AssessmentSection.blueprint_id == invitation.blueprint_id, AssessmentQuestion.active.is_(True))
+        .first()
+    )
+    if not question:
+        raise HTTPException(status_code=404, detail="Question does not belong to this assessment.")
+    answer = db.query(AssessmentAnswer).filter(
+        AssessmentAnswer.attempt_id == attempt.id,
+        AssessmentAnswer.question_id == question.id,
+    ).first()
+    if answer is None:
+        answer = AssessmentAnswer(attempt_id=attempt.id, question_id=question.id)
+        db.add(answer)
+    answer.answer_payload = payload.answer
+    attempt.last_saved_at = _now()
+    db.commit()
+    return {"status": "saved", "question_id": question.id, "saved_at": answer.saved_at}
+
+
+def _answer_text(value: Any) -> str:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return "" if value is None else str(value)
+
+
+def _objective_match(question: AssessmentQuestion, answer: Any) -> bool:
+    key = question.answer_key
+    if isinstance(key, dict):
+        key = key.get("correct_option", key.get("answer", key.get("correct_answer")))
+    return _answer_text(answer).strip().casefold() == _answer_text(key).strip().casefold()
+
+
+def _submit_attempt(db: Session, invitation: AssessmentInvitation, attempt: AssessmentAttempt) -> AssessmentResult:
+    if attempt.status == "SUBMITTED" and attempt.result:
+        return attempt.result
+    answers = {item.question_id: item.answer_payload for item in attempt.answers}
+    questions = [
+        question for section in invitation.blueprint.sections for question in section.questions
+        if question.active
+    ]
+    total_marks = sum(float(question.marks) for question in questions)
+    objective_max = 0.0
+    auto_score = 0.0
+    requires_review = False
+    breakdown = []
+    for question in questions:
+        answer = answers.get(question.id)
+        if question.question_type == "MCQ" and question.answer_key not in (None, "", [], {}):
+            objective_max += float(question.marks)
+            awarded = float(question.marks) if _objective_match(question, answer) else 0.0
+            auto_score += awarded
+            breakdown.append({"question_id": question.id, "question_type": question.question_type, "marks": question.marks, "awarded": awarded, "grading": "OBJECTIVE"})
+        else:
+            requires_review = True
+            breakdown.append({"question_id": question.id, "question_type": question.question_type, "marks": question.marks, "awarded": None, "grading": "MANUAL_REVIEW"})
+    percentage = round(auto_score / objective_max * 100, 2) if objective_max and not requires_review else None
+    result = AssessmentResult(
+        attempt_id=attempt.id,
+        auto_score=auto_score,
+        total_marks=total_marks,
+        percentage=percentage,
+        breakdown={"questions": breakdown, "objective_max_marks": objective_max, "auto_score": auto_score},
+        requires_hr_review=requires_review,
+        review_status="PENDING" if requires_review else "AUTO_GRADED",
+        scoring_version="objective-v1",
+    )
+    db.add(result)
+    attempt.status = "SUBMITTED"
+    attempt.submitted_at = _now()
+    invitation.status = "SUBMITTED"
+    db.add(ApplicationEvent(
+        application_id=invitation.application_id,
+        event_type="ASSESSMENT_SUBMITTED",
+        status="SUBMITTED",
+        message="Candidate submitted the assessment attempt.",
+        details={"attempt_id": attempt.id, "requires_hr_review": requires_review},
+    ))
+    db.flush()
+    return result
+
+
+@candidate_router.post("/{token}/submit")
+def submit_attempt(token: str, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if not attempt:
+        raise HTTPException(status_code=409, detail="Start the assessment before submitting.")
+    if attempt.status == "SUBMITTED":
+        if attempt.result:
+            return {"status": "already_submitted", "submitted_at": attempt.submitted_at, "result_status": attempt.result.review_status}
+        raise HTTPException(status_code=409, detail="Assessment result is not yet persisted.")
+    result = _submit_attempt(db, invitation, attempt)
+    db.commit()
+    return {
+        "status": "submitted",
+        "submitted_at": attempt.submitted_at,
+        "review_status": result.review_status,
+        "score_available": result.percentage is not None,
+    }
+
+
+@candidate_router.get("/{token}/result")
+def candidate_result(token: str, db: Session = Depends(get_db)):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if not attempt or attempt.status != "SUBMITTED" or not attempt.result:
+        raise HTTPException(status_code=409, detail="Assessment result is not available yet.")
+    result = attempt.result
+    if result.review_status == "REVIEWED":
+        return {"status": "reviewed", "score": result.hr_score, "notes": None}
+    if result.percentage is not None:
+        return {"status": "auto_graded", "score": result.percentage, "notes": None}
+    return {"status": "pending_hr_review", "score": None, "notes": None}
