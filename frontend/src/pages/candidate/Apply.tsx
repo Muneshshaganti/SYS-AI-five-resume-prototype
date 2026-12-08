@@ -154,23 +154,23 @@ export default function Apply() {
           <div className="form-grid" style={{marginTop: '10px'}}>
             <div className="field">
               <label>First Name *</label>
-              <input placeholder="Bagya" value={firstName} onChange={e => setFirstName(e.target.value)} required />
+              <input placeholder="First name" value={firstName} onChange={e => setFirstName(e.target.value)} required />
             </div>
             <div className="field">
               <label>Last Name *</label>
-              <input placeholder="Raj" value={lastName} onChange={e => setLastName(e.target.value)} required />
+              <input placeholder="Last name" value={lastName} onChange={e => setLastName(e.target.value)} required />
             </div>
             <div className="field">
               <label>Email Address *</label>
-              <input type="email" placeholder="bagyaraj@gmail.com" value={email} onChange={e => setEmail(e.target.value)} required />
+              <input type="email" placeholder="name@example.com" value={email} onChange={e => setEmail(e.target.value)} required />
             </div>
             <div className="field">
               <label>Phone Number *</label>
-              <input placeholder="9553364613" value={phone} onChange={e => setPhone(e.target.value)} required />
+              <input placeholder="+91 98765 43210" value={phone} onChange={e => setPhone(e.target.value)} required />
             </div>
             <div className="field">
               <label>Current Location *</label>
-              <input placeholder="Hyderabad, India" value={location} onChange={e => setLocation(e.target.value)} required />
+              <input placeholder="City, State, Country" value={location} onChange={e => setLocation(e.target.value)} required />
             </div>
             <div className="field">
               <label>Total Experience</label>
