@@ -37,6 +37,7 @@ class Application(Base):
     identity_verification_consent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     candidate_reported_experience: Mapped[str | None] = mapped_column(String(120), nullable=True)
     receipt_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    receipt_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
