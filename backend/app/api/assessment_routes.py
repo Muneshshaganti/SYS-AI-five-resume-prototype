@@ -69,6 +69,7 @@ def _blueprint_payload(blueprint: AssessmentBlueprint, *, include_keys: bool = T
                 "options": question.options or [],
                 "source": question.source,
                 "version": question.version,
+                "active": question.active,
             }
             if include_keys:
                 item["answer_key"] = question.answer_key
@@ -522,42 +523,87 @@ def generate_questions(
     except Exception:
         raise HTTPException(status_code=502, detail="The configured AI provider did not return valid assessment questions.")
     sections_by_name = {section.name.casefold(): section for section in blueprint.sections}
+    existing_text_by_section = {
+        section.id: {question.question_text.strip().casefold() for question in section.questions if question.active}
+        for section in blueprint.sections
+    }
+    generated_by_section: dict[int, int] = {}
+    valid_candidates = 0
     saved = 0
     for item in generated:
-        section = sections_by_name.get(str(item.get("section_name", "")).casefold())
-        if not section:
+        if not isinstance(item, dict):
             continue
+        section = sections_by_name.get(str(item.get("section_name", "")).casefold())
+        if not section or generated_by_section.get(section.id, 0) >= 5:
+            continue
+        question_text = item.get("question_text")
+        if not isinstance(question_text, str):
+            continue
+        question_text = question_text.strip()
+        if len(question_text) < 8 or len(question_text) > 5000:
+            continue
+        normalized_text = question_text.casefold()
+        if normalized_text in existing_text_by_section[section.id]:
+            continue
+
         qtype = str(item.get("question_type", "SUBJECTIVE")).upper()
         if qtype not in {"MCQ", "SUBJECTIVE", "SCENARIO"}:
             qtype = "SUBJECTIVE"
-        answer_key = item.get("correct_option") if qtype == "MCQ" else None
-        if qtype == "MCQ" and (not item.get("options") or not answer_key or answer_key not in item["options"]):
+        options = item.get("options", []) if qtype == "MCQ" else []
+        if qtype == "MCQ":
+            if (
+                not isinstance(options, list)
+                or len(options) < 2
+                or len(options) > 10
+                or any(not isinstance(option, str) or not option.strip() for option in options)
+                or len({option.strip().casefold() for option in options}) != len(options)
+            ):
+                continue
+            options = [option.strip() for option in options]
+            answer_key = item.get("correct_option")
+            if not isinstance(answer_key, str) or answer_key not in options:
+                continue
+        else:
+            answer_key = None
+
+        try:
+            marks = float(item.get("marks", 5))
+        except (TypeError, ValueError):
             continue
+        if not 0 < marks <= 100:
+            continue
+        difficulty = str(item.get("difficulty", "Medium"))[:30]
+        rubric = item.get("rubric") if isinstance(item.get("rubric"), dict) else None
+        valid_candidates += 1
         question = AssessmentQuestion(
             section_id=section.id,
-            question_text=str(item.get("question_text", "")).strip(),
+            question_text=question_text,
             question_type=qtype,
-            difficulty=str(item.get("difficulty", "Medium")),
-            marks=float(item.get("marks", 5)),
-            options=item.get("options", []) if qtype == "MCQ" else [],
+            difficulty=difficulty,
+            marks=marks,
+            options=options,
             answer_key=answer_key,
-            rubric=item.get("rubric") if qtype != "MCQ" else None,
+            rubric=rubric,
             source="AI_GENERATED",
         )
-        if len(question.question_text) < 8:
-            continue
         db.add(question)
         db.flush()
         db.add(AssessmentQuestionVersion(
             question_id=question.id, version_number=1,
             snapshot=_question_snapshot(question), changed_by=actor.id,
         ))
+        existing_text_by_section[section.id].add(normalized_text)
+        generated_by_section[section.id] = generated_by_section.get(section.id, 0) + 1
         saved += 1
-    if not saved:
+    if not saved and not valid_candidates:
         db.rollback()
-        raise HTTPException(status_code=502, detail="The AI provider returned no valid questions for the configured sections.")
+        raise HTTPException(status_code=502, detail="The AI provider returned no new valid questions for the configured sections.")
     db.commit()
-    return {"status": "generated", "generated_count": saved, "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id))}
+    return {
+        "status": "generated" if saved else "already_up_to_date",
+        "generated_count": saved,
+        "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id)),
+    }
 
 
 @router.put("/questions/{question_id}")
