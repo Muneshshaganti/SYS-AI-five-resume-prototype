@@ -93,12 +93,17 @@ export default function Apply() {
       formData.append('photo', photo);
       formData.append('identity_verification_consent', 'true');
 
-      await api.post('/candidates/applications/submit', formData, {
+      const response = await api.post('/candidates/applications/submit', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
-
+      const receiptToken = response.data?.receipt_token;
+      if (typeof receiptToken !== 'string' || receiptToken.length < 24) {
+        throw new Error('The application was accepted but a secure receipt token was not returned. Contact recruitment support with your application ID.');
+      }
+      sessionStorage.setItem('sysai_application_receipt', receiptToken);
+      sessionStorage.setItem('sysai_application_id', String(response.data.application_id));
       toast.success('Application submitted successfully!');
-      navigate('/candidate-view/submitted');
+      navigate('/candidate-view/submitted?type=application');
     } catch (err: any) {
       console.error("Application submit error:", err);
       toast.error(err?.response?.data?.detail || 'Application submission failed. Please check inputs.');
@@ -149,19 +154,19 @@ export default function Apply() {
           <div className="form-grid" style={{marginTop: '10px'}}>
             <div className="field">
               <label>First Name *</label>
-              <input placeholder="Ananya" value={firstName} onChange={e => setFirstName(e.target.value)} required />
+              <input placeholder="Bagya" value={firstName} onChange={e => setFirstName(e.target.value)} required />
             </div>
             <div className="field">
               <label>Last Name *</label>
-              <input placeholder="Reddy" value={lastName} onChange={e => setLastName(e.target.value)} required />
+              <input placeholder="Raj" value={lastName} onChange={e => setLastName(e.target.value)} required />
             </div>
             <div className="field">
               <label>Email Address *</label>
-              <input type="email" placeholder="ananya@email.com" value={email} onChange={e => setEmail(e.target.value)} required />
+              <input type="email" placeholder="bagyaraj@gmail.com" value={email} onChange={e => setEmail(e.target.value)} required />
             </div>
             <div className="field">
               <label>Phone Number *</label>
-              <input placeholder="+91 98765 43210" value={phone} onChange={e => setPhone(e.target.value)} required />
+              <input placeholder="9553364613" value={phone} onChange={e => setPhone(e.target.value)} required />
             </div>
             <div className="field">
               <label>Current Location *</label>
