@@ -7,7 +7,7 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -244,7 +244,7 @@ def _create_invitation(
     db.add(invitation)
     db.flush()
     base_url = os.getenv("FRONTEND_PUBLIC_URL", "http://127.0.0.1:5173").rstrip("/")
-    invitation_url = f"{base_url}/candidate-view/invitation?token={token}"
+    invitation_url = f"{base_url}/candidate-view/invitation#token={token}"
     deliveries = []
     for channel in channels:
         recipient = application.candidate.email if channel == "EMAIL" else (application.candidate.phone or "")
@@ -271,7 +271,7 @@ def _create_invitation(
     if any(item["status"] == "ACCEPTED" for item in deliveries):
         invitation.status = "SENT"
         invitation.sent_at = _now()
-    return invitation, deliveries
+    return invitation, deliveries, invitation_url
 
 
 def _attempt_questions(blueprint: AssessmentBlueprint) -> list[dict]:
@@ -475,10 +475,10 @@ def issue_invitations(
     created = []
     try:
         for application in applications:
-            invitation, deliveries = _create_invitation(
+            invitation, deliveries, invitation_url = _create_invitation(
                 db, application, blueprint, actor, payload.expires_in_hours, payload.channels,
             )
-            created.append({"invitation_id": invitation.id, "application_id": application.id, "status": invitation.status, "deliveries": deliveries})
+            created.append({"invitation_id": invitation.id, "application_id": application.id, "status": invitation.status, "candidate_invitation_url": invitation_url, "deliveries": deliveries})
         db.commit()
     except HTTPException:
         db.rollback()
@@ -553,6 +553,22 @@ def retry_invitation_delivery(
     return {"status": delivery["status"], "delivery": delivery, "invitation_status": invitation.status}
 
 
+@router.post("/invitations/{invitation_id}/revoke")
+def revoke_invitation(
+    invitation_id: int,
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*HR)),
+):
+    invitation = db.query(AssessmentInvitation).filter(AssessmentInvitation.id == invitation_id).first()
+    if not invitation:
+        raise HTTPException(status_code=404, detail="Invitation not found.")
+    if invitation.status == "SUBMITTED":
+        raise HTTPException(status_code=409, detail="A submitted assessment cannot be revoked.")
+    invitation.status = "REVOKED"
+    db.commit()
+    return {"status": "revoked", "invitation_id": invitation.id}
+
+
 @router.get("/results")
 def list_assessment_results(
     blueprint_id: int | None = Query(default=None, gt=0),
@@ -603,14 +619,21 @@ def review_assessment_result(
     return {"status": "reviewed", "result_id": result.id, "hr_score": result.hr_score, "reviewed_at": result.reviewed_at}
 
 
-@candidate_router.get("/{token}")
-def candidate_invitation_status(token: str, db: Session = Depends(get_db)):
+@candidate_router.get("/invitation")
+def candidate_invitation_status(
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     return _invitation_summary(invitation)
 
 
-@candidate_router.post("/{token}/consent")
-def candidate_consent(token: str, payload: ConsentRequest, db: Session = Depends(get_db)):
+@candidate_router.post("/invitation/consent")
+def candidate_consent(
+    payload: ConsentRequest,
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     if not payload.consent:
         invitation.status = "DECLINED"
@@ -624,8 +647,11 @@ def candidate_consent(token: str, payload: ConsentRequest, db: Session = Depends
     return {"status": "consented", "invitation": _invitation_summary(invitation)}
 
 
-@candidate_router.post("/{token}/start")
-def start_attempt(token: str, db: Session = Depends(get_db)):
+@candidate_router.post("/invitation/start")
+def start_attempt(
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     if not invitation.consented_at or invitation.status not in {"CONSENTED", "IN_PROGRESS"}:
         raise HTTPException(status_code=409, detail="Record assessment consent before starting.")
@@ -647,8 +673,11 @@ def start_attempt(token: str, db: Session = Depends(get_db)):
     return {"attempt_id": attempt.id, "status": attempt.status, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
 
 
-@candidate_router.get("/{token}/questions")
-def get_attempt_questions(token: str, db: Session = Depends(get_db)):
+@candidate_router.get("/invitation/questions")
+def get_attempt_questions(
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     attempt = invitation.attempt
     if not attempt or attempt.status != "IN_PROGRESS":
@@ -657,14 +686,22 @@ def get_attempt_questions(token: str, db: Session = Depends(get_db)):
     return {"attempt_id": attempt.id, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "answers": saved}
 
 
-@candidate_router.put("/{token}/answers")
-def save_answer(token: str, payload: AnswerSaveRequest, db: Session = Depends(get_db)):
+@candidate_router.put("/invitation/answers")
+def save_answer(
+    payload: AnswerSaveRequest,
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     attempt = invitation.attempt
     if not attempt or attempt.status != "IN_PROGRESS":
         raise HTTPException(status_code=409, detail="No active assessment attempt is available.")
     if attempt.expires_at <= _now():
-        raise HTTPException(status_code=410, detail="The assessment time limit has expired.")
+        _submit_attempt(db, invitation, attempt)
+        db.commit()
+        raise HTTPException(status_code=410, detail="The assessment time limit expired. Your saved answers were submitted automatically.")
+    if len(_answer_text(payload.answer)) > 20000:
+        raise HTTPException(status_code=422, detail="Answer is too long. Maximum 20,000 characters.")
     question = (
         db.query(AssessmentQuestion).join(AssessmentSection)
         .filter(AssessmentQuestion.id == payload.question_id, AssessmentSection.blueprint_id == invitation.blueprint_id, AssessmentQuestion.active.is_(True))
@@ -747,8 +784,11 @@ def _submit_attempt(db: Session, invitation: AssessmentInvitation, attempt: Asse
     return result
 
 
-@candidate_router.post("/{token}/submit")
-def submit_attempt(token: str, db: Session = Depends(get_db)):
+@candidate_router.post("/invitation/submit")
+def submit_attempt(
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     attempt = invitation.attempt
     if not attempt:
@@ -757,18 +797,22 @@ def submit_attempt(token: str, db: Session = Depends(get_db)):
         if attempt.result:
             return {"status": "already_submitted", "submitted_at": attempt.submitted_at, "result_status": attempt.result.review_status}
         raise HTTPException(status_code=409, detail="Assessment result is not yet persisted.")
+    expired = attempt.expires_at <= _now()
     result = _submit_attempt(db, invitation, attempt)
     db.commit()
     return {
-        "status": "submitted",
+        "status": "time_expired_submitted" if expired else "submitted",
         "submitted_at": attempt.submitted_at,
         "review_status": result.review_status,
         "score_available": result.percentage is not None,
     }
 
 
-@candidate_router.get("/{token}/result")
-def candidate_result(token: str, db: Session = Depends(get_db)):
+@candidate_router.get("/invitation/result")
+def candidate_result(
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
     invitation = _public_invitation(db, token)
     attempt = invitation.attempt
     if not attempt or attempt.status != "SUBMITTED" or not attempt.result:
