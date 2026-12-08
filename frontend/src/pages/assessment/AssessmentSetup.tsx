@@ -273,6 +273,27 @@ export default function AssessmentSetup() {
     setSavedBlueprints(items);
   };
 
+  const openSavedBlueprint = async (id: string) => {
+    if (!id) {
+      setBlueprint(null);
+      setSections(copyTemplate(selectedLevel));
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const response = await api.get('/assessments/blueprint/' + id);
+      applyBlueprint(response.data);
+      toast.success('Saved assessment loaded.');
+    } catch (requestError: any) {
+      const message = requestError?.response?.data?.detail || 'Saved assessment could not be opened.';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
     api.get('/jobs/')
@@ -586,6 +607,11 @@ export default function AssessmentSetup() {
             }} disabled={!!blueprint || jobsLoading} style={{ ...fieldStyle, width: 220, padding: '7px 9px' }}>
               <option value="">{jobsLoading ? 'Loading job openings…' : 'Demo: Senior Business Analyst'}</option>
               {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title}</option>)}
+            </select>
+            <label htmlFor="assessment-saved-draft" style={{ fontSize: 11, color: '#7b8495', fontWeight: 700 }}>Saved Assessment:</label>
+            <select id="assessment-saved-draft" value={blueprint?.id ? String(blueprint.id) : ''} onChange={(event) => void openSavedBlueprint(event.target.value)} disabled={!selectedJobId || busy} style={{ ...fieldStyle, width: 210, padding: '7px 9px' }}>
+              <option value="">New level-based draft</option>
+              {savedBlueprints.map((item) => <option key={item.id} value={String(item.id)}>{item.title} · {item.status}</option>)}
             </select>
           </div>
         </div>
