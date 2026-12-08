@@ -2,13 +2,14 @@ import csv
 import hashlib
 import logging
 import re
+import secrets
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO, StringIO
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import EmailStr
 from sqlalchemy import func, or_
@@ -19,6 +20,7 @@ from app.core.auth import require_roles
 from app.db.session import get_db
 from app.models.job import Job
 from app.models.recruitment import Application, ApplicationEvent, ATSResult, Candidate
+from app.models.assessment import AssessmentInvitation
 from app.models.user import User
 from app.schemas.recruitment import ApplicationDecisionRequest, BulkDecisionRequest
 from app.services import storage
@@ -272,6 +274,9 @@ def submit_application(
         uploaded_keys.append(photo_key)
         application.resume_s3_key = resume_key
         application.resume_sha256 = resume_hash
+        receipt_token = secrets.token_urlsafe(32)
+        application.receipt_token_hash = hashlib.sha256(receipt_token.encode("utf-8")).hexdigest()
+        application.receipt_token_expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=30)
         application.identity_photo_s3_key = photo_key
         db.add(ApplicationEvent(
             application_id=application.id,
@@ -293,6 +298,7 @@ def submit_application(
             "application_id": application.id,
             "status": application.status,
             "processing_status": application.processing_status,
+            "receipt_token": receipt_token,
         }
     except HTTPException:
         db.rollback()
@@ -319,6 +325,58 @@ def submit_application(
                 logger.warning("Failed to clean up an uncommitted application document.")
         logger.exception("Candidate application upload failed.")
         raise HTTPException(status_code=503, detail="Application submission is temporarily unavailable.") from exc
+
+
+@router.get("/applications/receipt")
+def get_application_receipt(
+    receipt_token: str = Header(..., alias="X-Application-Receipt"),
+    db: Session = Depends(get_db),
+):
+    """Return only the application stages associated with a one-time receipt capability."""
+    if not receipt_token or len(receipt_token) < 24 or len(receipt_token) > 256:
+        raise HTTPException(status_code=404, detail="Application receipt not found.")
+    token_hash = hashlib.sha256(receipt_token.encode("utf-8")).hexdigest()
+    application = (
+        db.query(Application)
+        .filter(Application.receipt_token_hash == token_hash)
+        .first()
+    )
+    if (
+        not application
+        or application.receipt_token_expires_at is None
+        or application.receipt_token_expires_at <= datetime.now(timezone.utc).replace(tzinfo=None)
+    ):
+        raise HTTPException(status_code=404, detail="Application receipt not found or expired.")
+    candidate = db.query(Candidate).filter(Candidate.id == application.candidate_id).first()
+    job = db.query(Job).filter(Job.id == application.job_id).first()
+    latest_ats = _latest_result(db, application.id)
+    invitation = (
+        db.query(AssessmentInvitation)
+        .filter(AssessmentInvitation.application_id == application.id)
+        .order_by(AssessmentInvitation.created_at.desc(), AssessmentInvitation.id.desc())
+        .first()
+    )
+    attempt = None
+    assessment_result_status = None
+    if invitation:
+        from app.models.assessment import AssessmentAttempt
+        attempt = db.query(AssessmentAttempt).filter(AssessmentAttempt.invitation_id == invitation.id).first()
+        if attempt and attempt.result:
+            assessment_result_status = attempt.result.review_status
+    return {
+        "application_id": application.id,
+        "candidate_name": candidate.full_name if candidate else None,
+        "job_title": job.title if job else None,
+        "application_status": application.status,
+        "application_submitted_at": application.created_at,
+        "ats_processing_status": application.processing_status,
+        "ats_screening_status": latest_ats.screening_status if latest_ats else None,
+        "assessment_invitation_status": invitation.status if invitation else "NOT_ISSUED",
+        "assessment_expires_at": invitation.expires_at if invitation else None,
+        "exam_attempt_status": attempt.status if attempt else "NOT_STARTED",
+        "exam_submitted_at": attempt.submitted_at if attempt else None,
+        "assessment_result_status": assessment_result_status,
+    }
 
 
 @router.get("/applications")

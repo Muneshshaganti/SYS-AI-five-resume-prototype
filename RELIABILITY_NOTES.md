@@ -66,5 +66,15 @@ Configure the Lambda handler as `lambda_function.lambda_handler` and use a Pytho
 
 - Scanned/image-only PDFs are not OCR-processed; processing fails without assigning a score.
 - The FastAPI service must be privately reachable from Lambda over HTTPS. A database outage or unavailable network prevents PostgreSQL synchronization and leaves the SQS message retryable.
-- Assessment, interview, and proctoring records remain unavailable until their modules persist data and expose reporting APIs.
+## Assessment workflow status in this branch
+
+The assessment module now persists blueprints, sections, questions and question-version snapshots, invitations, attempts, answers, assessment results, and notification-delivery records in PostgreSQL through Alembic migrations. HR endpoints manage draft blueprints, generation/manual questions, publishing, invitations, retries/revocation and manual review. Candidate invitation, consent, attempt, autosave, submission and result endpoints are token-protected.
+
+- Objective MCQ items are graded in the API. Subjective, scenario, situational, debugging and coding responses require HR review; candidate code is stored as text and is never executed by the API server.
+- SMTP and Meta WhatsApp adapters return `NOT_CONFIGURED` when required credentials are missing. `ACCEPTED` means the provider accepted the request, not that the candidate received it. Provider webhook delivery confirmations are not implemented.
+- Candidate application receipt capabilities are returned once to the applicant, stored as hashes, and expire after 30 days. Assessment invitation tokens are stored as hashes and are carried in URL fragments before being transferred to the candidate API header.
+- This branch has not verified an actual SMTP/WhatsApp account, a live Gemini assessment-generation call, provider delivery webhooks, concurrent multi-worker load, or a full browser candidate session. Apply migrations and run the documented test suite in the isolated development environment before accepting the workflow.
+- Proctoring, webcam identity matching, screen recording, and code execution remain `NOT_CONFIGURED`; the UI must not represent them as active.
+
+
 - Validate IAM, existing table schemas, API routing/networking, secret configuration, SQS visibility/redrive settings, and one controlled end-to-end test before production rollout. This checklist does not indicate deployed AWS resources have been verified.
