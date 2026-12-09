@@ -119,7 +119,10 @@ From `backend` with `.venv` active:
 alembic history
 alembic heads
 alembic current
+python scripts/assessment_migration_preflight.py
 ```
+
+The preflight is read-only. It checks the exact starting revision, presence of the nine assessment tables, required ORM columns (including known legacy aliases), table row counts, and required non-null values. **Stop if it reports BLOCKED.** A passed preflight is still not a replacement for a verified backup or a migration run on a staging copy.
 
 Expected repository head: `f4a6c9d21b70`.
 
