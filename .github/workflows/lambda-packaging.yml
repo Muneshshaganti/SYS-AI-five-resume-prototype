@@ -1,0 +1,84 @@
+name: Lambda Packaging
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "lambda_function.py"
+      - "ats_scoring_core.py"
+      - "backend/app/schemas/ats.py"
+      - "backend/app/services/ats_scoring.py"
+      - "backend/jd_versioning.py"
+      - "backend/requirements_s3.txt"
+      - "scripts/package_lambda.sh"
+      - ".github/workflows/lambda-packaging.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  lambda-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Lambda Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Build x86_64 Lambda package
+        env:
+          LAMBDA_PYTHON_VERSION: "3.14"
+          LAMBDA_ARCH: "x86_64"
+        run: |
+          set -euo pipefail
+          bash -n scripts/package_lambda.sh
+          bash scripts/package_lambda.sh | tee "$RUNNER_TEMP/lambda-package.log"
+
+          ZIP_PATH="$(sed -n 's/^ZIP_PATH=//p' "$RUNNER_TEMP/lambda-package.log" | tail -n 1)"
+          test -f "$ZIP_PATH"
+          unzip -tq "$ZIP_PATH"
+
+          PACKAGE_DIR="$RUNNER_TEMP/lambda-package"
+          mkdir -p "$PACKAGE_DIR"
+          unzip -q "$ZIP_PATH" -d "$PACKAGE_DIR"
+
+          python - "$PACKAGE_DIR" <<'PY'
+          import os
+          import sys
+          import zipfile
+
+          package_dir = sys.argv[1]
+          required = [
+              "lambda_function.py",
+              "ats_scoring_core.py",
+              "jd_versioning.py",
+              "app/schemas/ats.py",
+              "app/services/ats_scoring.py",
+          ]
+          missing = [path for path in required if not os.path.isfile(os.path.join(package_dir, path))]
+          if missing:
+              raise SystemExit("Lambda package is missing: " + ", ".join(missing))
+
+          total = 0
+          for root, _dirs, files in os.walk(package_dir):
+              for name in files:
+                  total += os.path.getsize(os.path.join(root, name))
+          if total > 250 * 1024 * 1024:
+              raise SystemExit(f"Unzipped package exceeds Lambda 250 MiB limit: {total} bytes")
+
+          sys.path.insert(0, package_dir)
+          os.environ.setdefault("AWS_REGION", "ap-south-1")
+          os.environ.setdefault("AWS_DEFAULT_REGION", "ap-south-1")
+          os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")
+          import lambda_function
+
+          assert lambda_function.SCORING_VERSION == "2.1.0"
+          schema = lambda_function._result_schema()
+          evidence = schema["properties"]["candidate_evidence"]["properties"]
+          assert "positions" in evidence["experience"]["properties"]
+          assert "records" in evidence["education"]["properties"]
+          print(f"Lambda package import smoke test passed; uncompressed size={total} bytes")
+          PY
