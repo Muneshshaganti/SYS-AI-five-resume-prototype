@@ -231,6 +231,23 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved["jd_version_number"], 1)
         self.assertEqual(len(saved["fingerprint"]), 64)
 
+    def test_latest_approved_jd_preview_returns_only_approved_version(self):
+        preview = {
+            "role": self.JD_ROLE,
+            "version_number": "4",
+            "status": "approved",
+            "approved_at": "2026-12-09T12:00:00+00:00",
+            "content": "Java Developer role requiring Python experience",
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value=preview):
+            response = self.client.get(
+                f"/api/v1/jds/{self.JD_ROLE}/latest-approved",
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["version_number"], "4")
+        self.assertEqual(response.json()["content"], preview["content"])
+
     def test_remote_ats_configuration_discards_location_requirements(self):
         job_id = self.add_job(ats_config=None)
         payload = {
