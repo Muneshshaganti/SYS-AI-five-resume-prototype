@@ -12,6 +12,41 @@ type EvidenceQuote = {
   section?: string | null;
 };
 
+type ExtractedExperiencePosition = {
+  role_title: string;
+  company?: string | null;
+  start_date?: string | null;
+  end_date?: string | null;
+  summary?: string;
+  evidence?: EvidenceQuote[];
+};
+
+type ExtractedEducationRecord = {
+  qualification: string;
+  field_of_study?: string | null;
+  institution?: string | null;
+  graduation_year?: number | null;
+  evidence?: EvidenceQuote[];
+};
+
+type CandidateEvidence = {
+  skills: Array<{ name: string; evidence: EvidenceQuote[] }> | null;
+  experience: {
+    years: number | null;
+    evidence: EvidenceQuote[];
+    positions: ExtractedExperiencePosition[];
+  } | null;
+  education: {
+    qualification: string;
+    field_of_study?: string | null;
+    evidence: EvidenceQuote[];
+    records: ExtractedEducationRecord[];
+  } | null;
+  projects: Array<{ title: string; summary: string; evidence: EvidenceQuote[] }> | null;
+  certifications: Array<{ name: string; evidence: EvidenceQuote[] }> | null;
+  location: { location: string; evidence: EvidenceQuote[] } | null;
+};
+
 type CategoryScore = {
   score: number | null;
   weight: number;
@@ -30,6 +65,7 @@ type ATSResult = {
   matched_skills: string[];
   missing_skills: string[];
   evidence: Record<string, unknown>;
+  candidate_evidence?: CandidateEvidence | null;
   explanation: string;
   scoring_version: string;
   config_version: number;
@@ -90,9 +126,24 @@ const formatStatus = (value?: string | null) =>
   (value || 'Not available').replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (part) => part.toUpperCase());
 
 const scoreText = (score?: number | null, status?: string | null) => {
+  if (status === 'NOT_APPLICABLE') return 'Not scored';
   if (status === 'MANUAL_REVIEW' || status === 'INVALID_EVIDENCE') return 'Manual Review';
   return score === null || score === undefined ? 'Pending' : score.toFixed(1) + ' / 100';
 };
+
+function EvidenceQuotes({ quotes }: { quotes?: EvidenceQuote[] }) {
+  if (!quotes?.length) return <p className="text-xs text-slate mt-4">No source excerpt recorded.</p>;
+  return (
+    <ul className="list-disc pl-20 mt-6 space-y-4">
+      {quotes.map((quote, index) => (
+        <li key={index} className="text-xs text-slate">
+          <q>{quote.text}</q>
+          <span> — {quote.source || 'Resume'}{quote.page ? ', page ' + quote.page : ''}{quote.section ? ', ' + quote.section : ''}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const dateText = (value?: string) =>
   value ? new Date(value).toLocaleString('en-IN') : 'Not available';
@@ -290,6 +341,133 @@ export default function CandidateDetail() {
               <div className="card card-pad"><div className="text-xs text-slate">Configuration version</div><div className="text-sm font-semibold">{result.config_version}</div></div>
               {result.applicable_weight_pct != null && <div className="card card-pad"><div className="text-xs text-slate">Applicable weight</div><div className="text-sm font-semibold">{result.applicable_weight_pct.toFixed(1)}%</div></div>}
             </div>
+
+            {result.candidate_evidence && (
+              <section className="card card-pad mb-16">
+                <div className="section-title">Gemini-extracted resume profile</div>
+                <p className="text-xs text-slate mb-12">
+                  Structured information extracted from the resume. Each available item includes source excerpts for HR verification. Categories with 0% scoring weight are still extracted and displayed.
+                </p>
+                <div className="grid-2 gap-12">
+                  <div className="border rounded-lg p-12">
+                    <b>Technical skills</b>
+                    {result.candidate_evidence.skills === null ? (
+                      <p className="text-sm text-slate mt-6">Skills could not be extracted from this resume.</p>
+                    ) : result.candidate_evidence.skills.length ? (
+                      <ul className="mt-6 space-y-8">
+                        {result.candidate_evidence.skills.map((item, index) => (
+                          <li key={index}>
+                            <span className="badge badge-gray">{item.name}</span>
+                            <EvidenceQuotes quotes={item.evidence} />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-sm text-slate mt-6">No technical skills were found.</p>}
+                  </div>
+
+                  <div className="border rounded-lg p-12">
+                    <b>Relevant experience</b>
+                    {!result.candidate_evidence.experience ? (
+                      <p className="text-sm text-slate mt-6">Experience details could not be extracted.</p>
+                    ) : (
+                      <>
+                        <p className="text-sm mt-6">
+                          Total experience stated: <b>{result.candidate_evidence.experience.years == null ? 'Not explicitly stated' : result.candidate_evidence.experience.years + ' years'}</b>
+                        </p>
+                        <EvidenceQuotes quotes={result.candidate_evidence.experience.evidence} />
+                        {result.candidate_evidence.experience.positions.length ? (
+                          <div className="mt-10 space-y-8">
+                            {result.candidate_evidence.experience.positions.map((position, index) => (
+                              <div key={index} className="border-t pt-8">
+                                <b className="text-sm">{position.role_title}</b>
+                                {position.company && <span className="text-sm"> · {position.company}</span>}
+                                <p className="text-xs text-slate mt-4">
+                                  {[position.start_date, position.end_date].filter(Boolean).join(' – ') || 'Dates not stated'}
+                                </p>
+                                {position.summary && <p className="text-sm mt-4">{position.summary}</p>}
+                                <EvidenceQuotes quotes={position.evidence} />
+                              </div>
+                            ))}
+                          </div>
+                        ) : <p className="text-xs text-slate mt-6">No individual employment entries were identified.</p>}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="border rounded-lg p-12">
+                    <b>Education</b>
+                    {!result.candidate_evidence.education ? (
+                      <p className="text-sm text-slate mt-6">Education details could not be extracted.</p>
+                    ) : (
+                      <>
+                        <p className="text-sm mt-6">
+                          {result.candidate_evidence.education.qualification}
+                          {result.candidate_evidence.education.field_of_study ? ' · ' + result.candidate_evidence.education.field_of_study : ''}
+                        </p>
+                        <EvidenceQuotes quotes={result.candidate_evidence.education.evidence} />
+                        {result.candidate_evidence.education.records.length ? (
+                          <div className="mt-10 space-y-8">
+                            {result.candidate_evidence.education.records.map((record, index) => (
+                              <div key={index} className="border-t pt-8">
+                                <b className="text-sm">{record.qualification}</b>
+                                {record.field_of_study && <span className="text-sm"> · {record.field_of_study}</span>}
+                                <p className="text-xs text-slate mt-4">
+                                  {[record.institution, record.graduation_year].filter(Boolean).join(' · ') || 'Institution/year not stated'}
+                                </p>
+                                <EvidenceQuotes quotes={record.evidence} />
+                              </div>
+                            ))}
+                          </div>
+                        ) : <p className="text-xs text-slate mt-6">No additional education records were identified.</p>}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="border rounded-lg p-12">
+                    <b>Projects</b>
+                    {result.candidate_evidence.projects === null ? (
+                      <p className="text-sm text-slate mt-6">Project details could not be extracted.</p>
+                    ) : result.candidate_evidence.projects.length ? (
+                      <div className="mt-6 space-y-8">
+                        {result.candidate_evidence.projects.map((project, index) => (
+                          <div key={index}>
+                            <b className="text-sm">{project.title}</b>
+                            {project.summary && <p className="text-sm mt-4">{project.summary}</p>}
+                            <EvidenceQuotes quotes={project.evidence} />
+                          </div>
+                        ))}
+                      </div>
+                    ) : <p className="text-sm text-slate mt-6">No projects were found.</p>}
+                  </div>
+
+                  <div className="border rounded-lg p-12">
+                    <b>Certifications</b>
+                    {result.candidate_evidence.certifications === null ? (
+                      <p className="text-sm text-slate mt-6">Certification details could not be extracted.</p>
+                    ) : result.candidate_evidence.certifications.length ? (
+                      <ul className="mt-6 space-y-8">
+                        {result.candidate_evidence.certifications.map((item, index) => (
+                          <li key={index}>
+                            <b className="text-sm">{item.name}</b>
+                            <EvidenceQuotes quotes={item.evidence} />
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="text-sm text-slate mt-6">No earned certifications were found.</p>}
+                  </div>
+
+                  <div className="border rounded-lg p-12">
+                    <b>Location</b>
+                    {result.candidate_evidence.location ? (
+                      <>
+                        <p className="text-sm mt-6">{result.candidate_evidence.location.location}</p>
+                        <EvidenceQuotes quotes={result.candidate_evidence.location.evidence} />
+                      </>
+                    ) : <p className="text-sm text-slate mt-6">No explicit candidate location was extracted.</p>}
+                  </div>
+                </div>
+              </section>
+            )}
 
             <div className="space-y-12">
               {CATEGORIES.map(({ key, label }) => {
