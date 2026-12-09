@@ -8,7 +8,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence
 
 
-SCORING_VERSION = "2.0.0"
+SCORING_VERSION = "2.1.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -200,8 +200,16 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
     target, item = criteria.minimum_experience_years, evidence.experience
     if target is None:
         return _empty_category(weight, "NOT_APPLICABLE", "No minimum experience requirement is configured.")
-    if item is None or not _has_evidence(item.evidence):
+    if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Experience evidence is not available.")
+    if item.years is None:
+        return _empty_category(
+            weight,
+            "PENDING_EVIDENCE",
+            "Employment history was extracted, but the resume does not state a verifiable total-years figure for deterministic scoring.",
+        )
+    if not _has_evidence(item.evidence):
+        return _empty_category(weight, "PENDING_EVIDENCE", "A total-years figure was extracted but no supporting resume excerpt was supplied.")
     numeric_evidence = False
     for quote in item.evidence:
         numbers = re.findall(r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b", quote.text, flags=re.IGNORECASE)
@@ -351,11 +359,24 @@ def calculate_ats_score(
         "certifications": certs,
         "location": _score_location(criteria, evidence, weights.location),
     }
+    # Gemini still extracts all six categories. A zero-weight category is
+    # deliberately inactive for scoring and must not create a false pending
+    # or manual-review outcome. Its extracted data remains in CandidateEvidence.
+    for name, category in list(categories.items()):
+        if category["weight"] == 0:
+            categories[name] = _empty_category(
+                0,
+                "NOT_APPLICABLE",
+                "This category is disabled at 0% weight. Resume extraction is retained, but it does not affect screening.",
+            )
+
     invalid_names = set(invalid_categories or ())
     unknown_invalid_names = invalid_names.difference(categories)
     if unknown_invalid_names:
         raise ValueError("Invalid evidence category names: " + ", ".join(sorted(unknown_invalid_names)))
     for name in invalid_names:
+        if categories[name]["weight"] == 0:
+            continue
         categories[name] = _empty_category(
             categories[name]["weight"],
             "INVALID_EVIDENCE",

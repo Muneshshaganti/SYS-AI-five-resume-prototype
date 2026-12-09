@@ -70,7 +70,12 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
         if value is None:
             continue
         items = value if isinstance(value, list) else [value]
-        quotes = [quote for item in items for quote in item.evidence]
+        quotes = []
+        for item in items:
+            quotes.extend(item.evidence)
+            for nested_name in ("positions", "records"):
+                for nested_item in getattr(item, nested_name, []) or []:
+                    quotes.extend(nested_item.evidence)
         if any(re.sub(r"\s+", " ", quote.text).strip().casefold() not in source for quote in quotes):
             invalid_categories.append(category)
 

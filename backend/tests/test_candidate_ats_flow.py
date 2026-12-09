@@ -29,7 +29,7 @@ from app.models.job import Job
 from app.models.recruitment import Application, ApplicationEvent, ATSResult, Candidate
 from app.models.user import Role, User
 from app.schemas.ats import ATSJobCriteria, ATSWeights, ATSThresholds, SkillRequirement
-from app.services.ats_scoring import build_result_identity, configuration_fingerprint
+from app.services.ats_scoring import SCORING_VERSION, build_result_identity, configuration_fingerprint
 from app.core.security import hash_password
 from jd_versioning import calculate_content_hash
 
@@ -319,39 +319,118 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertIsNone(response.json()["criteria"]["location"])
         self.assertEqual(response.json()["criteria"]["allowed_locations"], [])
 
-    def test_internal_result_sync_is_authenticated_idempotent_and_updates_history(self):
-        job_id = self.add_job()
+    def test_internal_result_sync_persists_all_gemini_evidence_with_zero_weight_categories(self):
+        jd_text = self.JD_TEXT + " Work location: Hyderabad."
+        jd_hash = calculate_content_hash(jd_text)
+        config = self.approved_config()
+        config["weights"] = {
+            "skills": 90, "experience": 0, "education": 0,
+            "projects": 0, "certifications": 0, "location": 10,
+        }
+        config["criteria"] = ATSJobCriteria(
+            jd_role=self.JD_ROLE,
+            required_skills=[SkillRequirement(name="Python")],
+            minimum_experience_years=2,
+            minimum_education_level="B.Tech",
+            relevant_education_fields=["Computer Science"],
+            project_keywords=["RAG"],
+            required_certifications=["AWS Certified Developer"],
+            location="Hyderabad",
+            allowed_locations=["Hyderabad"],
+        ).model_dump()
+        config["jd_content_sha256"] = jd_hash
+        config["fingerprint"] = configuration_fingerprint(config)
+        job_id = self.add_job(ats_config=config)
         candidate_id, application_id = self.add_application(job_id)
+
         context_path = f"/api/v1/internal/ats/applications/{application_id}/context"
         with patch("jd_routes.get_approved_jd_version", return_value={
-            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH, "status": "approved",
+            "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
         }):
             unauthorized = self.client.get(context_path)
             self.assertEqual(unauthorized.status_code, 401)
             context = self.client.get(context_path, headers=self.signed_headers("GET", context_path))
         self.assertEqual(context.status_code, 200, context.text)
         self.assertEqual(context.json()["application_id"], application_id)
+        self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
 
-        config = self.approved_config()
         result_identity = build_result_identity(
             application_id=application_id, resume_fingerprint="a" * 64,
-            jd_role=self.JD_ROLE, jd_version_number=1, jd_content_sha256=self.JD_HASH,
-            scoring_version="2.0.0", config_version=1, config_fingerprint=config["fingerprint"],
+            jd_role=self.JD_ROLE, jd_version_number=1, jd_content_sha256=jd_hash,
+            scoring_version=SCORING_VERSION, config_version=1, config_fingerprint=config["fingerprint"],
         )
         category_scores = {
-            "skills": {"score": 100, "weight": 35, "weighted_points": 35, "evidence_status": "SCORED", "explanation": "Python is supported.", "evidence": [{"source": "Resume", "text": "Python", "page": None, "section": None}]},
+            "skills": {
+                "score": 100, "weight": 90, "weighted_points": 90,
+                "evidence_status": "SCORED", "explanation": "Python is supported.",
+                "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+            },
+            "location": {
+                "score": 100, "weight": 10, "weighted_points": 10,
+                "evidence_status": "SCORED", "explanation": "Hyderabad matches the approved location.",
+                "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
+            },
         }
-        for name, weight in (("experience", 20), ("education", 15), ("projects", 10), ("certifications", 10), ("location", 10)):
-            category_scores[name] = {"score": None, "weight": weight, "weighted_points": None, "evidence_status": "NOT_APPLICABLE", "explanation": "No criterion applies.", "evidence": []}
+        for name in ("experience", "education", "projects", "certifications"):
+            category_scores[name] = {
+                "score": None, "weight": 0, "weighted_points": None,
+                "evidence_status": "NOT_APPLICABLE",
+                "explanation": "Category is intentionally disabled at 0% weight; extraction remains available.",
+                "evidence": [],
+            }
+        candidate_evidence = {
+            "skills": [{
+                "name": "Python",
+                "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+            }],
+            "experience": {
+                "years": 3,
+                "evidence": [{"source": "Resume", "text": "3 years of software experience", "page": None, "section": "Summary"}],
+                "positions": [{
+                    "role_title": "Python Developer",
+                    "company": "Example Systems",
+                    "start_date": "2021",
+                    "end_date": "2024",
+                    "summary": "Built Python API services.",
+                    "evidence": [{"source": "Resume", "text": "Python Developer at Example Systems, 2021 to 2024", "page": None, "section": "Experience"}],
+                }],
+            },
+            "education": {
+                "qualification": "B.Tech",
+                "field_of_study": "Computer Science",
+                "evidence": [{"source": "Resume", "text": "B.Tech in Computer Science", "page": None, "section": "Education"}],
+                "records": [{
+                    "qualification": "B.Tech",
+                    "field_of_study": "Computer Science",
+                    "institution": "Example University",
+                    "graduation_year": 2021,
+                    "evidence": [{"source": "Resume", "text": "B.Tech in Computer Science from Example University, 2021", "page": None, "section": "Education"}],
+                }],
+            },
+            "projects": [{
+                "title": "RAG Recruitment Portal",
+                "summary": "Built a retrieval-augmented recruitment portal.",
+                "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
+            }],
+            "certifications": [{
+                "name": "AWS Certified Developer",
+                "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
+            }],
+            "location": {
+                "location": "Hyderabad",
+                "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
+            },
+        }
         result = {
             "result_identity": result_identity, "application_id": application_id, "candidate_id": candidate_id,
-            "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": "2.0.0",
+            "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
             "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
-            "jd_version_number": 1, "jd_content_sha256": self.JD_HASH, "overall_score": 100,
-            "screening_status": "STRONG_MATCH", "coverage_weight_pct": 100, "applicable_weight_pct": 35,
+            "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
+            "screening_status": "STRONG_MATCH", "coverage_weight_pct": 100, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
+            "candidate_evidence": candidate_evidence,
             "explanation": "Deterministic score. Human review is required.",
-            "evidence_based_reasoning": "The cited resume excerpt supports the configured Python requirement.",
+            "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
             "recommendation": "Strong match; HR review required",
             "human_review_required": True, "result_s3_key": f"screening-results/{result_identity}.json",
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -359,7 +438,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         body = json.dumps(result, sort_keys=True, separators=(",", ":")).encode("utf-8")
         headers = {**self.signed_headers("POST", "/api/v1/internal/ats/results", body), "Content-Type": "application/json"}
         with patch("jd_routes.get_approved_jd_version", return_value={
-            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH, "status": "approved",
+            "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
         }):
             response = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
             duplicate = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
@@ -373,7 +452,17 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(application.processing_status, "COMPLETED")
+            self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
+            self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
+            self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
             self.assertEqual(len(events), 1)
+
+        candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
+        self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
+        candidate_payload = candidate_response.json()
+        saved_profile = candidate_payload["applications"][0]["ats_score"]["candidate_evidence"]
+        self.assertEqual(saved_profile["location"]["location"], "Hyderabad")
+        self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
 
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()
