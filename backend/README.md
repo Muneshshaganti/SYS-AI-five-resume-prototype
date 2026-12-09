@@ -30,6 +30,17 @@ Alembic migrations are not applied automatically at startup. Before applying one
 
 The API login endpoint uses OAuth2 form fields: `username` contains the account email and `password` contains the password. Provisioned account credentials are required; the frontend no longer offers a demo-token login.
 
+## Automated tests
+
+Run the backend unit tests from this directory with either command:
+
+```bash
+python -m unittest discover -s tests -v
+python -m pytest -q
+```
+
+Pytest is configured to collect only `backend/tests/`. The root-level `test_*.py` files are manual database or AWS/Gemini scripts and are not part of the automated unit-test suite. Run those scripts deliberately and only when their required local services and credentials are configured.
+
 ## Architecture
 
 - Local Mac: Python script, PDF text extraction, reports
