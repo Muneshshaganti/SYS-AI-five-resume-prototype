@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.schemas.ats import (
+    ATSConfigUpdate,
     ATSJobCriteria,
     ATSWeights,
     ATSThresholds,
@@ -162,6 +163,27 @@ class DeterministicATSScoringTests(unittest.TestCase):
         validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience")
         with self.assertRaisesRegex(ValueError, "not present"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
+
+    def test_remote_location_is_not_required_in_approved_jd(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Python")],
+            location="Hyderabad",
+            allowed_locations=["Hyderabad"],
+            remote_allowed=True,
+        )
+        validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience")
+
+    def test_configured_criteria_cannot_have_zero_scoring_weight(self):
+        with self.assertRaisesRegex(ValidationError, "0% scoring weight"):
+            ATSConfigUpdate(
+                weights=ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10),
+                criteria=ATSJobCriteria(
+                    jd_role="java_developer_intern",
+                    required_skills=[SkillRequirement(name="Python")],
+                    minimum_education_level="Bachelor",
+                ),
+            )
 
     def test_result_identity_changes_when_scoring_inputs_change(self):
         config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
