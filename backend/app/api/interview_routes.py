@@ -29,6 +29,7 @@ def _serialize(item: Interview) -> dict:
     job = application.job if application else None
     interviewer = item.interviewer
     creator = item.creator
+    submitter = item.scorecard_submitter
     return {
         "id": item.id,
         "application_id": item.application_id,
@@ -48,6 +49,9 @@ def _serialize(item: Interview) -> dict:
         "recommendation": item.recommendation,
         "strengths": item.strengths or [],
         "scorecard_notes": item.scorecard_notes,
+        "scorecard_submitted_by": item.scorecard_submitted_by,
+        "scorecard_submitted_by_name": submitter.full_name if submitter else None,
+        "scorecard_submitted_at": item.scorecard_submitted_at,
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
@@ -61,6 +65,7 @@ def _load(db: Session, interview_id: int) -> Interview:
             joinedload(Interview.application).joinedload(Application.job),
             joinedload(Interview.interviewer),
             joinedload(Interview.creator),
+            joinedload(Interview.scorecard_submitter),
         )
         .filter(Interview.id == interview_id)
         .first()
@@ -111,6 +116,7 @@ def list_interviews(
             joinedload(Interview.application).joinedload(Application.job),
             joinedload(Interview.interviewer),
             joinedload(Interview.creator),
+            joinedload(Interview.scorecard_submitter),
         )
     )
     if application_id is not None:
@@ -220,8 +226,10 @@ def save_scorecard(
     item.recommendation = payload.recommendation
     item.strengths = payload.strengths
     item.scorecard_notes = payload.notes.strip()
+    item.scorecard_submitted_by = actor.id
+    item.scorecard_submitted_at = datetime.now(timezone.utc)
     item.status = "COMPLETED"
     item.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(item)
-    return {"status": "saved", "submitted_by": actor.id, "interview": _serialize(_load(db, item.id))}
+    return {"status": "saved", "interview": _serialize(_load(db, item.id))}
