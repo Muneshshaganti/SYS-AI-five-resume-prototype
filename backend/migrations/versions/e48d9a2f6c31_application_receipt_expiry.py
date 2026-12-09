@@ -16,11 +16,15 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "applications",
-        sa.Column("receipt_token_expires_at", sa.DateTime(), nullable=True),
-    )
+    inspector = sa.inspect(op.get_bind())
+    if inspector.has_table("applications"):
+        columns = {item["name"] for item in inspector.get_columns("applications")}
+        if "receipt_token_expires_at" not in columns:
+            op.add_column(
+                "applications",
+                sa.Column("receipt_token_expires_at", sa.DateTime(), nullable=True),
+            )
 
 
 def downgrade() -> None:
-    op.drop_column("applications", "receipt_token_expires_at")
+    raise RuntimeError("Receipt capability migration is forward-only; retain receipt history.")
