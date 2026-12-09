@@ -134,18 +134,15 @@ export default function ATSConfig() {
     setJdLoading(true);
     setApprovedJD(null);
     setJdLoadError('');
-    api.get('/jds/' + encodeURIComponent(jdRole))
+    api.get('/jds/' + encodeURIComponent(jdRole) + '/latest-approved')
       .then((response) => {
         if (!active) return;
-        const versions = Array.isArray(response.data?.versions) ? response.data.versions : [];
-        const approved = versions
-          .filter((item: any) => item?.status === 'approved' && typeof item?.content === 'string' && item.content.trim())
-          .sort((a: any, b: any) => Number(b.version_number) - Number(a.version_number));
-        if (approved.length === 0) {
+        const jd = response.data;
+        if (jd?.status !== 'approved' || typeof jd?.content !== 'string' || !jd.content.trim()) {
           setJdLoadError('No approved JD version with content exists for this role. Create and approve a JD before saving ATS configuration.');
           setApprovedJD(null);
         } else {
-          setApprovedJD(approved[0]);
+          setApprovedJD(jd);
         }
       })
       .catch((error) => {
