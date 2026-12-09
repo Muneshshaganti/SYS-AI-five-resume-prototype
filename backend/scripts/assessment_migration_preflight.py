@@ -200,7 +200,17 @@ def main() -> int:
                     "notification_deliveries": ("recipient",),
                 }
                 for table, columns in required_non_null.items():
+                    actual = {
+                        column_info["name"]
+                        for column_info in inspector.get_columns(table)
+                    }
                     for column in columns:
+                        if column not in actual:
+                            print(
+                                f"NULL check deferred: {table}.{column} will be added "
+                                "and backfilled by the migration."
+                            )
+                            continue
                         null_count = connection.execute(
                             text(
                                 f'SELECT COUNT(*) FROM "{table}" '
