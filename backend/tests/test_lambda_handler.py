@@ -94,15 +94,27 @@ class TestLambdaHandler(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
             lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
 
-    def test_active_processing_path_extracts_evidence_then_scores_in_python(self):
+    def test_active_processing_path_extracts_all_six_categories_and_scores_active_weights(self):
         import hashlib
-        from app.schemas.ats import ATSJobCriteria, ATSWeights, ATSThresholds, SkillRequirement
+        from app.schemas.ats import (
+            ATSJobCriteria, ATSWeights, ATSThresholds, SkillRequirement,
+            ExperienceEvidence, EducationEvidence, ProjectEvidence,
+            CertificationEvidence, LocationEvidence,
+        )
         from app.services.ats_scoring import configuration_fingerprint
         from jd_versioning import calculate_content_hash
 
         resume_bytes = b"test resume bytes"
-        resume_text = "Built Python APIs for the customer platform"
-        jd_text = "Java Developer role. Required skill: Python."
+        resume_text = (
+            "Built Python APIs for the customer platform. "
+            "3 years of software experience. "
+            "Python Developer at Acme Systems, 2021 to 2024. "
+            "B.Tech in Computer Science from Example University, 2021. "
+            "Built a RAG Recruitment Portal. "
+            "AWS Certified Developer. "
+            "Based in Hyderabad."
+        )
+        jd_text = "Java Developer role. Required skill: Python. Work location: Hyderabad."
         jd = {
             "role": "java_developer_intern",
             "version_number": 1,
@@ -111,11 +123,21 @@ class TestLambdaHandler(unittest.TestCase):
         }
         config = {
             "version": 1,
-            "weights": ATSWeights().model_dump(),
-            "thresholds": ATSThresholds().model_dump(),
+            "weights": ATSWeights(
+                skills=90, experience=0, education=0, projects=0,
+                certifications=0, location=10,
+            ).model_dump(),
+            "thresholds": ATSThresholds(minimum_evidence_coverage=80).model_dump(),
             "criteria": ATSJobCriteria(
                 jd_role="java_developer_intern",
-                required_skills=[SkillRequirement(name="Python")],
+                required_skills=[SkillRequirement(name="Python", importance=5)],
+                minimum_experience_years=2,
+                minimum_education_level="B.Tech",
+                relevant_education_fields=["Computer Science"],
+                project_keywords=["RAG"],
+                required_certifications=["AWS Certified Developer"],
+                location="Hyderabad",
+                allowed_locations=["Hyderabad"],
             ).model_dump(),
         }
         config["fingerprint"] = configuration_fingerprint(config)
@@ -131,16 +153,79 @@ class TestLambdaHandler(unittest.TestCase):
         }
         extraction = {
             "candidate_evidence": {
-                "skills": [{"name": "Python", "evidence": [{"source": "Resume", "text": resume_text, "page": None, "section": None}]}],
-                "experience": None,
-                "education": None,
-                "projects": [],
-                "certifications": [],
-                "location": None,
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs for the customer platform.",
+                        "page": None, "section": "Skills",
+                    }],
+                }],
+                "experience": {
+                    "years": 3,
+                    "evidence": [{
+                        "source": "Resume", "text": "3 years of software experience.",
+                        "page": None, "section": "Summary",
+                    }],
+                    "positions": [{
+                        "role_title": "Python Developer",
+                        "company": "Acme Systems",
+                        "start_date": "2021",
+                        "end_date": "2024",
+                        "summary": "Built backend APIs.",
+                        "evidence": [{
+                            "source": "Resume", "text": "Python Developer at Acme Systems, 2021 to 2024.",
+                            "page": None, "section": "Experience",
+                        }],
+                    }],
+                },
+                "education": {
+                    "qualification": "B.Tech",
+                    "field_of_study": "Computer Science",
+                    "evidence": [{
+                        "source": "Resume", "text": "B.Tech in Computer Science from Example University, 2021.",
+                        "page": None, "section": "Education",
+                    }],
+                    "records": [{
+                        "qualification": "B.Tech",
+                        "field_of_study": "Computer Science",
+                        "institution": "Example University",
+                        "graduation_year": 2021,
+                        "evidence": [{
+                            "source": "Resume", "text": "B.Tech in Computer Science from Example University, 2021.",
+                            "page": None, "section": "Education",
+                        }],
+                    }],
+                },
+                "projects": [{
+                    "title": "RAG Recruitment Portal",
+                    "summary": "Built a retrieval-augmented recruitment portal.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built a RAG Recruitment Portal.",
+                        "page": None, "section": "Projects",
+                    }],
+                }],
+                "certifications": [{
+                    "name": "AWS Certified Developer",
+                    "evidence": [{
+                        "source": "Resume", "text": "AWS Certified Developer.",
+                        "page": None, "section": "Certifications",
+                    }],
+                }],
+                "location": {
+                    "location": "Hyderabad",
+                    "evidence": [{
+                        "source": "Resume", "text": "Based in Hyderabad.",
+                        "page": None, "section": "Contact",
+                    }],
+                },
             },
         }
         model = SimpleNamespace(text=json.dumps(extraction), usage_metadata=None)
-        client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **kwargs: model))
+        captured = {}
+        def generate_content(**kwargs):
+            captured.update(kwargs)
+            return model
+        client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
         s3_response = {"Body": SimpleNamespace(read=lambda: resume_bytes, close=lambda: None)}
 
         with (
@@ -160,14 +245,52 @@ class TestLambdaHandler(unittest.TestCase):
             )
 
         self.assertEqual(output["overall_score"], 100.0)
-        self.assertEqual(output["category_scores"]["skills"]["weighted_points"], 35.0)
-        self.assertEqual(output["evidence_based_reasoning"], output["explanation"])
-        schema = lambda_function._result_schema()
+        self.assertEqual(output["category_scores"]["skills"]["weighted_points"], 90.0)
+        self.assertEqual(output["category_scores"]["location"]["weighted_points"], 10.0)
+        for category in ("experience", "education", "projects", "certifications"):
+            self.assertEqual(output["category_scores"][category]["evidence_status"], "NOT_APPLICABLE")
+            self.assertEqual(output["category_scores"][category]["weight"], 0)
+        self.assertEqual(output["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
+        self.assertEqual(output["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
+        self.assertEqual(output["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
+        self.assertEqual(output["candidate_evidence"]["certifications"][0]["name"], "AWS Certified Developer")
+        self.assertEqual(output["candidate_evidence"]["location"]["location"], "Hyderabad")
+
+        prompt = captured["contents"]
+        self.assertIn("all six categories", prompt)
+        self.assertIn("0 or because the HR criteria do not mention it", prompt)
+        self.assertIn("certifications", prompt.lower())
+        schema = captured["config"]["response_json_schema"]
         self.assertEqual(set(schema["properties"]), {"candidate_evidence"})
-        self.assertEqual(schema["required"], ["candidate_evidence"])
+        evidence_schema = schema["properties"]["candidate_evidence"]["properties"]
+        self.assertIn("positions", evidence_schema["experience"]["properties"])
+        self.assertIn("records", evidence_schema["education"]["properties"])
         put_object.assert_called_once()
         save_result.assert_called_once()
         sync_result.assert_called_once()
+        self.assertEqual(sync_result.call_args.args[0]["candidate_evidence"], output["candidate_evidence"])
+
+    def test_sync_output_to_api_includes_full_candidate_evidence(self):
+        evidence = {
+            "skills": [], "experience": None, "education": None,
+            "projects": [], "certifications": [], "location": None,
+        }
+        output = {
+            "result_identity": "a" * 64, "application_id": 1, "candidate_id": 2, "job_id": 3,
+            "resume_fingerprint": "b" * 64, "scoring_version": lambda_function.SCORING_VERSION,
+            "config_version": 1, "config_fingerprint": "c" * 64, "jd_role": "java_developer_intern",
+            "jd_version_number": 1, "jd_content_sha256": "d" * 64,
+            "overall_score": None, "screening_status": "PENDING_EVIDENCE",
+            "coverage_weight_pct": 0, "applicable_weight_pct": 90, "category_scores": {},
+            "matched_skills": [], "missing_skills": [], "candidate_evidence": evidence,
+            "explanation": "Evidence pending.", "evidence_based_reasoning": "Evidence pending.",
+            "recommendation": "Evidence pending; HR review required",
+            "result_s3_key": "screening-results/test.json", "created_at": "2026-12-09T00:00:00+00:00",
+        }
+        with patch.object(lambda_function, "_signed_api_request", return_value={"status": "synchronized"}) as signed:
+            response = lambda_function._sync_output_to_api(output)
+        self.assertEqual(response["status"], "synchronized")
+        self.assertEqual(signed.call_args.args[2]["candidate_evidence"], evidence)
 
 
     @patch.object(lambda_function, "screen_resume")
