@@ -375,9 +375,9 @@ export default function CandidateDetail() {
                           Total experience stated: <b>{result.candidate_evidence.experience.years == null ? 'Not explicitly stated' : result.candidate_evidence.experience.years + ' years'}</b>
                         </p>
                         <EvidenceQuotes quotes={result.candidate_evidence.experience.evidence} />
-                        {result.candidate_evidence.experience.positions.length ? (
+                        {result.candidate_evidence.experience.positions?.length ? (
                           <div className="mt-10 space-y-8">
-                            {result.candidate_evidence.experience.positions.map((position, index) => (
+                            {result.candidate_evidence.(experience.positions || []).map((position, index) => (
                               <div key={index} className="border-t pt-8">
                                 <b className="text-sm">{position.role_title}</b>
                                 {position.company && <span className="text-sm"> · {position.company}</span>}
@@ -405,9 +405,9 @@ export default function CandidateDetail() {
                           {result.candidate_evidence.education.field_of_study ? ' · ' + result.candidate_evidence.education.field_of_study : ''}
                         </p>
                         <EvidenceQuotes quotes={result.candidate_evidence.education.evidence} />
-                        {result.candidate_evidence.education.records.length ? (
+                        {result.candidate_evidence.education.records?.length ? (
                           <div className="mt-10 space-y-8">
-                            {result.candidate_evidence.education.records.map((record, index) => (
+                            {result.candidate_evidence.(education.records || []).map((record, index) => (
                               <div key={index} className="border-t pt-8">
                                 <b className="text-sm">{record.qualification}</b>
                                 {record.field_of_study && <span className="text-sm"> · {record.field_of_study}</span>}
