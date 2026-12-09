@@ -5,9 +5,10 @@ import os
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.auth import require_roles
-from app.db.session import get_db
+from app.db.session import engine, get_db
 from app.models.assessment import AssessmentAttempt, AssessmentInvitation, AssessmentResult
 from app.models.interview import Interview
 from app.models.job import Job
@@ -101,6 +102,13 @@ def analytics_overview(
 def platform_capabilities(
     _actor: User = Depends(require_roles(*REPORT_ROLES)),
 ):
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+        database_status = "CONFIGURED"
+    except SQLAlchemyError:
+        database_status = "DISCONNECTED"
+
     smtp_configured = bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_FROM", "").strip())
     whatsapp_configured = bool(
         os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
@@ -110,11 +118,11 @@ def platform_capabilities(
     gemini_configured = bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     return {
         "services": {
-            "database": {"status": "CONFIGURED", "detail": "Database connection is checked by /health/ready."},
+            "database": {"status": database_status, "detail": "Live PostgreSQL connection check."},
             "email": {"status": "CONFIGURED" if smtp_configured else "NOT_CONFIGURED", "detail": "SMTP relay settings."},
             "whatsapp": {"status": "CONFIGURED" if whatsapp_configured else "NOT_CONFIGURED", "detail": "Meta WhatsApp Cloud API settings and approved template."},
             "assessment_ai": {"status": "CONFIGURED" if gemini_configured else "NOT_CONFIGURED", "detail": "Gemini API credentials for question generation."},
-            "resume_storage": {"status": "CONFIGURED" if os.getenv("S3_BUCKET_NAME") else "NOT_CONFIGURED", "detail": "Private S3 resume storage configuration."},
+            "resume_storage": {"status": "CONFIGURED" if os.getenv("S3_BUCKET_NAME") else "NOT_CONFIGURED", "detail": "S3_BUCKET_NAME is set; IAM credentials and bucket permissions still require runtime verification."},
             "proctoring": {"status": "NOT_IMPLEMENTED", "detail": "Webcam capture, live monitoring, browser telemetry and event review APIs are not implemented."},
             "code_execution": {"status": "NOT_IMPLEMENTED", "detail": "Candidate code is stored as text; no sandboxed execution service is implemented."},
             "calendar": {"status": "NOT_CONFIGURED", "detail": "Interview records are persisted locally; external calendar sync is not connected."},
