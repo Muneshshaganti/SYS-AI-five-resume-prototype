@@ -88,8 +88,25 @@ def _ensure_index(table: str, name: str, columns: list[str], *, unique: bool = F
 
 
 def _ensure_unique(table: str, name: str, columns: list[str]) -> None:
-    constraints = _inspector().get_unique_constraints(table)
-    if not any(tuple(item.get("column_names") or ()) == tuple(columns) for item in constraints):
+    inspector = _inspector()
+    expected = frozenset(columns)
+
+    # A UNIQUE key is equivalent regardless of column order. PostgreSQL also
+    # permits standalone unique indexes, so check both catalog representations
+    # before adding another index-backed constraint.
+    constraints = inspector.get_unique_constraints(table)
+    has_constraint = any(
+        frozenset(item.get("column_names") or ()) == expected
+        for item in constraints
+    )
+    indexes = inspector.get_indexes(table)
+    has_unique_index = any(
+        item.get("unique")
+        and frozenset(item.get("column_names") or ()) == expected
+        for item in indexes
+    )
+
+    if not has_constraint and not has_unique_index:
         op.create_unique_constraint(name, table, columns)
 
 
