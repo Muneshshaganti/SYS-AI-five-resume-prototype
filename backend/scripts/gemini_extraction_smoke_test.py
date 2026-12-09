@@ -22,7 +22,7 @@ from app.services.ats_scoring import SCORING_VERSION  # noqa: E402
 from lambda_function import (  # noqa: E402
     _result_schema,
     build_evidence_extraction_prompt,
-    get_gemini_client,
+    generate_evidence_content,
     parse_response,
 )
 
@@ -68,13 +68,8 @@ def main() -> int:
     prompt = build_evidence_extraction_prompt(criteria, APPROVED_JD, SYNTHETIC_RESUME)
 
     try:
-        response = get_gemini_client().models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            contents=prompt,
-            config={
-                "response_mime_type": "application/json",
-                "response_json_schema": _result_schema(),
-            },
+        response = generate_evidence_content(
+            prompt, model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
         )
         if not getattr(response, "text", None):
             raise RuntimeError("Gemini returned an empty response.")

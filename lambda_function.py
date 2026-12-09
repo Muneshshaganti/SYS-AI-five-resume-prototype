@@ -113,6 +113,18 @@ def get_gemini_client():
     return genai.Client(api_key=api_key.strip())
 
 
+
+
+def generate_evidence_content(prompt, model=None):
+    """Generate model output while retaining the Gemini client for the request."""
+    gemini_client = get_gemini_client()
+    return gemini_client.models.generate_content(
+        model=model or MODEL,
+        contents=prompt,
+        config={"response_mime_type": "application/json", "response_json_schema": _result_schema()},
+    )
+
+
 def extract_text(filename, raw_bytes):
     suffix = os.path.splitext(filename.lower())[1]
     if suffix == ".pdf":
@@ -492,10 +504,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
     if not resume_text.strip():
         raise ValueError("No selectable resume text was extracted; scanned documents need a separately configured OCR workflow.")
     prompt = build_evidence_extraction_prompt(criteria, jd["content"], resume_text)
-    model_response = get_gemini_client().models.generate_content(
-        model=MODEL, contents=prompt,
-        config={"response_mime_type": "application/json", "response_json_schema": _result_schema()},
-    )
+    model_response = generate_evidence_content(prompt)
     if not getattr(model_response, "text", None):
         raise ValueError("Gemini returned an empty evidence extraction.")
     extracted = parse_response(model_response.text, resume_text, jd["content"])

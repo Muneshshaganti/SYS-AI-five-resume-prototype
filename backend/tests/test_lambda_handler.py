@@ -54,6 +54,34 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("verbatim excerpt", prompt)
         self.assertIn("Never infer", prompt)
 
+    def test_gemini_client_stays_alive_during_generation_request(self):
+        state = {"destroyed": False}
+
+        class FakeModels:
+            def generate_content(inner_self, **kwargs):
+                self.assertFalse(state["destroyed"])
+                self.assertEqual(kwargs["model"], "gemini-test-model")
+                self.assertEqual(kwargs["contents"], "synthetic prompt")
+                return "synthetic response"
+
+        class FakeClient:
+            def __init__(self):
+                self.models = FakeModels()
+
+            def __del__(self):
+                state["destroyed"] = True
+
+        def create_client():
+            return FakeClient()
+
+        with patch.object(lambda_function, "get_gemini_client", side_effect=create_client):
+            response = lambda_function.generate_evidence_content(
+                "synthetic prompt", model="gemini-test-model"
+            )
+
+        self.assertEqual(response, "synthetic response")
+        self.assertTrue(state["destroyed"])
+
     def test_gemini_client_uses_local_env_key_without_secrets_manager(self):
         with (
             patch.dict(os.environ, {"GEMINI_API_KEY": "local-test-key"}, clear=False),
