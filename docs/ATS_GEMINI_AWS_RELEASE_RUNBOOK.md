@@ -45,8 +45,15 @@ aws sts get-caller-identity
 aws lambda get-function-configuration \
   --function-name "$FUNCTION_NAME" \
   --region "$AWS_REGION" \
-  --query '{Runtime:Runtime,Architectures:Architectures,Handler:Handler,Timeout:Timeout,MemorySize:MemorySize,LastUpdateStatus:LastUpdateStatus,CodeSha256:CodeSha256,RevisionId:RevisionId}' \
+  --query '{PackageType:PackageType,Runtime:Runtime,Architectures:Architectures,Handler:Handler,Timeout:Timeout,MemorySize:MemorySize,LastUpdateStatus:LastUpdateStatus,CodeSha256:CodeSha256,RevisionId:RevisionId}' \
   --output table
+
+# This displays variable names only; it does not print their values.
+aws lambda get-function-configuration \
+  --function-name "$FUNCTION_NAME" \
+  --region "$AWS_REGION" \
+  --query 'keys(Environment.Variables)' \
+  --output text
 
 aws lambda list-aliases \
   --function-name "$FUNCTION_NAME" \
@@ -67,8 +74,9 @@ Stop if the AWS account, Region, runtime, architecture, handler, or event source
 The packaging script now resolves binary wheels for the selected Lambda runtime and architecture instead of using the Mac's native architecture. The recorded deployment snapshot is Python 3.14 on x86_64, so the example below uses those values. Replace them with the live values returned in Step 2 if they differ.
 
 ```bash
+set -o pipefail
 LAMBDA_PYTHON_VERSION=3.14 LAMBDA_ARCH=x86_64 \
-  ./scripts/package_lambda.sh | tee /tmp/sys-ai-lambda-package.log
+  bash ./scripts/package_lambda.sh | tee /tmp/sys-ai-lambda-package.log
 
 ZIP_PATH="$(sed -n 's/^ZIP_PATH=//p' /tmp/sys-ai-lambda-package.log | tail -n 1)"
 ZIP_SHA256_BASE64="$(sed -n 's/^ZIP_SHA256_BASE64=//p' /tmp/sys-ai-lambda-package.log | tail -n 1)"
