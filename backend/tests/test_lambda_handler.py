@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +39,34 @@ def s3_event(key, event_name="ObjectCreated:Put"):
 
 
 class TestLambdaHandler(unittest.TestCase):
+    def test_gemini_client_uses_local_env_key_without_secrets_manager(self):
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "local-test-key"}, clear=False),
+            patch.object(lambda_function.genai, "Client", return_value="gemini-client") as client,
+            patch.object(lambda_function.secrets, "get_secret_value") as get_secret,
+        ):
+            result = lambda_function.get_gemini_client()
+
+        self.assertEqual(result, "gemini-client")
+        client.assert_called_once_with(api_key="local-test-key")
+        get_secret.assert_not_called()
+
+    def test_gemini_client_uses_secrets_manager_when_no_local_key_exists(self):
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False),
+            patch.object(
+                lambda_function.secrets,
+                "get_secret_value",
+                return_value={"SecretString": '{"GEMINI_API_KEY":"aws-test-key"}'},
+            ) as get_secret,
+            patch.object(lambda_function.genai, "Client", return_value="gemini-client") as client,
+        ):
+            result = lambda_function.get_gemini_client()
+
+        self.assertEqual(result, "gemini-client")
+        get_secret.assert_called_once()
+        client.assert_called_once_with(api_key="aws-test-key")
+
     def test_retries_structured_transient_http_status(self):
         error = RuntimeError("temporary API failure")
         error.status_code = 503
