@@ -1,4 +1,4 @@
-"""Persist interview scheduling and scorecards.
+"""Persist interview scheduling and scorecard audit metadata.
 
 Revision ID: f4a6c9d21b70
 Revises: e48d9a2f6c31
@@ -31,6 +31,8 @@ def upgrade() -> None:
         sa.Column("recommendation", sa.String(20), nullable=True),
         sa.Column("strengths", sa.JSON(), nullable=False, server_default=sa.text("'[]'::json")),
         sa.Column("scorecard_notes", sa.Text(), nullable=True),
+        sa.Column("scorecard_submitted_by", sa.Integer(), sa.ForeignKey("users.id"), nullable=True),
+        sa.Column("scorecard_submitted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
     )
