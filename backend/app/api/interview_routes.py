@@ -41,7 +41,7 @@ def _serialize(item: Interview) -> dict:
         "created_by": item.created_by,
         "created_by_name": creator.full_name if creator else None,
         "interview_type": item.interview_type,
-        "scheduled_at": item.scheduled_at,
+        "scheduled_at": _utc(item.scheduled_at),
         "duration_minutes": item.duration_minutes,
         "meeting_url": item.meeting_url,
         "status": item.status,
