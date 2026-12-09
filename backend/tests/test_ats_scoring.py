@@ -172,7 +172,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
             remote_allowed=True,
         )
-        validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience")
+        validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience. Remote role.")
 
     def test_approved_jd_validation_reports_all_missing_requirements(self):
         criteria = ATSJobCriteria(
