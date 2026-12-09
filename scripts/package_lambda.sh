@@ -66,8 +66,10 @@ ZIP_PATH="$PACKAGE_ROOT/sys-ai-ats-lambda.zip"
 
 ZIP_SIZE_BYTES="$(wc -c < "$ZIP_PATH" | tr -d ' ')"
 ZIP_SHA256="$("$PYTHON_BIN" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$ZIP_PATH")"
+ZIP_SHA256_BASE64="$("$PYTHON_BIN" -c 'import base64,hashlib,sys; print(base64.b64encode(hashlib.sha256(open(sys.argv[1],"rb").read()).digest()).decode())' "$ZIP_PATH")"
 
 printf 'Lambda runtime target: python%s (%s)\n' "$LAMBDA_PYTHON_VERSION" "$LAMBDA_ARCH"
 printf 'ZIP_SIZE_BYTES=%s\n' "$ZIP_SIZE_BYTES"
 printf 'ZIP_SHA256=%s\n' "$ZIP_SHA256"
+printf 'ZIP_SHA256_BASE64=%s\n' "$ZIP_SHA256_BASE64"
 printf 'ZIP_PATH=%s\n' "$ZIP_PATH"
