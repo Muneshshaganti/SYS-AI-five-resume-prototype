@@ -50,7 +50,8 @@ class InterviewWorkflowTests(unittest.TestCase):
         with TestSessionLocal() as db:
             hr_role = Role(name="HR Admin")
             interviewer_role = Role(name="Interviewer")
-            db.add_all([hr_role, interviewer_role])
+            candidate_role = Role(name="Candidate")
+            db.add_all([hr_role, interviewer_role, candidate_role])
             db.flush()
 
             self.hr_admin = User(
@@ -67,7 +68,14 @@ class InterviewWorkflowTests(unittest.TestCase):
                 role_id=interviewer_role.id,
                 is_active=True,
             )
-            db.add_all([self.hr_admin, self.interviewer])
+            self.candidate_user = User(
+                full_name="Candidate Portal User",
+                email="candidate-portal@example.com",
+                hashed_password=hash_password("test-password-123"),
+                role_id=candidate_role.id,
+                is_active=True,
+            )
+            db.add_all([self.hr_admin, self.interviewer, self.candidate_user])
             db.flush()
 
             job = Job(
@@ -96,6 +104,7 @@ class InterviewWorkflowTests(unittest.TestCase):
             db.commit()
             self.hr_admin_id = self.hr_admin.id
             self.interviewer_id = self.interviewer.id
+            self.candidate_user_id = self.candidate_user.id
             self.application_id = application.id
 
         previous_override = api_main.app.dependency_overrides.get(get_db)
@@ -193,8 +202,9 @@ class InterviewWorkflowTests(unittest.TestCase):
             self.assertIsNotNone(stored.scorecard_submitted_at)
 
     def test_candidate_without_hr_role_cannot_manage_interviews(self):
-        response = self.client.get("/api/v1/interviews/")
-        self.assertEqual(response.status_code, 401)
+        candidate_headers = self.login("candidate-portal@example.com")
+        response = self.client.get("/api/v1/interviews/", headers=candidate_headers)
+        self.assertEqual(response.status_code, 403)
 
 
 if __name__ == "__main__":
