@@ -63,7 +63,11 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="The approved ATS configuration has no JD role.")
     jd = _approved_jd_for_config(config)
     try:
-        criteria = validate_criteria_against_jd(config["criteria"], jd["content"])
+        criteria = validate_criteria_against_jd(
+            config["criteria"],
+            jd["content"],
+            config.get("weights"),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD.") from exc
     return {
@@ -150,7 +154,11 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
 
     jd = _approved_jd_for_config(config)
     try:
-        validate_criteria_against_jd(config["criteria"], jd["content"])
+        validate_criteria_against_jd(
+            config["criteria"],
+            jd["content"],
+            config.get("weights"),
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD.") from exc
     current_hash = jd.get("content_sha256")
@@ -185,6 +193,11 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         "jd_role": payload.jd_role,
         "jd_version_number": payload.jd_version_number,
         "jd_content_sha256": payload.jd_content_sha256,
+        "candidate_evidence": (
+            payload.candidate_evidence.model_dump()
+            if payload.candidate_evidence is not None
+            else None
+        ),
     }
     result = ATSResult(
         application_id=application.id,
