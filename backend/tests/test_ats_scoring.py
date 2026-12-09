@@ -174,6 +174,21 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience")
 
+    def test_approved_jd_validation_reports_all_missing_requirements(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Python")],
+            relevant_education_fields=["Computer Science", "Information Technology"],
+            project_keywords=["Spring Boot"],
+        )
+        with self.assertRaises(ValueError) as raised:
+            validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
+        message = str(raised.exception)
+        self.assertIn("required skill", message)
+        self.assertIn("Computer Science", message)
+        self.assertIn("Information Technology", message)
+        self.assertIn("Spring Boot", message)
+
     def test_configured_criteria_cannot_have_zero_scoring_weight(self):
         with self.assertRaisesRegex(ValidationError, "0% scoring weight"):
             ATSConfigUpdate(
