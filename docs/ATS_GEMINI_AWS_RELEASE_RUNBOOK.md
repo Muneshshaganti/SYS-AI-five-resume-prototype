@@ -28,7 +28,34 @@ Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS
 
 Keep API secrets out of logs, command history, screenshots, and Git.
 
-## 2. Confirm the active AWS function configuration
+## 2. Verify the live Gemini connection locally
+
+The Lambda code now supports two credential paths:
+
+- Local development: `GEMINI_API_KEY` loaded from the ignored `backend/.env` file.
+- AWS Lambda: `GEMINI_API_KEY` remains unset; the worker reads the key from the Secrets Manager secret named by `GEMINI_SECRET_ID`.
+
+Do not commit `.env`, paste the key into chat, or add the raw API key to Lambda environment variables.
+
+From the feature-branch checkout:
+
+```bash
+cd ~/Downloads/SYS-AI-five-resume-prototype/backend
+source .venv/bin/activate
+
+# Check the model can accept a real generation request.
+python scripts/gemini_connection_check.py
+
+# Use the same production JSON schema and extraction prompt to check all six categories.
+# This sends only the built-in synthetic resume to Gemini; it does not upload to AWS.
+python scripts/gemini_extraction_smoke_test.py
+```
+
+Both commands must pass before packaging. The first verifies authentication and model access. The second verifies that the real model returns skills, employment history, education, projects, certifications and location with excerpts that pass exact-source validation. If the model returns a category as missing or an invented citation, do not deploy that result; inspect the model output and extraction prompt first.
+
+The local extraction test does not prove AWS Secrets Manager access or Lambda networking. Those are checked by the controlled AWS upload after deployment.
+
+## 3. Confirm the active AWS function configuration
 
 The repository snapshot captured on November 27, 2026 records Python 3.14, x86_64, handler `lambda_function.lambda_handler`, 120-second timeout, and 1024 MB memory. Treat that snapshot as a reference only; query the live function before packaging.
 
@@ -69,7 +96,7 @@ aws lambda list-event-source-mappings \
 
 Stop if the AWS account, Region, runtime, architecture, handler, or event source mapping is not the expected one. Also check whether the SQS event source mapping targets an alias rather than the unqualified function; alias-based deployments need a published version and a deliberate alias update.
 
-## 3. Build a Lambda-compatible ZIP on the Mac
+## 4. Build a Lambda-compatible ZIP on the Mac
 
 The packaging script now resolves binary wheels for the selected Lambda runtime and architecture instead of using the Mac's native architecture. The recorded deployment snapshot is Python 3.14 on x86_64, so the example below uses those values. Replace them with the live values returned in Step 2 if they differ.
 
@@ -88,7 +115,7 @@ unzip -t "$ZIP_PATH"
 
 The package script only builds the ZIP. It does not upload or deploy it.
 
-## 4. Upload the artifact to S3 and update Lambda
+## 5. Upload the artifact to S3 and update Lambda
 
 A ZIP larger than 50 MB should be uploaded to S3 and referenced by `UpdateFunctionCode`. Use an existing private deployment-artifact bucket in the same Region as the Lambda function. Do not make the bucket public. If using the existing resume bucket, use a dedicated `deployments/` prefix and confirm that the deployment identity has `s3:PutObject` and `s3:GetObject` permission for that object.
 
@@ -125,7 +152,7 @@ aws lambda get-function-configuration \
 
 Compare AWS `CodeSha256` with the package script's `ZIP_SHA256_BASE64`. Do not proceed if the update did not complete successfully. If the event source mapping targets an alias, do not assume updating `$LATEST` changes the active worker; publish a new version, test it, and only then move the alias after checking its current target.
 
-## 5. Verify Gemini and end-to-end processing
+## 6. Verify Gemini and end-to-end processing
 
 Confirm the Lambda configuration has these non-secret settings:
 
@@ -153,7 +180,7 @@ Verify each stage:
 
 For the 90% skills / 10% location test configuration, experience, education, projects, and certifications should appear in the extracted profile while their scoring categories show `NOT_APPLICABLE` with weight 0%.
 
-## 6. Keep Git main unchanged until AWS validation is complete
+## 7. Keep Git main unchanged until AWS validation is complete
 
 This feature branch and its pull request are intended for review and deployment testing. Do not merge it into `main` until:
 
