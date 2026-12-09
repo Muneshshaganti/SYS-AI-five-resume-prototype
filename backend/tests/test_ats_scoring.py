@@ -13,8 +13,10 @@ from app.schemas.ats import (
     CandidateEvidence,
     CertificationEvidence,
     EducationEvidence,
+    EducationRecord,
     EvidenceQuote,
     ExperienceEvidence,
+    ExperienceRecord,
     LocationEvidence,
     ProjectEvidence,
     SkillEvidence,
@@ -120,6 +122,126 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "PENDING_EVIDENCE")
         self.assertLess(result["coverage_weight_pct"], 80)
+
+    def test_zero_weight_categories_are_neutral_but_all_evidence_is_retained(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Python")],
+            minimum_experience_years=2,
+            minimum_education_level="specialist credential",
+            relevant_education_fields=["Computer Science"],
+            project_keywords=["RAG"],
+            required_certifications=["AWS Certified Developer"],
+            allowed_locations=["Hyderabad"],
+        )
+        weights = ATSWeights(
+            skills=90, experience=0, education=0, projects=0,
+            certifications=0, location=10,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Python", evidence=[quote("Built Python APIs")])],
+            experience=ExperienceEvidence(
+                years=8,
+                evidence=[quote("Worked in software engineering")],
+                positions=[ExperienceRecord(
+                    role_title="Software Engineer",
+                    company="Acme",
+                    start_date="Jan 2021",
+                    end_date="Dec 2024",
+                    summary="Built backend services.",
+                    evidence=[quote("Software Engineer at Acme from Jan 2021 to Dec 2024")],
+                )],
+            ),
+            education=EducationEvidence(
+                qualification="specialist credential",
+                field_of_study="Computer Science",
+                evidence=[quote("specialist credential in Computer Science")],
+                records=[EducationRecord(
+                    qualification="B.Tech",
+                    field_of_study="Computer Science",
+                    institution="Example University",
+                    graduation_year=2022,
+                    evidence=[quote("B.Tech in Computer Science at Example University, 2022")],
+                )],
+            ),
+            projects=[ProjectEvidence(title="RAG portal", summary="Built a RAG project.", evidence=[quote("Built a RAG project")])],
+            certifications=[CertificationEvidence(name="AWS Certified Developer", evidence=[quote("AWS Certified Developer")])],
+            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            invalid_categories=["education"],
+        )
+        self.assertEqual(result["overall_score"], 100.0)
+        self.assertEqual(result["screening_status"], "STRONG_MATCH")
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        for category in ("experience", "education", "projects", "certifications"):
+            self.assertEqual(result["category_scores"][category]["evidence_status"], "NOT_APPLICABLE")
+            self.assertEqual(result["category_scores"][category]["weight"], 0)
+        self.assertEqual(evidence.experience.positions[0].role_title, "Software Engineer")
+        self.assertEqual(evidence.education.records[0].institution, "Example University")
+
+    def test_experience_history_without_stated_total_years_remains_pending_not_invented(self):
+        criteria = ATSJobCriteria(minimum_experience_years=2)
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None,
+            evidence=[],
+            positions=[ExperienceRecord(
+                role_title="Python Developer",
+                company="Example",
+                start_date="2021",
+                end_date="2024",
+                summary="Built Python services.",
+                evidence=[quote("Python Developer at Example, 2021 to 2024")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(result["overall_score"])
+
+    def test_nested_experience_and_education_quotes_are_verified(self):
+        resume = "Python Developer at Acme, 2021 to 2024. B.Tech in Computer Science at Example University, 2022."
+        payload = {
+            "candidate_evidence": {
+                "skills": [],
+                "experience": {
+                    "years": None,
+                    "evidence": [],
+                    "positions": [{
+                        "role_title": "Python Developer",
+                        "company": "Acme",
+                        "start_date": "2021",
+                        "end_date": "2024",
+                        "summary": "Developed Python software.",
+                        "evidence": [{"source": "Resume", "text": "Python Developer at Acme, 2021 to 2024.", "page": None, "section": "Experience"}],
+                    }],
+                },
+                "education": {
+                    "qualification": "B.Tech",
+                    "field_of_study": "Computer Science",
+                    "evidence": [{"source": "Resume", "text": "B.Tech in Computer Science at Example University, 2022.", "page": None, "section": "Education"}],
+                    "records": [{
+                        "qualification": "B.Tech",
+                        "field_of_study": "Computer Science",
+                        "institution": "Example University",
+                        "graduation_year": 2022,
+                        "evidence": [{"source": "Resume", "text": "B.Tech in Computer Science at Example University, 2022.", "page": None, "section": "Education"}],
+                    }],
+                },
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].experience.positions[0].company, "Acme")
+        payload["candidate_evidence"]["education"]["records"][0]["evidence"][0]["text"] = "An invented university excerpt"
+        invalid = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(invalid["invalid_categories"], ["education"])
+        self.assertIsNone(invalid["candidate_evidence"].education)
 
     def test_invalid_resume_quote_triggers_manual_review_without_publishing_evidence_or_score(self):
         response = {
@@ -248,7 +370,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
     def test_result_identity_changes_when_scoring_inputs_change(self):
         config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
         fingerprint = configuration_fingerprint(config)
-        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.0.0", config_version=1, config_fingerprint=fingerprint)
+        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.1.0", config_version=1, config_fingerprint=fingerprint)
         identity = build_result_identity(**base)
         changed = build_result_identity(**{**base, "config_version": 2})
         self.assertNotEqual(identity, changed)
