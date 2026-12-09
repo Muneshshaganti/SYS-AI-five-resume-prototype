@@ -231,6 +231,32 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved["jd_version_number"], 1)
         self.assertEqual(len(saved["fingerprint"]), 64)
 
+    def test_remote_ats_configuration_discards_location_requirements(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 1}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad"],
+                "remote_allowed": True,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH,
+        }):
+            response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()["criteria"]["location"])
+        self.assertEqual(response.json()["criteria"]["allowed_locations"], [])
+
     def test_internal_result_sync_is_authenticated_idempotent_and_updates_history(self):
         job_id = self.add_job()
         candidate_id, application_id = self.add_application(job_id)
