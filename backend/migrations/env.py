@@ -5,7 +5,12 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.db.session import Base
-from app.models import (User, Role, RevokedToken, Job, Candidate, Application, ATSResult, ApplicationEvent, AssessmentBlueprint, AssessmentSection, AssessmentQuestion, AssessmentQuestionVersion, AssessmentInvitation, AssessmentAttempt, AssessmentAnswer, AssessmentResult, NotificationDelivery)  # noqa: F401
+from app.models import (  # noqa: F401
+    User, Role, RevokedToken, Job, Candidate, Application, ATSResult, ApplicationEvent,
+    AssessmentBlueprint, AssessmentSection, AssessmentQuestion, AssessmentQuestionVersion,
+    AssessmentInvitation, AssessmentAttempt, AssessmentAnswer, AssessmentResult, NotificationDelivery,
+    Interview,
+)
 
 config = context.config
 
