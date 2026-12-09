@@ -175,6 +175,7 @@ export default function ATSConfig() {
     || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
   const validationErrors = (() => {
     const errors: string[] = [];
+    if (loadError) errors.push(loadError);
     if (!selectedJobId) errors.push('Select a job opening.');
     if (jobsLoading || loadingConfig) errors.push('Wait until the saved job configuration has finished loading.');
     if (!jdRole) errors.push('Select the approved Job Description role.');
@@ -326,6 +327,9 @@ export default function ATSConfig() {
       <div className="grid-2">
         <section className="card card-pad">
           <div className="section-title">Weighted scoring criteria</div>
+          <p className="text-xs text-slate mb-12">
+            Gemini extracts all six resume categories for every candidate, regardless of scoring weight. These percentages control only the deterministic ATS score; a 0% category is still available in the candidate evidence profile.
+          </p>
           {categories.map((category) => (
             <div className="field" key={category.key}>
               <div className="flex justify-between items-center">
