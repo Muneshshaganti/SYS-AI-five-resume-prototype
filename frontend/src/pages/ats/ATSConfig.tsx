@@ -179,7 +179,10 @@ export default function ATSConfig() {
     { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
     { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ].filter((item) => !item.configured && item.weight > 0);
+  const minimumExperienceValid = minimumExperience.trim() === ''
+    || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
   const valid = Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)
+    && minimumExperienceValid
     && Math.abs(totalWeight - 100) < 0.0001
     && minimumScore >= 0 && minimumScore <= 100
     && strongMatchScore >= minimumScore && strongMatchScore <= 100
@@ -331,10 +334,9 @@ export default function ATSConfig() {
                 step="1"
                 value={weights[category.key]}
                 onChange={(event) => updateWeight(category.key, event.target.value)}
-                disabled={category.key === 'location' && remoteAllowed}
               />
               {category.key === 'location' && remoteAllowed && (
-                <div className="text-xs text-slate">Remote is enabled. Location is excluded from screening; this allocated weight is omitted and the remaining applicable weights are normalized.</div>
+                <div className="text-xs text-slate">Remote is enabled, so location does not affect screening. Set this weight to 0 and redistribute it to applicable criteria; otherwise the remaining applicable weights are normalized.</div>
               )}
               <div className="text-xs text-slate">{category.description}</div>
             </div>
@@ -415,7 +417,15 @@ export default function ATSConfig() {
               <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
             </div>
             <label className="flex items-center gap-8 text-sm">
-              <input type="checkbox" checked={remoteAllowed} onChange={(event) => setRemoteAllowed(event.target.checked)} />
+              <input
+                type="checkbox"
+                checked={remoteAllowed}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setRemoteAllowed(enabled);
+                  if (enabled) setAllowedLocations('');
+                }}
+              />
               Remote role — exclude location from ATS scoring
             </label>
           </section>
