@@ -173,7 +173,7 @@ export default function ATSConfig() {
   const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
   const minimumExperienceValid = minimumExperience.trim() === ''
     || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
-  const validationErrors = useMemo(() => {
+  const validationErrors = (() => {
     const errors: string[] = [];
     if (!selectedJobId) errors.push('Select a job opening.');
     if (jobsLoading || loadingConfig) errors.push('Wait until the saved job configuration has finished loading.');
@@ -195,12 +195,7 @@ export default function ATSConfig() {
       errors.push('Each skill importance must be a whole number from 1 to 5.');
     }
     return errors;
-  }, [
-    selectedJobId, jobsLoading, loadingConfig, jdRole, jdLoading, jdLoadError,
-    approvedJD, weights, totalWeight, minimumExperienceValid, minimumScore,
-    strongMatchScore, minimumCoverage, hasWeightedCriterion, criterionCategories,
-    requiredSkills,
-  ]);
+  })();
   const valid = validationErrors.length === 0;
   const canAttemptSave = Boolean(selectedJobId) && !jobsLoading && !loadingConfig && !saving;
 
