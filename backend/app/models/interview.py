@@ -24,9 +24,12 @@ class Interview(Base):
     recommendation: Mapped[str | None] = mapped_column(String(20), nullable=True)
     strengths: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     scorecard_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scorecard_submitted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    scorecard_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     application = relationship("Application")
     interviewer = relationship("User", foreign_keys=[interviewer_id])
     creator = relationship("User", foreign_keys=[created_by])
+    scorecard_submitter = relationship("User", foreign_keys=[scorecard_submitted_by])
