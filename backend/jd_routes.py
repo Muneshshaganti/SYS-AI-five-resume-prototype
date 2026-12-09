@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 
 from app.models.user import User
-from app.core.auth import require_role
+from app.core.auth import require_role, require_roles
 from jd_versioning import calculate_content_hash
 
 
@@ -209,6 +209,28 @@ def get_jd_versions(
             status_code=500,
             detail=str(error)
         )
+
+
+@router.get("/{role}/latest-approved")
+def get_latest_approved_jd_preview(
+    role: str,
+    current_user: User = Depends(require_roles("HR Admin", "Recruiter")),
+):
+    """Return only the latest approved JD for read-only ATS configuration preview."""
+    try:
+        jd = get_latest_approved_jd(role)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The approved JD could not be loaded.") from exc
+    return {
+        "role": jd["role"],
+        "version_number": jd["version_number"],
+        "status": jd["status"],
+        "approved_at": jd.get("approved_at"),
+        "content": jd["content"],
+    }
+
 
 class JDUpdateRequest(BaseModel):
     content: str = Field(min_length=20)
