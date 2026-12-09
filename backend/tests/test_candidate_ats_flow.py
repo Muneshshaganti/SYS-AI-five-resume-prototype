@@ -266,8 +266,9 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "remote_allowed": True,
             },
         }
+        remote_jd_text = self.JD_TEXT + " Remote role."
         with patch("jd_routes.get_latest_approved_jd", return_value={
-            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH,
+            "role": self.JD_ROLE, "version_number": "1", "content": remote_jd_text, "content_sha256": calculate_content_hash(remote_jd_text),
         }):
             response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
         self.assertEqual(response.status_code, 200, response.text)
