@@ -8,6 +8,14 @@ This script does not write to the database or print candidate/application data.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+
+# Running a file inside backend/scripts/ puts that directory, not backend/,
+# on sys.path. Add the backend root so the project's "app" package resolves
+# regardless of the caller's current working directory.
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
 
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import SQLAlchemyError
