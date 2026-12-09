@@ -160,22 +160,17 @@ export default function ATSConfig() {
     () => Object.values(weights).reduce((total, value) => total + Number(value || 0), 0),
     [weights],
   );
-  const zeroWeightCriteria = [
+  const criterionCategories = [
     { configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
     { configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
     { configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
     { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
     { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
-  ].filter((item) => item.configured && item.weight === 0);
-  const unusedWeightCategories = [
-    { configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
-    { configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
-    { configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
-    { configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
-    { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
-    { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
-  ].filter((item) => !item.configured && item.weight > 0);
+  ];
+  const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
+  const unusedWeightCategories = criterionCategories.filter((item) => !item.configured && item.weight > 0);
+  const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
   const minimumExperienceValid = minimumExperience.trim() === ''
     || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
   const valid = Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)
@@ -188,7 +183,7 @@ export default function ATSConfig() {
     && Boolean(approvedJD)
     && !jdLoading
     && !jdLoadError
-    && zeroWeightCriteria.length === 0
+    && hasWeightedCriterion
     && parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)
     && Boolean(
       parseSkills(requiredSkills).length
@@ -306,7 +301,7 @@ export default function ATSConfig() {
 
       {zeroWeightCriteria.length > 0 && (
         <div className="alert alert-amber mb-16" role="alert">
-          These configured criteria currently have 0% weight and will not affect candidate scores: {zeroWeightCriteria.map((item) => item.label).join(', ')}. Assign each category a non-zero weight or clear its requirements.
+          These categories are disabled at 0% weight and will not affect candidate scores or be checked against the approved JD: {zeroWeightCriteria.map((item) => item.label).join(', ')}. Their requirements are retained but inactive until you assign a positive weight.
         </div>
       )}
       {unusedWeightCategories.length > 0 && (

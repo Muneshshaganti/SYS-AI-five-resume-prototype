@@ -99,33 +99,47 @@ def _phrase_in(text: str, phrase: str) -> bool:
     return re.search(pattern, text, flags=re.IGNORECASE) is not None
 
 
-def validate_criteria_against_jd(criteria: ATSJobCriteria | dict[str, Any], jd_text: str) -> ATSJobCriteria:
-    """Fail closed when HR configuration contains criteria absent from its approved JD."""
+def validate_criteria_against_jd(
+    criteria: ATSJobCriteria | dict[str, Any],
+    jd_text: str,
+    weights: ATSWeights | dict[str, Any] | None = None,
+) -> ATSJobCriteria:
+    """Validate only active scoring criteria against the approved JD.
+
+    A category assigned 0% is intentionally disabled. Its saved requirements
+    remain available for later use, but do not block approval or affect scores.
+    """
     criteria = ATSJobCriteria.model_validate(criteria)
+    weights = ATSWeights.model_validate(weights) if weights is not None else None
+    active = lambda category: weights is None or getattr(weights, category) > 0
     if not isinstance(jd_text, str) or not jd_text.strip():
         raise ValueError("The approved Job Description is empty.")
     if not criteria.jd_role:
         raise ValueError("ATS configuration must identify its approved JD role.")
 
     requirements: list[tuple[str, str]] = []
-    requirements.extend((item.name, "required skill") for item in criteria.required_skills)
-    requirements.extend((item, "education field") for item in criteria.relevant_education_fields)
-    requirements.extend((item, "project requirement") for item in criteria.project_keywords)
-    requirements.extend((item, "certification requirement") for item in criteria.required_certifications)
+    if active("skills"):
+        requirements.extend((item.name, "required skill") for item in criteria.required_skills)
+    if active("education"):
+        requirements.extend((item, "education field") for item in criteria.relevant_education_fields)
+        if criteria.minimum_education_level:
+            requirements.append((criteria.minimum_education_level, "minimum education"))
+    if active("projects"):
+        requirements.extend((item, "project requirement") for item in criteria.project_keywords)
+    if active("certifications"):
+        requirements.extend((item, "certification requirement") for item in criteria.required_certifications)
     # Remote roles explicitly exclude location from both scoring and JD checks.
-    if not criteria.remote_allowed:
+    if active("location") and not criteria.remote_allowed:
         requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
         if criteria.location:
             requirements.append((criteria.location, "location requirement"))
-    if criteria.minimum_education_level:
-        requirements.append((criteria.minimum_education_level, "minimum education"))
 
     issues: list[str] = []
     for phrase, label in requirements:
         if not _phrase_in(jd_text, phrase):
             issues.append(f"Configured {label} is not present in the selected approved JD: {phrase}.")
 
-    if criteria.minimum_experience_years is not None:
+    if active("experience") and criteria.minimum_experience_years is not None:
         years = criteria.minimum_experience_years
         number = re.escape(f"{years:g}")
         pattern = rf"(?<!\d){number}\s*\+?\s*(?:years?|yrs?)\b"

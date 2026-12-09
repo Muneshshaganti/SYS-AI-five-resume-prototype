@@ -85,7 +85,11 @@ def update_ats_config(
         jd = get_latest_approved_jd(effective_payload.criteria.jd_role)
         from app.services.ats_scoring import validate_criteria_against_jd
 
-        validate_criteria_against_jd(effective_payload.criteria, jd["content"])
+        validate_criteria_against_jd(
+            effective_payload.criteria,
+            jd["content"],
+            effective_payload.weights,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:

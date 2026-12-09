@@ -231,6 +231,50 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved["jd_version_number"], 1)
         self.assertEqual(len(saved["fingerprint"]), 64)
 
+    def test_ats_configuration_saves_when_zero_weight_categories_are_retained(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": {
+                "skills": 90,
+                "experience": 0,
+                "education": 0,
+                "projects": 0,
+                "certifications": 0,
+                "location": 10,
+            },
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": 2,
+                "minimum_education_level": "B.Tech / B.E. in Computer Science or equivalent",
+                "relevant_education_fields": ["Computer Science and Engineering"],
+                "project_keywords": ["REST API", "Spring Boot", "Microservices", "Order Management"],
+                "required_certifications": ["Spring Boot and REST API Development"],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad", "Bengaluru"],
+                "remote_allowed": False,
+            },
+        }
+        approved_jd = self.JD_TEXT + " Work locations Hyderabad and Bengaluru."
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE,
+            "version_number": "3",
+            "content": approved_jd,
+            "content_sha256": calculate_content_hash(approved_jd),
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()
+        self.assertEqual(saved["weights"]["skills"], 90)
+        self.assertEqual(saved["weights"]["education"], 0)
+        self.assertEqual(saved["criteria"]["minimum_education_level"], payload["criteria"]["minimum_education_level"])
+        self.assertEqual(saved["approval_status"], "HR_APPROVED")
+
     def test_latest_approved_jd_preview_returns_only_approved_version(self):
         preview = {
             "role": self.JD_ROLE,

@@ -164,6 +164,40 @@ class DeterministicATSScoringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not present"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
 
+    def test_zero_weight_requirements_are_not_checked_against_approved_jd(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Python")],
+            minimum_experience_years=2,
+            minimum_education_level="B.Tech / B.E. in Computer Science or equivalent",
+            relevant_education_fields=["Computer Science and Engineering"],
+            project_keywords=["REST API", "Spring Boot"],
+            required_certifications=["Spring Boot and REST API Development"],
+            allowed_locations=["Hyderabad", "Bengaluru"],
+        )
+        weights = ATSWeights(
+            skills=90, experience=0, education=0, projects=0,
+            certifications=0, location=10,
+        )
+        validate_criteria_against_jd(
+            criteria,
+            "Java Developer role requiring Python. Work locations Hyderabad and Bengaluru.",
+            weights,
+        )
+
+    def test_positive_weighted_requirement_must_match_approved_jd(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Python")],
+            minimum_education_level="Bachelor",
+        )
+        weights = ATSWeights(
+            skills=90, experience=0, education=0, projects=0,
+            certifications=0, location=10,
+        )
+        with self.assertRaisesRegex(ValueError, "required skill"):
+            validate_criteria_against_jd(criteria, "Java Developer role requiring Java.", weights)
+
     def test_remote_location_is_not_required_in_approved_jd(self):
         criteria = ATSJobCriteria(
             jd_role="java_developer_intern",
@@ -189,14 +223,25 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIn("Information Technology", message)
         self.assertIn("Spring Boot", message)
 
-    def test_configured_criteria_cannot_have_zero_scoring_weight(self):
-        with self.assertRaisesRegex(ValidationError, "0% scoring weight"):
+    def test_configured_criteria_can_have_zero_weight_when_another_category_is_active(self):
+        config = ATSConfigUpdate(
+            weights=ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10),
+            criteria=ATSJobCriteria(
+                jd_role="java_developer_intern",
+                required_skills=[SkillRequirement(name="Python")],
+                minimum_education_level="Bachelor",
+            ),
+        )
+        self.assertEqual(config.weights.skills, 90)
+        self.assertEqual(config.weights.education, 0)
+
+    def test_at_least_one_configured_category_must_have_positive_weight(self):
+        with self.assertRaisesRegex(ValidationError, "positive scoring weight"):
             ATSConfigUpdate(
-                weights=ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10),
+                weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
                 criteria=ATSJobCriteria(
                     jd_role="java_developer_intern",
                     required_skills=[SkillRequirement(name="Python")],
-                    minimum_education_level="Bachelor",
                 ),
             )
 
