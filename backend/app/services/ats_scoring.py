@@ -112,9 +112,11 @@ def validate_criteria_against_jd(criteria: ATSJobCriteria | dict[str, Any], jd_t
     requirements.extend((item, "education field") for item in criteria.relevant_education_fields)
     requirements.extend((item, "project requirement") for item in criteria.project_keywords)
     requirements.extend((item, "certification requirement") for item in criteria.required_certifications)
-    requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
-    if criteria.location:
-        requirements.append((criteria.location, "location requirement"))
+    # Remote roles explicitly exclude location from both scoring and JD checks.
+    if not criteria.remote_allowed:
+        requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
+        if criteria.location:
+            requirements.append((criteria.location, "location requirement"))
     if criteria.minimum_education_level:
         requirements.append((criteria.minimum_education_level, "minimum education"))
 
