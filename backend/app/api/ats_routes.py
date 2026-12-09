@@ -27,7 +27,7 @@ def _default_config(job: Job) -> dict:
         required_skills=skills,
         minimum_experience_years=job.experience_min,
         minimum_education_level=job.education.strip() if job.education else None,
-        location=job.location,
+        location=job.location if not remote else None,
         allowed_locations=[job.location] if job.location and not remote else [],
         remote_allowed=remote,
     )
