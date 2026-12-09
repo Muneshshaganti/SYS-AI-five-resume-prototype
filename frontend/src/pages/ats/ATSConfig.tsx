@@ -14,6 +14,7 @@ const DEFAULT_WEIGHTS = {
 
 type WeightKey = keyof typeof DEFAULT_WEIGHTS;
 type JobOption = { id: number | string; title: string; status?: string };
+type ApprovedJD = { role: string; version_number: string | number; content: string; approved_at?: string };
 
 const splitList = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
 const listValue = (value: unknown) => Array.isArray(value)
@@ -48,6 +49,10 @@ export default function ATSConfig() {
   const [loadError, setLoadError] = useState('');
   const [configured, setConfigured] = useState(false);
   const [jdRole, setJdRole] = useState('');
+  const [approvedJD, setApprovedJD] = useState<ApprovedJD | null>(null);
+  const [jdLoading, setJdLoading] = useState(false);
+  const [jdLoadError, setJdLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
   const [minimumScore, setMinimumScore] = useState(60);
@@ -87,6 +92,9 @@ export default function ATSConfig() {
     let active = true;
     setLoadingConfig(true);
     setLoadError('');
+    setJdRole('');
+    setApprovedJD(null);
+    setSaveError('');
     api.get('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config')
       .then((response) => {
         if (!active) return;
@@ -115,16 +123,72 @@ export default function ATSConfig() {
     return () => { active = false; };
   }, [selectedJobId]);
 
+  useEffect(() => {
+    if (!jdRole) {
+      setApprovedJD(null);
+      setJdLoadError('');
+      setJdLoading(false);
+      return;
+    }
+    let active = true;
+    setJdLoading(true);
+    setApprovedJD(null);
+    setJdLoadError('');
+    api.get('/jds/' + encodeURIComponent(jdRole) + '/latest-approved')
+      .then((response) => {
+        if (!active) return;
+        const jd = response.data;
+        if (jd?.status !== 'approved' || typeof jd?.content !== 'string' || !jd.content.trim()) {
+          setJdLoadError('No approved JD version with content exists for this role. Create and approve a JD before saving ATS configuration.');
+          setApprovedJD(null);
+        } else {
+          setApprovedJD(jd);
+        }
+      })
+      .catch((error) => {
+        console.error('Failed to load approved JD preview', error);
+        if (active) {
+          setApprovedJD(null);
+          setJdLoadError(error?.response?.data?.detail || 'The latest approved JD could not be loaded. Check HR Admin access and the JD service.');
+        }
+      })
+      .finally(() => { if (active) setJdLoading(false); });
+    return () => { active = false; };
+  }, [jdRole]);
+
   const totalWeight = useMemo(
     () => Object.values(weights).reduce((total, value) => total + Number(value || 0), 0),
     [weights],
   );
+  const zeroWeightCriteria = [
+    { configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
+    { configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
+    { configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
+    { configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
+    { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
+    { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
+  ].filter((item) => item.configured && item.weight === 0);
+  const unusedWeightCategories = [
+    { configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
+    { configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
+    { configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
+    { configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
+    { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
+    { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
+  ].filter((item) => !item.configured && item.weight > 0);
+  const minimumExperienceValid = minimumExperience.trim() === ''
+    || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
   const valid = Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)
+    && minimumExperienceValid
     && Math.abs(totalWeight - 100) < 0.0001
     && minimumScore >= 0 && minimumScore <= 100
     && strongMatchScore >= minimumScore && strongMatchScore <= 100
     && minimumCoverage >= 0 && minimumCoverage <= 100
     && Boolean(jdRole)
+    && Boolean(approvedJD)
+    && !jdLoading
+    && !jdLoadError
+    && zeroWeightCriteria.length === 0
     && parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)
     && Boolean(
       parseSkills(requiredSkills).length
@@ -149,6 +213,7 @@ export default function ATSConfig() {
   };
 
   const handleSave = async () => {
+    setSaveError('');
     if (!selectedJobId) {
       toast.error('Select a job before saving ATS configuration.');
       return;
@@ -175,8 +240,8 @@ export default function ATSConfig() {
           relevant_education_fields: splitList(educationFields),
           project_keywords: splitList(projectKeywords),
           required_certifications: splitList(requiredCertifications),
-          location: splitList(allowedLocations)[0] || null,
-          allowed_locations: splitList(allowedLocations),
+          location: remoteAllowed ? null : (splitList(allowedLocations)[0] || null),
+          allowed_locations: remoteAllowed ? [] : splitList(allowedLocations),
           remote_allowed: remoteAllowed,
         },
       });
@@ -184,7 +249,12 @@ export default function ATSConfig() {
       toast.success('ATS configuration saved and approved for this job.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
-      toast.error(error?.response?.data?.detail || 'ATS configuration was not saved.');
+      const detail = error?.response?.data?.detail;
+      const message = Array.isArray(detail)
+        ? detail.map((item: any) => typeof item === 'string' ? item : item?.msg || JSON.stringify(item)).join('; ')
+        : (typeof detail === 'string' ? detail : 'ATS configuration was not saved.');
+      setSaveError(message);
+      toast.error(message);
     } finally {
       setSaving(false);
     }
@@ -215,6 +285,7 @@ export default function ATSConfig() {
       </div>
 
       {loadError && <div className="alert alert-amber mb-20" role="alert">{loadError}</div>}
+      {saveError && <div className="alert alert-amber mb-20" role="alert">{saveError}</div>}
       <div className="card card-pad mb-16">
         <div className="field" style={{ marginBottom: 0 }}>
           <label htmlFor="ats-job-select">Job opening</label>
@@ -233,6 +304,16 @@ export default function ATSConfig() {
         </div>
       )}
 
+      {zeroWeightCriteria.length > 0 && (
+        <div className="alert alert-amber mb-16" role="alert">
+          These configured criteria currently have 0% weight and will not affect candidate scores: {zeroWeightCriteria.map((item) => item.label).join(', ')}. Assign each category a non-zero weight or clear its requirements.
+        </div>
+      )}
+      {unusedWeightCategories.length > 0 && (
+        <div className="alert alert-amber mb-16" role="status">
+          These categories have weight but no matching requirement, so their weight is excluded from the effective score: {unusedWeightCategories.map((item) => item.label).join(', ')}. Active category weights are normalized against applicable evidence.
+        </div>
+      )}
       <div className="grid-2">
         <section className="card card-pad">
           <div className="section-title">Weighted scoring criteria</div>
@@ -251,6 +332,9 @@ export default function ATSConfig() {
                 value={weights[category.key]}
                 onChange={(event) => updateWeight(category.key, event.target.value)}
               />
+              {category.key === 'location' && remoteAllowed && (
+                <div className="text-xs text-slate">Remote is enabled, so location does not affect screening. Set this weight to 0 and redistribute it to applicable criteria; otherwise the remaining applicable weights are normalized.</div>
+              )}
               <div className="text-xs text-slate">{category.description}</div>
             </div>
           ))}
@@ -288,7 +372,17 @@ export default function ATSConfig() {
                 <option value="">Select an approved JD role</option>
                 {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <div className="text-xs text-slate">The backend verifies each configured requirement against the latest approved JD for this role.</div>
+              <div className="text-xs text-slate">Each scoring requirement must be supported by the latest approved JD for this role. The job opening and JD role are selected separately.</div>
+              {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
+              {jdLoadError && <div className="alert alert-amber mt-8" role="alert">{jdLoadError}</div>}
+              {approvedJD && (
+                <details className="mt-8">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    Preview approved JD v{approvedJD.version_number} — {JD_ROLES.find(([value]) => value === jdRole)?.[1] || jdRole}
+                  </summary>
+                  <pre className="text-xs mt-8" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 280, overflowY: 'auto' }}>{approvedJD.content}</pre>
+                </details>
+              )}
             </div>
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
@@ -320,7 +414,15 @@ export default function ATSConfig() {
               <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
             </div>
             <label className="flex items-center gap-8 text-sm">
-              <input type="checkbox" checked={remoteAllowed} onChange={(event) => setRemoteAllowed(event.target.checked)} />
+              <input
+                type="checkbox"
+                checked={remoteAllowed}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setRemoteAllowed(enabled);
+                  if (enabled) setAllowedLocations('');
+                }}
+              />
               Remote role — exclude location from ATS scoring
             </label>
           </section>

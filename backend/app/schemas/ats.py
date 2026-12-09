@@ -131,6 +131,23 @@ class ATSConfigUpdate(StrictSchema):
         ))
         if not has_criteria:
             raise ValueError("Configure at least one applicable ATS criterion before approval.")
+
+        weighted_criteria = (
+            (bool(criteria.required_skills), self.weights.skills, "technical skills"),
+            (criteria.minimum_experience_years is not None, self.weights.experience, "experience"),
+            (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education, "education"),
+            (bool(criteria.project_keywords), self.weights.projects, "projects"),
+            (bool(criteria.required_certifications), self.weights.certifications, "certifications"),
+            (bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed, self.weights.location, "location"),
+        )
+        zero_weight = [name for configured, weight, name in weighted_criteria if configured and weight == 0]
+        if zero_weight:
+            labels = ", ".join(zero_weight)
+            raise ValueError(
+                "Configured ATS criteria have 0% scoring weight and will not affect candidate scores: "
+                + labels
+                + ". Assign each category a non-zero weight or remove its criteria."
+            )
         return self
 
 

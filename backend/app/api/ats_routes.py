@@ -27,7 +27,7 @@ def _default_config(job: Job) -> dict:
         required_skills=skills,
         minimum_experience_years=job.experience_min,
         minimum_education_level=job.education.strip() if job.education else None,
-        location=job.location,
+        location=job.location if not remote else None,
         allowed_locations=[job.location] if job.location and not remote else [],
         remote_allowed=remote,
     )
@@ -67,13 +67,25 @@ def update_ats_config(
         raise HTTPException(status_code=404, detail="Job not found")
     if not payload.criteria.jd_role:
         raise HTTPException(status_code=422, detail="Select the approved JD role before saving ATS configuration.")
+
+    # A remote role must not retain a stale office location as a hidden ATS
+    # requirement. The UI disables location input, and the API enforces it too.
+    effective_payload = payload
+    if payload.criteria.remote_allowed:
+        effective_payload = payload.model_copy(update={
+            "criteria": payload.criteria.model_copy(update={
+                "location": None,
+                "allowed_locations": [],
+            })
+        })
+
     try:
         from jd_routes import get_latest_approved_jd
 
-        jd = get_latest_approved_jd(payload.criteria.jd_role)
+        jd = get_latest_approved_jd(effective_payload.criteria.jd_role)
         from app.services.ats_scoring import validate_criteria_against_jd
 
-        validate_criteria_against_jd(payload.criteria, jd["content"])
+        validate_criteria_against_jd(effective_payload.criteria, jd["content"])
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
@@ -84,7 +96,7 @@ def update_ats_config(
     version = int((job.ats_config or {}).get("version", 0)) + 1
     config = {
         "version": version,
-        **payload.model_dump(),
+        **effective_payload.model_dump(),
         "jd_version_number": int(jd["version_number"]),
         "jd_content_sha256": jd.get("content_sha256") or calculate_content_hash(jd["content"]),
         "configured": True,
