@@ -39,6 +39,21 @@ def s3_event(key, event_name="ObjectCreated:Put"):
 
 
 class TestLambdaHandler(unittest.TestCase):
+    def test_production_prompt_instructs_gemini_to_extract_all_six_categories(self):
+        prompt = lambda_function.build_evidence_extraction_prompt(
+            {
+                "required_skills": [{"name": "Python"}],
+                "minimum_experience_years": 0,
+            },
+            "Approved Java developer JD.",
+            "Synthetic resume text.",
+        )
+        for category in ("technical skills", "experience", "education", "projects", "certifications", "location"):
+            self.assertIn(category, prompt.lower())
+        self.assertIn("scoring weight is 0", prompt)
+        self.assertIn("verbatim excerpt", prompt)
+        self.assertIn("Never infer", prompt)
+
     def test_gemini_client_uses_local_env_key_without_secrets_manager(self):
         with (
             patch.dict(os.environ, {"GEMINI_API_KEY": "local-test-key"}, clear=False),
