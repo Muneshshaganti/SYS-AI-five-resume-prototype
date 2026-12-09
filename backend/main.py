@@ -1,4 +1,3 @@
-
 import logging
 
 from fastapi import FastAPI, HTTPException, status
@@ -8,8 +7,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_frontend_origins
 from app.api.auth_routes import router as auth_router
-from jd_routes import router as jd_router
-from app.db.session import engine
 from app.api.admin_routes import router as admin_router
 from app.api.job_routes import router as job_router
 from app.api.ats_routes import router as ats_router
@@ -17,12 +14,16 @@ from app.api.ats_integration_routes import router as ats_integration_router
 from app.api.candidate_routes import router as candidate_router
 from app.api.dashboard_routes import router as dashboard_router
 from app.api.assessment_routes import router as assessment_router, candidate_router as candidate_assessment_router
+from app.api.interview_routes import router as interview_router
+from app.api.platform_routes import router as platform_router
+from jd_routes import router as jd_router
+from app.db.session import engine
 
 
 app = FastAPI(
     title="SYS-AI Recruitment API",
     description="Backend API for the SYS-AI Recruitment Platform",
-    version="1.0.0"
+    version="1.1.0",
 )
 
 app.include_router(admin_router)
@@ -34,6 +35,9 @@ app.include_router(candidate_router)
 app.include_router(dashboard_router)
 app.include_router(assessment_router)
 app.include_router(candidate_assessment_router)
+app.include_router(interview_router)
+app.include_router(platform_router)
+app.include_router(jd_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,15 +47,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(jd_router)
-
 
 @app.get("/api/v1/health")
 def health_check():
-    return {
-        "status": "success",
-        "message": "SYS-AI Backend is running"
-    }
+    return {"status": "success", "message": "SYS-AI Backend is running"}
 
 
 @app.get("/api/v1/health/ready")
@@ -59,12 +58,7 @@ def readiness_check():
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
-
-        return {
-            "status": "success",
-            "database": "connected"
-        }
-
+        return {"status": "success", "database": "connected"}
     except SQLAlchemyError as error:
         logging.getLogger(__name__).warning("Database readiness check failed: %s", error)
         raise HTTPException(
