@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
@@ -10,10 +10,9 @@ type DashboardStats = {
   ats_completed: number;
   strong_matches: number;
   processing_failures: number;
-  assessments_pending: number | null;
-  interviews_scheduled: number | null;
-  final_decisions: number | null;
-  unavailable_metrics?: Record<string, string>;
+  assessments_pending: number;
+  interviews_scheduled: number;
+  final_decisions: number;
 };
 
 type JobRecord = {
@@ -26,7 +25,7 @@ type JobRecord = {
 
 const formatMetric = (value: number | null | undefined, loaded: boolean) => {
   if (!loaded) return '—';
-  if (value === null || value === undefined) return 'Not available';
+  if (value === null || value === undefined) return '0';
   return value.toLocaleString();
 };
 
@@ -38,34 +37,30 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setLoading(true);
-      setError('');
-      const [statsResult, jobsResult] = await Promise.allSettled([
-        api.get('/dashboard/stats'),
-        api.get('/jobs/'),
-      ]);
-      if (!active) return;
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    const [statsResult, jobsResult] = await Promise.allSettled([
+      api.get('/dashboard/stats'),
+      api.get('/jobs/'),
+    ]);
 
-      if (statsResult.status === 'fulfilled') {
-        setStats(statsResult.value.data);
-      } else {
-        console.error('Dashboard metrics could not be loaded', statsResult.reason);
-        setError('Dashboard metrics could not be loaded. Check API access and database availability.');
-      }
+    if (statsResult.status === 'fulfilled') {
+      setStats(statsResult.value.data);
+    } else {
+      console.error('Dashboard metrics could not be loaded', statsResult.reason);
+      setError('Dashboard metrics could not be loaded. Check API access and database availability.');
+    }
 
-      if (jobsResult.status === 'fulfilled') {
-        setJobs(jobsResult.value.data?.jobs || []);
-      } else {
-        console.error('Dashboard job list could not be loaded', jobsResult.reason);
-      }
-      setLoading(false);
-    };
-    void load();
-    return () => { active = false; };
+    if (jobsResult.status === 'fulfilled') {
+      setJobs(jobsResult.value.data?.jobs || []);
+    } else {
+      console.error('Dashboard job list could not be loaded', jobsResult.reason);
+    }
+    setLoading(false);
   }, []);
+
+  useEffect(() => { void load(); }, [load]);
 
   const metrics = [
     { key: 'total_candidates', label: 'Total Candidates', value: stats?.total_candidates, tone: 'stripe-indigo', route: '/candidates' },
@@ -74,7 +69,7 @@ export default function Dashboard() {
     { key: 'ats_completed', label: 'ATS Completed', value: stats?.ats_completed, tone: 'stripe-gold', route: '/candidates' },
     { key: 'strong_matches', label: 'Strong Matches', value: stats?.strong_matches, tone: 'stripe-green', route: '/candidates' },
     { key: 'processing_failures', label: 'Processing Failures', value: stats?.processing_failures, tone: 'stripe-red', route: '/candidates' },
-    { key: 'assessments_pending', label: 'Assessments Pending', value: stats?.assessments_pending, tone: 'stripe-amber', route: '/assessment' },
+    { key: 'assessments_pending', label: 'Assessments Pending', value: stats?.assessments_pending, tone: 'stripe-amber', route: '/invitations' },
     { key: 'interviews_scheduled', label: 'Interviews Scheduled', value: stats?.interviews_scheduled, tone: 'stripe-indigo', route: '/hr-interviews' },
     { key: 'final_decisions', label: 'Final Decisions', value: stats?.final_decisions, tone: 'stripe-gold', route: '/decisions' },
   ];
@@ -94,6 +89,7 @@ export default function Dashboard() {
         </div>
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={() => navigate('/analytics')}>Analytics</button>
+          <button className="btn btn-outline" onClick={() => void load()} disabled={loading}>Refresh</button>
           <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>Create Job</button>
         </div>
       </div>
@@ -113,9 +109,6 @@ export default function Dashboard() {
               {formatMetric(metric.value, !loading && Boolean(stats))}
             </div>
             <div className="lbl">{metric.label}</div>
-            {metric.value === null && !loading && stats?.unavailable_metrics?.[metric.key] && (
-              <div className="text-xs text-slate mt-6">{stats.unavailable_metrics[metric.key]}</div>
-            )}
           </button>
         ))}
       </div>
@@ -160,13 +153,6 @@ export default function Dashboard() {
           <button className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('/jobs')}>View all jobs</button>
         </section>
       </div>
-
-      <section className="card card-pad">
-        <div className="section-title">Metrics not yet connected</div>
-        <p className="text-sm text-slate">
-          Assessment and interview totals display as “Not available” until those modules persist their records and expose reporting endpoints. Final decisions are counted from saved application outcomes.
-        </p>
-      </section>
     </div>
   );
 }
