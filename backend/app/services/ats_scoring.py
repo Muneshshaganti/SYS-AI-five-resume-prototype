@@ -120,19 +120,22 @@ def validate_criteria_against_jd(criteria: ATSJobCriteria | dict[str, Any], jd_t
     if criteria.minimum_education_level:
         requirements.append((criteria.minimum_education_level, "minimum education"))
 
+    issues: list[str] = []
     for phrase, label in requirements:
         if not _phrase_in(jd_text, phrase):
-            raise ValueError(f"Configured {label} is not present in the selected approved JD: {phrase}.")
+            issues.append(f"Configured {label} is not present in the selected approved JD: {phrase}.")
 
     if criteria.minimum_experience_years is not None:
         years = criteria.minimum_experience_years
         number = re.escape(f"{years:g}")
         pattern = rf"(?<!\d){number}\s*\+?\s*(?:years?|yrs?)\b"
         if not re.search(pattern, jd_text, flags=re.IGNORECASE):
-            raise ValueError("Configured minimum experience is not supported by a years requirement in the approved JD.")
+            issues.append("Configured minimum experience is not supported by a years requirement in the approved JD.")
 
     if criteria.remote_allowed and not _phrase_in(jd_text, "remote"):
-        raise ValueError("Remote eligibility is not explicitly stated in the approved JD.")
+        issues.append("Remote eligibility is not explicitly stated in the approved JD.")
+    if issues:
+        raise ValueError(" ".join(issues))
     return criteria
 
 
