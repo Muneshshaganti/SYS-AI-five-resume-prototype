@@ -106,6 +106,7 @@ def _serialize_result(result: ATSResult | None):
         "matched_skills": result.matched_skills,
         "missing_skills": result.missing_skills,
         "evidence": result.evidence,
+        "candidate_evidence": result.evidence.get("candidate_evidence"),
         "explanation": result.explanation,
         "scoring_version": result.scoring_version,
         "config_version": result.config_version,
