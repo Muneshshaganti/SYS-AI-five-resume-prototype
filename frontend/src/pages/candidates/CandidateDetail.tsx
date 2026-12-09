@@ -377,7 +377,7 @@ export default function CandidateDetail() {
                         <EvidenceQuotes quotes={result.candidate_evidence.experience.evidence} />
                         {result.candidate_evidence.experience.positions?.length ? (
                           <div className="mt-10 space-y-8">
-                            {result.candidate_evidence.(experience.positions || []).map((position, index) => (
+                            {(result.candidate_evidence.experience.positions || []).map((position, index) => (
                               <div key={index} className="border-t pt-8">
                                 <b className="text-sm">{position.role_title}</b>
                                 {position.company && <span className="text-sm"> · {position.company}</span>}
@@ -407,7 +407,7 @@ export default function CandidateDetail() {
                         <EvidenceQuotes quotes={result.candidate_evidence.education.evidence} />
                         {result.candidate_evidence.education.records?.length ? (
                           <div className="mt-10 space-y-8">
-                            {result.candidate_evidence.(education.records || []).map((record, index) => (
+                            {(result.candidate_evidence.education.records || []).map((record, index) => (
                               <div key={index} className="border-t pt-8">
                                 <b className="text-sm">{record.qualification}</b>
                                 {record.field_of_study && <span className="text-sm"> · {record.field_of_study}</span>}
