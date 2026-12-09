@@ -55,8 +55,28 @@ class SkillEvidence(StrictSchema):
     evidence: list[EvidenceQuote] = Field(default_factory=list)
 
 
+class ExperienceRecord(StrictSchema):
+    role_title: str = Field(min_length=1, max_length=160)
+    company: str | None = Field(default=None, max_length=160)
+    start_date: str | None = Field(default=None, max_length=40)
+    end_date: str | None = Field(default=None, max_length=40)
+    summary: str = Field(default="", max_length=1500)
+    evidence: list[EvidenceQuote] = Field(default_factory=list)
+
+
 class ExperienceEvidence(StrictSchema):
-    years: float = Field(ge=0, le=60)
+    # Total years are scored only when the resume explicitly supports a number.
+    # Role history remains available even when the total duration is not stated.
+    years: float | None = Field(default=None, ge=0, le=60)
+    evidence: list[EvidenceQuote] = Field(default_factory=list)
+    positions: list[ExperienceRecord] = Field(default_factory=list)
+
+
+class EducationRecord(StrictSchema):
+    qualification: str = Field(min_length=1, max_length=120)
+    field_of_study: str | None = Field(default=None, max_length=160)
+    institution: str | None = Field(default=None, max_length=180)
+    graduation_year: int | None = Field(default=None, ge=1900, le=2100)
     evidence: list[EvidenceQuote] = Field(default_factory=list)
 
 
@@ -64,6 +84,7 @@ class EducationEvidence(StrictSchema):
     qualification: str = Field(min_length=1, max_length=120)
     field_of_study: str | None = Field(default=None, max_length=160)
     evidence: list[EvidenceQuote] = Field(default_factory=list)
+    records: list[EducationRecord] = Field(default_factory=list)
 
 
 class ProjectEvidence(StrictSchema):
@@ -237,6 +258,7 @@ class ATSResultSyncRequest(StrictSchema):
     missing_skills: list[str] = Field(default_factory=list)
     explanation: str = Field(min_length=1, max_length=4000)
     evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
+    candidate_evidence: CandidateEvidence | None = None
     recommendation: Literal[
         "Strong match; HR review required",
         "Review required by HR",
