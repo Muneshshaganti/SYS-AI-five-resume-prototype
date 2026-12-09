@@ -267,6 +267,7 @@ def _sync_output_to_api(output):
         "category_scores": output["category_scores"],
         "matched_skills": output["matched_skills"],
         "missing_skills": output["missing_skills"],
+        "candidate_evidence": output.get("candidate_evidence"),
         "explanation": output["explanation"],
         "evidence_based_reasoning": output["evidence_based_reasoning"],
         "recommendation": output["recommendation"],
@@ -337,12 +338,42 @@ def _result_schema():
         "type": "object", "properties": {"name": {"type": "string"}, "evidence": evidence_list()},
         "required": ["name", "evidence"], "additionalProperties": False,
     }})
+    experience_position = {
+        "type": "object",
+        "properties": {
+            "role_title": {"type": "string"},
+            "company": {"type": "string", "nullable": True},
+            "start_date": {"type": "string", "nullable": True},
+            "end_date": {"type": "string", "nullable": True},
+            "summary": {"type": "string"},
+            "evidence": evidence_list(),
+        },
+        "required": ["role_title", "company", "start_date", "end_date", "summary", "evidence"],
+        "additionalProperties": False,
+    }
     experience = nullable({"type": "object", "properties": {
-        "years": {"type": "number", "minimum": 0, "maximum": 60}, "evidence": evidence_list(),
-    }, "required": ["years", "evidence"], "additionalProperties": False})
+        "years": {"type": "number", "minimum": 0, "maximum": 60, "nullable": True},
+        "evidence": evidence_list(),
+        "positions": {"type": "array", "items": experience_position},
+    }, "required": ["years", "evidence", "positions"], "additionalProperties": False})
+    education_record = {
+        "type": "object",
+        "properties": {
+            "qualification": {"type": "string"},
+            "field_of_study": {"type": "string", "nullable": True},
+            "institution": {"type": "string", "nullable": True},
+            "graduation_year": {"type": "integer", "minimum": 1900, "maximum": 2100, "nullable": True},
+            "evidence": evidence_list(),
+        },
+        "required": ["qualification", "field_of_study", "institution", "graduation_year", "evidence"],
+        "additionalProperties": False,
+    }
     education = nullable({"type": "object", "properties": {
-        "qualification": {"type": "string"}, "field_of_study": {"type": "string", "nullable": True}, "evidence": evidence_list(),
-    }, "required": ["qualification", "field_of_study", "evidence"], "additionalProperties": False})
+        "qualification": {"type": "string"},
+        "field_of_study": {"type": "string", "nullable": True},
+        "evidence": evidence_list(),
+        "records": {"type": "array", "items": education_record},
+    }, "required": ["qualification", "field_of_study", "evidence", "records"], "additionalProperties": False})
     projects = nullable({"type": "array", "items": {
         "type": "object", "properties": {"title": {"type": "string"}, "summary": {"type": "string"}, "evidence": evidence_list()},
         "required": ["title", "summary", "evidence"], "additionalProperties": False,
@@ -401,7 +432,11 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         raise ValueError("FastAPI and Lambda scoring versions do not match.")
     if configuration_fingerprint(config) != config.get("fingerprint"):
         raise ValueError("ATS configuration fingerprint validation failed.")
-    criteria = validate_criteria_against_jd(config["criteria"], jd["content"])
+    criteria = validate_criteria_against_jd(
+        config["criteria"],
+        jd["content"],
+        config.get("weights"),
+    )
     from jd_versioning import calculate_content_hash
 
     jd_hash = calculate_content_hash(jd["content"])
@@ -420,13 +455,18 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         raise ValueError("No selectable resume text was extracted; scanned documents need a separately configured OCR workflow.")
     criteria_summary = json.dumps(criteria.model_dump(), ensure_ascii=False, sort_keys=True)
     prompt = "\n".join([
-        "Extract candidate evidence from this resume for the configured criteria and approved job description.",
-        "Return only the exact JSON schema. Extract evidence only. Never score, explain, rank, recommend, hire, or reject the candidate.",
-        "Every evidence.text value must be a verbatim excerpt from RESUME TEXT. Do not paraphrase evidence.",
-        "Use null when extraction for a category is unavailable. Use an empty array when extraction completed and no relevant items were found.",
-        "Only report explicit resume content. Never infer protected or unrelated personal characteristics, location, qualifications, or experience.",
-        "For experience, cite an excerpt that explicitly supports the years value. For education, cite qualification and field when available.",
-        "For location, use only an explicit location excerpt. Do not infer from phones, schools, or employers.",
+        "Extract the candidate's complete factual resume profile. Always process all six categories: technical skills, experience, education, projects, certifications, and location.",
+        "Do not skip a category because its ATS scoring weight is 0 or because the HR criteria do not mention it. Zero weight disables scoring only; it does not disable extraction.",
+        "Return only the exact JSON schema. Extract evidence only. Never score, rank, recommend, hire, reject, or infer a missing fact.",
+        "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
+        "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
+        "For experience, extract each employment/role entry with its title, employer, start/end dates when stated, and a short factual summary. Set total years only when the resume explicitly states a verifiable total. If it only lists dates, set years to null rather than estimating a score.",
+        "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available.",
+        "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
+        "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
+        "For location, use only an explicitly stated current/residential location. Never infer location from phone numbers, schools, employers, or country codes.",
+        "Use null when a single-object category is unavailable. Use an empty array when a list category was checked but no relevant items were found. Preserve unknown values as null or empty; never guess.",
+        "Do not infer age, gender, race, religion, health, nationality, or any other protected/unrelated personal characteristic.",
         "APPROVED JOB DESCRIPTION:", jd["content"], "CONFIGURED CRITERIA:", criteria_summary, "RESUME TEXT:", resume_text,
     ])
     model_response = get_gemini_client().models.generate_content(
