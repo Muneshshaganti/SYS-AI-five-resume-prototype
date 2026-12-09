@@ -185,8 +185,12 @@ class ATSEvaluateApplicationRequest(StrictSchema):
                 quotes.extend(item.evidence)
         if self.evidence.experience:
             quotes.extend(self.evidence.experience.evidence)
+            for position in self.evidence.experience.positions:
+                quotes.extend(position.evidence)
         if self.evidence.education:
             quotes.extend(self.evidence.education.evidence)
+            for record in self.evidence.education.records:
+                quotes.extend(record.evidence)
         if self.evidence.location:
             quotes.extend(self.evidence.location.evidence)
 
