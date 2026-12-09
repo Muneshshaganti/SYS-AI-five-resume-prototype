@@ -10,6 +10,7 @@ does not upload a resume, write to AWS, or create an ATS screening result.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 
 from app.schemas.ats import ATSJobCriteria, SkillRequirement  # noqa: E402
+from app.services.ats_scoring import SCORING_VERSION  # noqa: E402
 from lambda_function import (  # noqa: E402
     _result_schema,
     build_evidence_extraction_prompt,
@@ -67,7 +69,7 @@ def main() -> int:
 
     try:
         response = get_gemini_client().models.generate_content(
-            model=__import__("os").getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
             contents=prompt,
             config={
                 "response_mime_type": "application/json",
@@ -102,7 +104,7 @@ def main() -> int:
             raise RuntimeError("One or more required extraction categories were empty: " + ", ".join(failed))
 
         print("Gemini live extraction: OK")
-        print(f"Scoring version: {__import__('app.services.ats_scoring', fromlist=['SCORING_VERSION']).SCORING_VERSION}")
+        print(f"Scoring version: {SCORING_VERSION}")
         print("Citation validation: OK")
         print("All six categories were extracted from the synthetic resume.")
         return 0
