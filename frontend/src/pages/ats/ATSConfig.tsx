@@ -173,27 +173,32 @@ export default function ATSConfig() {
   const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
   const minimumExperienceValid = minimumExperience.trim() === ''
     || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
-  const valid = Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)
-    && minimumExperienceValid
-    && Math.abs(totalWeight - 100) < 0.0001
-    && minimumScore >= 0 && minimumScore <= 100
-    && strongMatchScore >= minimumScore && strongMatchScore <= 100
-    && minimumCoverage >= 0 && minimumCoverage <= 100
-    && Boolean(jdRole)
-    && Boolean(approvedJD)
-    && !jdLoading
-    && !jdLoadError
-    && hasWeightedCriterion
-    && parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)
-    && Boolean(
-      parseSkills(requiredSkills).length
-      || minimumExperience.trim()
-      || minimumEducation.trim()
-      || educationFields.trim()
-      || projectKeywords.trim()
-      || requiredCertifications.trim()
-      || (allowedLocations.trim() && !remoteAllowed)
-    );
+  const validationErrors = (() => {
+    const errors: string[] = [];
+    if (loadError) errors.push(loadError);
+    if (!selectedJobId) errors.push('Select a job opening.');
+    if (jobsLoading || loadingConfig) errors.push('Wait until the saved job configuration has finished loading.');
+    if (!jdRole) errors.push('Select the approved Job Description role.');
+    if (jdLoading) errors.push('Wait until the approved Job Description finishes loading.');
+    if (jdLoadError) errors.push(jdLoadError);
+    if (jdRole && !approvedJD && !jdLoading && !jdLoadError) errors.push('An approved Job Description with content is required.');
+    if (!Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)) {
+      errors.push('Every category weight must be between 0 and 100.');
+    }
+    if (Math.abs(totalWeight - 100) >= 0.0001) errors.push('Category weights must total exactly 100%.');
+    if (!minimumExperienceValid) errors.push('Minimum experience must be between 0 and 60 years.');
+    if (minimumScore < 0 || minimumScore > 100) errors.push('Minimum screening score must be between 0 and 100.');
+    if (strongMatchScore < minimumScore || strongMatchScore > 100) errors.push('Strong match score must be at least the minimum screening score and no more than 100.');
+    if (minimumCoverage < 0 || minimumCoverage > 100) errors.push('Minimum evidence coverage must be between 0 and 100.');
+    if (!hasWeightedCriterion) errors.push('Configure at least one requirement with a positive scoring weight.');
+    if (!criterionCategories.some((item) => item.configured)) errors.push('Add at least one job-specific requirement.');
+    if (!parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)) {
+      errors.push('Each skill importance must be a whole number from 1 to 5.');
+    }
+    return errors;
+  })();
+  const valid = validationErrors.length === 0;
+  const canAttemptSave = Boolean(selectedJobId) && !jobsLoading && !loadingConfig && !saving;
 
   const updateWeight = (key: WeightKey, value: string) => {
     const parsed = Number(value);
@@ -214,7 +219,9 @@ export default function ATSConfig() {
       return;
     }
     if (!valid) {
-      toast.error('Choose an approved JD, configure at least one scoring requirement, total the weights to 100%, and order the screening thresholds correctly.');
+      const message = validationErrors[0] || 'Review the ATS configuration before saving.';
+      setSaveError(validationErrors.join(' '));
+      toast.error(message);
       return;
     }
     setSaving(true);
@@ -273,7 +280,7 @@ export default function ATSConfig() {
         </div>
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={handleReset} disabled={saving || loadingConfig}>Reset default weights</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={saving || loadingConfig || !selectedJobId || !valid}>
+          <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
             {saving ? 'Saving…' : 'Save Configuration'}
           </button>
         </div>
@@ -281,6 +288,14 @@ export default function ATSConfig() {
 
       {loadError && <div className="alert alert-amber mb-20" role="alert">{loadError}</div>}
       {saveError && <div className="alert alert-amber mb-20" role="alert">{saveError}</div>}
+      {!valid && !jobsLoading && !loadingConfig && (
+        <div className="alert alert-amber mb-20" role="status">
+          <b>Save requirements:</b>
+          <ul className="list-disc pl-20 mt-6">
+            {validationErrors.map((message) => <li key={message}>{message}</li>)}
+          </ul>
+        </div>
+      )}
       <div className="card card-pad mb-16">
         <div className="field" style={{ marginBottom: 0 }}>
           <label htmlFor="ats-job-select">Job opening</label>
@@ -312,6 +327,9 @@ export default function ATSConfig() {
       <div className="grid-2">
         <section className="card card-pad">
           <div className="section-title">Weighted scoring criteria</div>
+          <p className="text-xs text-slate mb-12">
+            Gemini extracts all six resume categories for every candidate, regardless of scoring weight. These percentages control only the deterministic ATS score; a 0% category is still available in the candidate evidence profile.
+          </p>
           {categories.map((category) => (
             <div className="field" key={category.key}>
               <div className="flex justify-between items-center">
@@ -426,7 +444,7 @@ export default function ATSConfig() {
 
       <div className="flex gap-8 justify-end mt-20">
         <button className="btn btn-outline" onClick={() => navigate('/jobs')}>Back to Jobs</button>
-        <button className="btn btn-primary" onClick={handleSave} disabled={saving || loadingConfig || !selectedJobId || !valid}>
+        <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
           {saving ? 'Saving…' : 'Save ATS Configuration'}
         </button>
       </div>

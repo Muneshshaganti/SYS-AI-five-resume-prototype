@@ -14,7 +14,17 @@ from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 
+# Local development may load backend/.env. Lambda does not package that file;
+# production secrets continue to come from AWS Secrets Manager.
+try:
+    from dotenv import load_dotenv
+    _ROOT_DIR = Path(__file__).resolve().parent
+    load_dotenv(_ROOT_DIR / ".env", override=False)
+    load_dotenv(_ROOT_DIR / "backend" / ".env", override=False)
+except ImportError:
+    pass
 
 import boto3
 from botocore.exceptions import ClientError
@@ -82,18 +92,25 @@ def detect_role(key):
     raise ValueError("Cannot identify JD role from S3 prefix or filename. Use a role-specific prefix or filename; refusing to guess.")
 
 def get_gemini_client():
-    secret = secrets.get_secret_value(SecretId=SECRET_ID)["SecretString"]
-    try:
-        parsed = json.loads(secret)
-        if not isinstance(parsed, dict):
-            raise ValueError("Gemini secret JSON must be an object.")
-        api_key = parsed.get("GEMINI_API_KEY") or parsed.get("api_key")
-        if not api_key:
-            raise ValueError("Secret JSON must contain GEMINI_API_KEY or api_key.")
-    except json.JSONDecodeError:
-        api_key = secret
+    # A direct environment key is intended for local development only.
+    # Deployed Lambda functions should leave GEMINI_API_KEY unset and use
+    # the scoped Secrets Manager secret configured by GEMINI_SECRET_ID.
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        secret = secrets.get_secret_value(SecretId=os.getenv("GEMINI_SECRET_ID", SECRET_ID))["SecretString"]
+        try:
+            parsed = json.loads(secret)
+            if not isinstance(parsed, dict):
+                raise ValueError("Gemini secret JSON must be an object.")
+            api_key = parsed.get("GEMINI_API_KEY") or parsed.get("api_key")
+            if not api_key:
+                raise ValueError("Secret JSON must contain GEMINI_API_KEY or api_key.")
+        except json.JSONDecodeError:
+            api_key = secret
 
-    return genai.Client(api_key=api_key)
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("A Gemini API key is required through GEMINI_API_KEY or AWS Secrets Manager.")
+    return genai.Client(api_key=api_key.strip())
 
 
 def extract_text(filename, raw_bytes):
@@ -321,6 +338,27 @@ def _reclaim_missing_completed_result(processing_id):
     return owner
 
 
+def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
+    """Use the same six-category prompt for production processing and live smoke tests."""
+    criteria_data = criteria.model_dump() if hasattr(criteria, "model_dump") else criteria
+    criteria_summary = json.dumps(criteria_data, ensure_ascii=False, sort_keys=True)
+    return "\n".join([
+        "Extract the candidate's complete factual resume profile. Always process all six categories: technical skills, experience, education, projects, certifications, and location.",
+        "Do not skip a category because its ATS scoring weight is 0 or because the HR criteria do not mention it. Zero weight disables scoring only; it does not disable extraction.",
+        "Return only the exact JSON schema. Extract evidence only. Never score, rank, recommend, hire, reject, or infer a missing fact.",
+        "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
+        "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
+        "For experience, extract each employment/role entry with its title, employer, start/end dates when stated, and a short factual summary. Set total years only when the resume explicitly states a verifiable total. If it only lists dates, set years to null rather than estimating a score.",
+        "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available.",
+        "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
+        "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
+        "For location, use only an explicitly stated current/residential location. Never infer location from phone numbers, schools, employers, or country codes.",
+        "Use null when a single-object category is unavailable. Use an empty array when a list category was checked but no relevant items were found. Preserve unknown values as null or empty; never guess.",
+        "Do not infer age, gender, race, religion, health, nationality, or any other protected/unrelated personal characteristic.",
+        "APPROVED JOB DESCRIPTION:", jd_text, "CONFIGURED CRITERIA:", criteria_summary, "RESUME TEXT:", resume_text,
+    ])
+
+
 def _result_schema():
     quote = {
         "type": "object",
@@ -453,22 +491,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
     resume_text = extract_text(key, raw_bytes)[:MAX_TEXT_CHARS]
     if not resume_text.strip():
         raise ValueError("No selectable resume text was extracted; scanned documents need a separately configured OCR workflow.")
-    criteria_summary = json.dumps(criteria.model_dump(), ensure_ascii=False, sort_keys=True)
-    prompt = "\n".join([
-        "Extract the candidate's complete factual resume profile. Always process all six categories: technical skills, experience, education, projects, certifications, and location.",
-        "Do not skip a category because its ATS scoring weight is 0 or because the HR criteria do not mention it. Zero weight disables scoring only; it does not disable extraction.",
-        "Return only the exact JSON schema. Extract evidence only. Never score, rank, recommend, hire, reject, or infer a missing fact.",
-        "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
-        "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
-        "For experience, extract each employment/role entry with its title, employer, start/end dates when stated, and a short factual summary. Set total years only when the resume explicitly states a verifiable total. If it only lists dates, set years to null rather than estimating a score.",
-        "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available.",
-        "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
-        "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
-        "For location, use only an explicitly stated current/residential location. Never infer location from phone numbers, schools, employers, or country codes.",
-        "Use null when a single-object category is unavailable. Use an empty array when a list category was checked but no relevant items were found. Preserve unknown values as null or empty; never guess.",
-        "Do not infer age, gender, race, religion, health, nationality, or any other protected/unrelated personal characteristic.",
-        "APPROVED JOB DESCRIPTION:", jd["content"], "CONFIGURED CRITERIA:", criteria_summary, "RESUME TEXT:", resume_text,
-    ])
+    prompt = build_evidence_extraction_prompt(criteria, jd["content"], resume_text)
     model_response = get_gemini_client().models.generate_content(
         model=MODEL, contents=prompt,
         config={"response_mime_type": "application/json", "response_json_schema": _result_schema()},
