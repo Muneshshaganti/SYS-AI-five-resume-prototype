@@ -200,7 +200,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
     target, item = criteria.minimum_experience_years, evidence.experience
     if target is None:
         return _empty_category(weight, "NOT_APPLICABLE", "No minimum experience requirement is configured.")
-    if item is None or not _has_evidence(item.evidence):
+    if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Experience evidence is not available.")
     if item.years is None:
         return _empty_category(
@@ -208,6 +208,8 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             "PENDING_EVIDENCE",
             "Employment history was extracted, but the resume does not state a verifiable total-years figure for deterministic scoring.",
         )
+    if not _has_evidence(item.evidence):
+        return _empty_category(weight, "PENDING_EVIDENCE", "A total-years figure was extracted but no supporting resume excerpt was supplied.")
     numeric_evidence = False
     for quote in item.evidence:
         numbers = re.findall(r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b", quote.text, flags=re.IGNORECASE)
