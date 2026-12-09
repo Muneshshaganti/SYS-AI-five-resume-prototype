@@ -186,7 +186,7 @@ export default function HRInterviews() {
         <div className="section-title">Interview scorecard · #{scorecardId}</div>
         <div className="grid-2">
           <div className="field"><label>Overall score (0–100)</label><input type="number" min={0} max={100} value={score} onChange={(event) => setScore(Number(event.target.value))} required /></div>
-          <div className="field"><label>Recommendation</label><select value={recommendation} onChange={(event) => setRecommendation(event.target.value)}><option value="STRONG_YES">Strong yes</option><option value="YES">Yes</option><option value="HOLD">Hold</option><option value="NO">No</option></select></div>
+          <div className="field"><label>Recommendation</label><select value={recommendation} onChange={(event) => setRecommendation(event.target.value)}><option value="SELECT">Select</option><option value="HOLD">Hold</option><option value="REJECT">Reject</option></select></div>
           <div className="field"><label>Strengths (one per line)</label><textarea rows={3} value={strengths} onChange={(event) => setStrengths(event.target.value)} /></div>
           <div className="field"><label>Interview notes</label><textarea rows={3} required minLength={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
         </div>
