@@ -14,7 +14,17 @@ from urllib.parse import urlsplit
 from datetime import datetime, timezone
 from decimal import Decimal
 from io import BytesIO
+from pathlib import Path
 
+# Local development may load backend/.env. Lambda does not package that file;
+# production secrets continue to come from AWS Secrets Manager.
+try:
+    from dotenv import load_dotenv
+    _ROOT_DIR = Path(__file__).resolve().parent
+    load_dotenv(_ROOT_DIR / ".env", override=False)
+    load_dotenv(_ROOT_DIR / "backend" / ".env", override=False)
+except ImportError:
+    pass
 
 import boto3
 from botocore.exceptions import ClientError
@@ -82,18 +92,25 @@ def detect_role(key):
     raise ValueError("Cannot identify JD role from S3 prefix or filename. Use a role-specific prefix or filename; refusing to guess.")
 
 def get_gemini_client():
-    secret = secrets.get_secret_value(SecretId=SECRET_ID)["SecretString"]
-    try:
-        parsed = json.loads(secret)
-        if not isinstance(parsed, dict):
-            raise ValueError("Gemini secret JSON must be an object.")
-        api_key = parsed.get("GEMINI_API_KEY") or parsed.get("api_key")
-        if not api_key:
-            raise ValueError("Secret JSON must contain GEMINI_API_KEY or api_key.")
-    except json.JSONDecodeError:
-        api_key = secret
+    # A direct environment key is intended for local development only.
+    # Deployed Lambda functions should leave GEMINI_API_KEY unset and use
+    # the scoped Secrets Manager secret configured by GEMINI_SECRET_ID.
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        secret = secrets.get_secret_value(SecretId=os.getenv("GEMINI_SECRET_ID", SECRET_ID))["SecretString"]
+        try:
+            parsed = json.loads(secret)
+            if not isinstance(parsed, dict):
+                raise ValueError("Gemini secret JSON must be an object.")
+            api_key = parsed.get("GEMINI_API_KEY") or parsed.get("api_key")
+            if not api_key:
+                raise ValueError("Secret JSON must contain GEMINI_API_KEY or api_key.")
+        except json.JSONDecodeError:
+            api_key = secret
 
-    return genai.Client(api_key=api_key)
+    if not isinstance(api_key, str) or not api_key.strip():
+        raise ValueError("A Gemini API key is required through GEMINI_API_KEY or AWS Secrets Manager.")
+    return genai.Client(api_key=api_key.strip())
 
 
 def extract_text(filename, raw_bytes):
