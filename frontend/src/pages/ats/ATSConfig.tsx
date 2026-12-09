@@ -445,7 +445,7 @@ export default function ATSConfig() {
 
       <div className="flex gap-8 justify-end mt-20">
         <button className="btn btn-outline" onClick={() => navigate('/jobs')}>Back to Jobs</button>
-        <button className="btn btn-primary" onClick={handleSave} disabled={saving || loadingConfig || !selectedJobId || !valid}>
+        <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
           {saving ? 'Saving…' : 'Save ATS Configuration'}
         </button>
       </div>
