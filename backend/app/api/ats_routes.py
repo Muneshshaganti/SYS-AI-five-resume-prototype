@@ -35,6 +35,7 @@ def _default_config(job: Job) -> dict:
         "version": 0,
         "configured": False,
         "approval_status": "PROPOSED_DEFAULTS",
+        "recruitment_profile": "general_technical",
         "weights": ATSWeights().model_dump(),
         "thresholds": ATSThresholds().model_dump(),
         "criteria": criteria.model_dump(),
