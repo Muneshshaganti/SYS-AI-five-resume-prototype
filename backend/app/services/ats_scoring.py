@@ -30,6 +30,10 @@ def configuration_fingerprint(config: dict[str, Any]) -> str:
         "thresholds": config["thresholds"],
         "criteria": config["criteria"],
     }
+    # Older approved configurations do not have this metadata field. Keep
+    # their fingerprints valid while binding the profile on newly saved configs.
+    if "recruitment_profile" in config:
+        canonical["recruitment_profile"] = config["recruitment_profile"]
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 

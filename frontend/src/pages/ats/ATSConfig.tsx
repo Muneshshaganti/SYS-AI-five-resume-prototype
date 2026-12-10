@@ -5,14 +5,63 @@ import toast from 'react-hot-toast';
 
 const DEFAULT_WEIGHTS = {
   skills: 35,
-  experience: 20,
-  education: 15,
-  projects: 10,
-  certifications: 10,
-  location: 10,
+  experience: 25,
+  education: 10,
+  projects: 20,
+  certifications: 5,
+  location: 5,
 };
 
 type WeightKey = keyof typeof DEFAULT_WEIGHTS;
+type RecruitmentProfile =
+  | 'general_technical'
+  | 'fresher_internship'
+  | 'junior_developer'
+  | 'experienced_developer'
+  | 'custom';
+type PresetProfile = Exclude<RecruitmentProfile, 'custom'>;
+type ProfilePreset = {
+  label: string;
+  description: string;
+  weights: Record<WeightKey, number>;
+};
+
+const PROFILE_PRESETS: Record<PresetProfile, ProfilePreset> = {
+  general_technical: {
+    label: 'General technical recruitment',
+    description: 'Balanced scoring for technical roles when the hiring level is mixed or not yet specified.',
+    weights: { skills: 35, experience: 25, education: 10, projects: 20, certifications: 5, location: 5 },
+  },
+  fresher_internship: {
+    label: 'Fresher / Internship',
+    description: 'Prioritizes skills and practical projects. Full-time experience and location are not scored.',
+    weights: { skills: 40, experience: 0, education: 20, projects: 35, certifications: 5, location: 0 },
+  },
+  junior_developer: {
+    label: 'Junior developer',
+    description: 'Balances skills, early-career experience, and project work.',
+    weights: { skills: 35, experience: 20, education: 10, projects: 25, certifications: 5, location: 5 },
+  },
+  experienced_developer: {
+    label: 'Experienced developer',
+    description: 'Gives greater weight to relevant professional experience and technical skills.',
+    weights: { skills: 35, experience: 30, education: 10, projects: 15, certifications: 5, location: 5 },
+  },
+};
+
+const PRESET_ENTRIES = Object.entries(PROFILE_PRESETS) as [PresetProfile, ProfilePreset][];
+const inferRecruitmentProfile = (
+  savedProfile: unknown,
+  weights: Record<WeightKey, number>,
+): RecruitmentProfile => {
+  if (typeof savedProfile === 'string' && savedProfile in PROFILE_PRESETS) {
+    return savedProfile as PresetProfile;
+  }
+  const match = PRESET_ENTRIES.find(([, preset]) =>
+    (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).every((key) => Number(weights[key]) === preset.weights[key]),
+  );
+  return match?.[0] || 'custom';
+};
 type JobOption = { id: number | string; title: string; status?: string };
 type ApprovedJD = { role: string; version_number: string | number; content: string; approved_at?: string };
 
@@ -55,6 +104,7 @@ export default function ATSConfig() {
   const [saveError, setSaveError] = useState('');
 
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
+  const [recruitmentProfile, setRecruitmentProfile] = useState<RecruitmentProfile>('general_technical');
   const [minimumScore, setMinimumScore] = useState(60);
   const [strongMatchScore, setStrongMatchScore] = useState(80);
   const [minimumCoverage, setMinimumCoverage] = useState(80);
@@ -101,7 +151,9 @@ export default function ATSConfig() {
         const config = response.data || {};
         setConfigured(Boolean(config.configured));
         setJdRole(config.criteria?.jd_role || '');
-        setWeights({ ...DEFAULT_WEIGHTS, ...(config.weights || {}) });
+        const loadedWeights = { ...DEFAULT_WEIGHTS, ...(config.weights || {}) } as Record<WeightKey, number>;
+        setWeights(loadedWeights);
+        setRecruitmentProfile(inferRecruitmentProfile(config.recruitment_profile, loadedWeights));
         setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
         setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
         setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
@@ -200,13 +252,22 @@ export default function ATSConfig() {
   const valid = validationErrors.length === 0;
   const canAttemptSave = Boolean(selectedJobId) && !jobsLoading && !loadingConfig && !saving;
 
+  const applyProfile = (profile: RecruitmentProfile) => {
+    setRecruitmentProfile(profile);
+    if (profile !== 'custom') {
+      setWeights({ ...PROFILE_PRESETS[profile].weights });
+    }
+  };
+
   const updateWeight = (key: WeightKey, value: string) => {
     const parsed = Number(value);
+    setRecruitmentProfile('custom');
     setWeights((current) => ({ ...current, [key]: Number.isFinite(parsed) ? parsed : 0 }));
   };
 
   const handleReset = () => {
-    setWeights({ ...DEFAULT_WEIGHTS });
+    setRecruitmentProfile('general_technical');
+    setWeights({ ...PROFILE_PRESETS.general_technical.weights });
     setMinimumScore(60);
     setStrongMatchScore(80);
     setMinimumCoverage(80);
@@ -228,6 +289,7 @@ export default function ATSConfig() {
     try {
       const skills = parseSkills(requiredSkills);
       await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
+        recruitment_profile: recruitmentProfile,
         weights,
         thresholds: {
           minimum_score: minimumScore,
@@ -303,6 +365,25 @@ export default function ATSConfig() {
             {jobs.length === 0 && <option value="">No jobs available</option>}
             {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} {job.status ? '(' + job.status + ')' : ''}</option>)}
           </select>
+        </div>
+        <div className="field mt-16" style={{ marginBottom: 0 }}>
+          <label htmlFor="ats-recruitment-profile">Recruitment profile</label>
+          <select
+            id="ats-recruitment-profile"
+            value={recruitmentProfile}
+            onChange={(event) => applyProfile(event.target.value as RecruitmentProfile)}
+            disabled={jobsLoading || loadingConfig || saving}
+          >
+            {PRESET_ENTRIES.map(([value, preset]) => (
+              <option key={value} value={value}>{preset.label}</option>
+            ))}
+            <option value="custom">Custom weights</option>
+          </select>
+          <div className="text-xs text-slate mt-8">
+            {recruitmentProfile === 'custom'
+              ? 'Custom weights are retained for this job. Any manual slider change switches the profile to Custom.'
+              : PROFILE_PRESETS[recruitmentProfile].description}
+          </div>
         </div>
       </div>
 
