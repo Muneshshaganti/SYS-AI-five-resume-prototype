@@ -1,0 +1,56 @@
+"""Repair missing receipt columns on applications.
+
+Revision ID: a8c4f2d9e610
+Revises: f2d3a1c4b809
+"""
+
+from alembic import op
+import sqlalchemy as sa
+
+revision = "a8c4f2d9e610"
+down_revision = "f2d3a1c4b809"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+
+    if not inspector.has_table("applications"):
+        raise RuntimeError("The applications table does not exist.")
+
+    columns = {
+        column["name"]
+        for column in inspector.get_columns("applications")
+    }
+
+    if "receipt_token_hash" not in columns:
+        op.add_column(
+            "applications",
+            sa.Column("receipt_token_hash", sa.String(64), nullable=True),
+        )
+
+    if "receipt_token_expires_at" not in columns:
+        op.add_column(
+            "applications",
+            sa.Column("receipt_token_expires_at", sa.DateTime(), nullable=True),
+        )
+
+    indexes = {
+        index["name"]
+        for index in sa.inspect(bind).get_indexes("applications")
+    }
+
+    if "ix_applications_receipt_token_hash" not in indexes:
+        op.create_index(
+            "ix_applications_receipt_token_hash",
+            "applications",
+            ["receipt_token_hash"],
+            unique=True,
+        )
+
+
+def downgrade():
+    # Retain the repaired columns to avoid deleting existing receipt data.
+    pass

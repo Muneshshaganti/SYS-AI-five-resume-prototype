@@ -10,12 +10,12 @@ class StrictSchema(BaseModel):
 
 
 class ATSWeights(StrictSchema):
-    skills: float = Field(default=35, ge=0, le=100)
-    experience: float = Field(default=20, ge=0, le=100)
+    skills: float = Field(default=30, ge=0, le=100)
+    experience: float = Field(default=15, ge=0, le=100)
     education: float = Field(default=15, ge=0, le=100)
-    projects: float = Field(default=10, ge=0, le=100)
+    projects: float = Field(default=25, ge=0, le=100)
     certifications: float = Field(default=10, ge=0, le=100)
-    location: float = Field(default=10, ge=0, le=100)
+    location: float = Field(default=5, ge=0, le=100)
 
     @model_validator(mode="after")
     def weights_must_total_100(self):
