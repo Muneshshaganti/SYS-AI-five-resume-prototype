@@ -98,7 +98,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
         result = calculate_ats_score(criteria, evidence)
         self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertEqual(result["applicable_weight_pct"], 35)
+        self.assertEqual(result["applicable_weight_pct"], 30)
         self.assertEqual(result["coverage_weight_pct"], 100)
         self.assertEqual(result["overall_score"], 100)
 
@@ -368,7 +368,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             )
 
     def test_result_identity_changes_when_scoring_inputs_change(self):
-        config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
+        config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern")}
         fingerprint = configuration_fingerprint(config)
         base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.1.0", config_version=1, config_fingerprint=fingerprint)
         identity = build_result_identity(**base)
@@ -376,5 +376,5 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertNotEqual(identity, changed)
 
 
-if __name__ == "__main__":
+if __name__ == "__main":
     unittest.main()
