@@ -395,7 +395,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             )
 
     def test_result_identity_changes_when_scoring_inputs_change(self):
-        config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern")}
+        config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
         fingerprint = configuration_fingerprint(config)
         base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.1.0", config_version=1, config_fingerprint=fingerprint)
         identity = build_result_identity(**base)
