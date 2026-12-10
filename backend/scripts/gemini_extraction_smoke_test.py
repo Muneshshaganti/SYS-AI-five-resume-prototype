@@ -14,8 +14,13 @@ import os
 import sys
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT_DIR))
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+ROOT_DIR = BACKEND_DIR.parent
+
+for import_root in (ROOT_DIR, BACKEND_DIR):
+    import_path = str(import_root)
+    if import_path not in sys.path:
+        sys.path.insert(0, import_path)
 
 from app.schemas.ats import ATSJobCriteria, SkillRequirement  # noqa: E402
 from app.services.ats_scoring import SCORING_VERSION  # noqa: E402

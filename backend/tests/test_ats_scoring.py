@@ -41,8 +41,34 @@ class DeterministicATSScoringTests(unittest.TestCase):
     def test_default_weights_total_one_hundred_and_invalid_weights_are_rejected(self):
         weights = ATSWeights()
         self.assertEqual(sum(weights.model_dump().values()), 100)
+        self.assertEqual(weights.model_dump(), {
+            "skills": 35,
+            "experience": 25,
+            "education": 10,
+            "projects": 20,
+            "certifications": 5,
+            "location": 5,
+        })
         with self.assertRaises(ValidationError):
             ATSWeights(skills=36)
+
+    def test_recruitment_profile_is_bound_to_new_config_fingerprints(self):
+        base = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": ATSJobCriteria().model_dump(),
+        }
+        fresher = {**base, "recruitment_profile": "fresher_internship"}
+        junior = {**base, "recruitment_profile": "junior_developer"}
+        self.assertNotEqual(
+            configuration_fingerprint(fresher),
+            configuration_fingerprint(junior),
+        )
+        # Historical configurations without the metadata field remain supported.
+        self.assertEqual(
+            configuration_fingerprint(base),
+            configuration_fingerprint({**base}),
+        )
 
     def test_alias_and_importance_weighted_skill_score(self):
         criteria = ATSJobCriteria(required_skills=[
@@ -98,6 +124,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
         result = calculate_ats_score(criteria, evidence)
         self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
+        self.assertEqual(result["category_scores"]["location"]["weight"], 5)
         self.assertEqual(result["applicable_weight_pct"], 35)
         self.assertEqual(result["coverage_weight_pct"], 100)
         self.assertEqual(result["overall_score"], 100)
@@ -376,5 +403,5 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertNotEqual(identity, changed)
 
 
-if __name__ == "__main__":
+if __name__ == "__main":
     unittest.main()

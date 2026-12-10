@@ -204,7 +204,15 @@ class CandidateATSFlowTests(unittest.TestCase):
     def test_ats_configuration_is_versioned_and_bound_to_approved_jd(self):
         job_id = self.add_job(ats_config=None)
         payload = {
-            "weights": ATSWeights().model_dump(),
+            "recruitment_profile": "fresher_internship",
+            "weights": ATSWeights(
+                skills=40,
+                experience=0,
+                education=20,
+                projects=35,
+                certifications=5,
+                location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": {
                 "jd_role": self.JD_ROLE,
@@ -227,6 +235,9 @@ class CandidateATSFlowTests(unittest.TestCase):
         saved = response.json()
         self.assertTrue(saved["configured"])
         self.assertEqual(saved["approval_status"], "HR_APPROVED")
+        self.assertEqual(saved["recruitment_profile"], "fresher_internship")
+        self.assertEqual(saved["weights"]["experience"], 0)
+        self.assertEqual(saved["weights"]["location"], 0)
         self.assertEqual(saved["version"], 1)
         self.assertEqual(saved["jd_version_number"], 1)
         self.assertEqual(len(saved["fingerprint"]), 64)

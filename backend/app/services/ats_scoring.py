@@ -30,6 +30,10 @@ def configuration_fingerprint(config: dict[str, Any]) -> str:
         "thresholds": config["thresholds"],
         "criteria": config["criteria"],
     }
+    # Older approved configurations do not have this metadata field. Keep
+    # their fingerprints valid while binding the profile on newly saved configs.
+    if "recruitment_profile" in config:
+        canonical["recruitment_profile"] = config["recruitment_profile"]
     encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -328,7 +332,7 @@ def _score_location(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
     item = evidence.location
     if item is None or not _has_evidence(item.evidence):
         return _empty_category(weight, "PENDING_EVIDENCE", "Candidate location evidence is not available.")
-    if not any(_quotes_contain(item.evidence, item.location) for _ in item.evidence):
+    if not _quotes_contain(item.evidence, item.location):
         return _empty_category(weight, "INVALID_EVIDENCE", "The candidate location is not present in its cited source.")
     match = normalize(item.location) in {normalize(x) for x in allowed}
     return {

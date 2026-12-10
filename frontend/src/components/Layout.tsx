@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import BrandLogo from './BrandLogo';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 
@@ -79,10 +80,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
     return (
       <div style={{ minHeight: '100vh', background: 'var(--paper)' }}>
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '44px', background: 'var(--sys-navy)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 20px', zIndex: 300, fontSize: '12.5px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ width: '26px', height: '26px', borderRadius: '6px', background: 'linear-gradient(135deg, var(--sys-cyan), #0284C7)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Inter, sans-serif', fontWeight: 800, fontSize: '12px', color: '#fff', boxShadow: '0 2px 8px rgba(0, 163, 224, 0.4)' }}>SI</div>
-            <div style={{ fontFamily: 'Inter, sans-serif', fontWeight: 700, fontSize: '15px', color: '#fff', letterSpacing: '-0.3px' }}>SYS<span style={{ color: 'var(--sys-cyan)' }}>INTELLI</span> <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--slate-light)', background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: '4px', marginLeft: '4px' }}>AI</span></div>
-          </div>
+          <BrandLogo />
           <div style={{ display: 'flex', gap: '6px' }}>
             <button onClick={() => navigate('/dashboard')} style={{ background: 'transparent', color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.15)', padding: '5px 16px', borderRadius: '20px', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}>🏢 HR Portal</button>
             <button style={{ background: 'var(--sys-cyan)', color: '#fff', border: 'none', padding: '5px 16px', borderRadius: '20px', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}>👤 Candidate Experience</button>
@@ -113,10 +111,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
   return (
     <div style={{ minHeight: '100vh', background: 'var(--paper)' }}>
       <div style={{ position: 'fixed', top: 0, left: 0, right: 0, height: '44px', background: 'var(--sys-navy)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 20px', zIndex: 300, fontSize: '12.5px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div style={{ width: '26px', height: '26px', borderRadius: '6px', background: 'linear-gradient(135deg, var(--sys-cyan), #0284C7)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Inter, sans-serif', fontWeight: 800, fontSize: '12px', color: '#fff', boxShadow: '0 2px 8px rgba(0, 163, 224, 0.4)' }}>SI</div>
-          <div style={{ fontFamily: 'Inter, sans-serif', fontWeight: 700, fontSize: '15px', color: '#fff', letterSpacing: '-0.3px' }}>SYS<span style={{ color: 'var(--sys-cyan)' }}>INTELLI</span> <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--slate-light)', background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: '4px', marginLeft: '4px' }}>AI</span></div>
-        </div>
+        <BrandLogo />
         <div style={{ display: 'flex', gap: '6px' }}>
           <button style={{ background: 'var(--sys-cyan)', color: '#fff', border: 'none', padding: '5px 16px', borderRadius: '20px', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}>🏢 HR Portal</button>
           <button onClick={() => navigate('/candidate-view')} style={{ background: 'transparent', color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.15)', padding: '5px 16px', borderRadius: '20px', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}>👤 Candidate Experience</button>
