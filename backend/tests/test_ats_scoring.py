@@ -98,6 +98,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
         result = calculate_ats_score(criteria, evidence)
         self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
+        self.assertEqual(result["category_scores"]["location"]["weight"], 5)
         self.assertEqual(result["applicable_weight_pct"], 30)
         self.assertEqual(result["coverage_weight_pct"], 100)
         self.assertEqual(result["overall_score"], 100)
