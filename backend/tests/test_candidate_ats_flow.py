@@ -487,7 +487,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
-            self.assertEqual(len(events), 1)
+            self.assertEqual(len(events), 2)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
         self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
