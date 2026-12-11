@@ -88,18 +88,18 @@ const JD_ROLES = [
 
 const normalizeRoleFamily = (value: string) => value
   .toLowerCase()
-  .replace(/\\b(intern|internship|fresher|graduate|junior|senior|lead|architect)\\b/g, ' ')
+  .replace(/\b(intern|internship|fresher|graduate|junior|senior|lead|architect)\b/g, ' ')
   .replace(/[^a-z0-9]+/g, ' ')
   .trim()
-  .replace(/\\s+/g, ' ');
+  .replace(/\s+/g, ' ');
 
 const roleLevel = (value: string) => {
   const normalized = value.toLowerCase();
-  if (/\\b(intern|internship)\\b/.test(normalized)) return 'internship';
-  if (/\\b(fresher|graduate|entry level)\\b/.test(normalized)) return 'fresher';
-  if (/\\bjunior\\b/.test(normalized)) return 'junior';
-  if (/\\bsenior\\b/.test(normalized)) return 'senior';
-  if (/\\b(lead|architect)\\b/.test(normalized)) return 'lead';
+  if (/\b(intern|internship)\b/.test(normalized)) return 'internship';
+  if (/\b(fresher|graduate|entry level)\b/.test(normalized)) return 'fresher';
+  if (/\bjunior\b/.test(normalized)) return 'junior';
+  if (/\bsenior\b/.test(normalized)) return 'senior';
+  if (/\b(lead|architect)\b/.test(normalized)) return 'lead';
   return 'unspecified';
 };
 
