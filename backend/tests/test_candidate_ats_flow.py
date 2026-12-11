@@ -108,11 +108,23 @@ class CandidateATSFlowTests(unittest.TestCase):
         values["fingerprint"] = configuration_fingerprint(values)
         return values
 
-    def add_job(self, *, status="open", ats_config="default"):
+    def add_job(
+        self,
+        *,
+        status="open",
+        ats_config="default",
+        title="Java Developer Intern",
+        employment_type=None,
+    ):
         with TestSessionLocal() as db:
             job = Job(
-                title="Java Developer Intern", department="Engineering", location="Hyderabad",
-                status=status, created_by=self.admin_id, ats_config=self.approved_config() if ats_config == "default" else ats_config,
+                title=title,
+                department="Engineering",
+                location="Hyderabad",
+                employment_type=employment_type,
+                status=status,
+                created_by=self.admin_id,
+                ats_config=self.approved_config() if ats_config == "default" else ats_config,
             )
             db.add(job)
             db.commit()
@@ -702,6 +714,85 @@ class CandidateATSFlowTests(unittest.TestCase):
         blocked = self.client.get("/api/v1/candidate-assessments/invitation", headers=declined_headers)
         self.assertEqual(blocked.status_code, 404)
 
+
+
+    def test_ats_configuration_rejects_java_intern_jd_for_general_java_job(self):
+        job_id = self.add_job(
+            ats_config=None,
+            title="Java Developer",
+            employment_type="FULL_TIME",
+        )
+        payload = {
+            "weights": {
+                "skills": 100, "experience": 0, "education": 0,
+                "projects": 0, "certifications": 0, "location": 0,
+            },
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": "java_developer_intern",
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": "java_developer_intern",
+            "version_number": "3",
+            "content": self.JD_TEXT,
+            "content_sha256": self.JD_HASH,
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Java Developer (General)", response.json()["detail"])
+
+    def test_ats_configuration_rejects_general_java_jd_for_internship_job(self):
+        job_id = self.add_job(
+            ats_config=None,
+            title="Java Developer Intern",
+            employment_type="INTERNSHIP",
+        )
+        payload = {
+            "weights": {
+                "skills": 100, "experience": 0, "education": 0,
+                "projects": 0, "certifications": 0, "location": 0,
+            },
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": "java_developer",
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": "java_developer",
+            "version_number": "3",
+            "content": self.JD_TEXT,
+            "content_sha256": self.JD_HASH,
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Java Developer Intern", response.json()["detail"])
 
 
 if __name__ == "__main__":

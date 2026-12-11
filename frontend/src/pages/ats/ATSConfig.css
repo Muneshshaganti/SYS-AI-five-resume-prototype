@@ -1,0 +1,279 @@
+/* ATS Configuration diagnostics and job/JD workflow */
+.ats-readiness {
+  border: 1px solid #ead7a6;
+  border-top: 3px solid #d49a32;
+  background: #fff;
+}
+.ats-readiness__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.ats-readiness__eyebrow {
+  color: #96702a;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.ats-readiness__header h2 {
+  margin-top: 4px;
+  color: #20344a;
+  font-size: 18px;
+  font-weight: 750;
+}
+.ats-readiness__header p {
+  max-width: 760px;
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.ats-status-pill {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.ats-status-pill.is-ready {
+  color: #176545;
+  background: #e8f7ef;
+}
+.ats-status-pill.is-blocked {
+  color: #8d4a13;
+  background: #fff0d9;
+}
+.ats-status-pill.is-inactive {
+  color: #58677b;
+  background: #edf1f5;
+}
+.ats-status-pill.is-pending {
+  color: #185d83;
+  background: #eaf6fc;
+}
+.ats-readiness__role-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 14px 15px;
+  background: #fff8e9;
+  border: 1px solid #f0d69f;
+  border-radius: 10px;
+}
+.ats-readiness__role-alert strong {
+  color: #805017;
+  font-size: 13px;
+}
+.ats-readiness__role-alert p {
+  margin-top: 4px;
+  color: #745c37;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.ats-readiness__recommendation { color: #4d5e70 !important; }
+.ats-readiness__table-wrap {
+  overflow-x: auto;
+  border: 1px solid #e4eaf1;
+  border-radius: 10px;
+}
+.ats-readiness__table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 11px;
+}
+.ats-readiness__table th {
+  padding: 10px 12px;
+  color: #52647a;
+  background: #f6f8fb;
+  border-bottom: 1px solid #e3e9f0;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-align: left;
+  text-transform: uppercase;
+}
+.ats-readiness__table td {
+  padding: 11px 12px;
+  color: #506176;
+  border-bottom: 1px solid #edf1f5;
+  line-height: 1.5;
+  vertical-align: top;
+}
+.ats-readiness__table tr:last-child td { border-bottom: 0; }
+.ats-readiness__table td:first-child strong { color: #24384d; }
+.ats-readiness__table td:nth-child(2) { color: #24384d; font-weight: 700; }
+.ats-readiness__action,
+.ats-jd-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 13px 14px;
+  background: #f7f9fc;
+  border: 1px solid #e4eaf1;
+  border-radius: 10px;
+}
+.ats-readiness__action strong,
+.ats-jd-action strong {
+  color: #2b3e52;
+  font-size: 12px;
+}
+.ats-readiness__action p,
+.ats-jd-action p {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-readiness__details {
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: #fffaf0;
+  border: 1px solid #f0dfb9;
+  border-radius: 9px;
+  color: #5d503a;
+  font-size: 11px;
+}
+.ats-readiness__details summary {
+  color: #77551d;
+  cursor: pointer;
+  font-weight: 750;
+}
+.ats-readiness__details ul,
+.ats-readiness__details ol {
+  margin: 9px 0 0 18px;
+  padding: 0;
+}
+.ats-readiness__details li { margin: 4px 0; line-height: 1.45; }
+.ats-readiness__details p { margin-top: 9px; line-height: 1.5; }
+.ats-readiness__note,
+.ats-readiness__success {
+  margin-top: 13px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-readiness__success { color: #176545; }
+.ats-job-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(100px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+  padding: 13px 14px;
+  background: #f7f9fc;
+  border: 1px solid #e5ebf2;
+  border-radius: 10px;
+}
+.ats-job-summary__main { min-width: 0; }
+.ats-job-summary__main strong {
+  display: block;
+  color: #20354a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ats-job-summary__main p {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 10px;
+}
+.ats-job-summary__item span {
+  display: block;
+  color: #7a8999;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.ats-job-summary__item strong {
+  display: block;
+  margin-top: 4px;
+  color: #2c4055;
+  font-size: 11px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.ats-jd-action { margin: 8px 0 12px; }
+.ats-jd-draft {
+  margin-top: 12px;
+  padding: 15px;
+  background: #f4f9ff;
+  border: 1px solid #cfe1f3;
+  border-radius: 10px;
+}
+.ats-jd-draft__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ats-jd-draft__header strong,
+.ats-jd-draft__header b {
+  color: #25425f;
+  font-size: 12px;
+}
+.ats-jd-draft__header p {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-jd-draft label {
+  display: block;
+  margin-bottom: 6px;
+  color: #263c52;
+  font-size: 11px;
+  font-weight: 750;
+}
+.ats-jd-draft textarea {
+  width: 100%;
+  min-height: 250px;
+  padding: 12px;
+  color: #26384b;
+  background: #fff;
+  border: 1px solid #cbd8e6;
+  border-radius: 8px;
+  font: 12px/1.6 Inter, ui-sans-serif, system-ui, sans-serif;
+  resize: vertical;
+}
+.ats-jd-draft textarea:focus {
+  border-color: #2385b5;
+  outline: 3px solid rgba(35, 133, 181, .14);
+}
+.ats-jd-draft button { margin-top: 12px; }
+@media (max-width: 900px) {
+  .ats-job-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .ats-readiness__header,
+  .ats-readiness__role-alert,
+  .ats-readiness__action,
+  .ats-jd-action,
+  .ats-jd-draft__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .ats-readiness__header .ats-status-pill { white-space: normal; }
+  .ats-readiness__role-alert .btn,
+  .ats-readiness__action .btn,
+  .ats-jd-action .btn { width: 100%; justify-content: center; }
+  .ats-job-summary { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ats-readiness__table { min-width: 680px; }
+}
+@media (max-width: 380px) {
+  .ats-job-summary { grid-template-columns: minmax(0, 1fr); }
+}

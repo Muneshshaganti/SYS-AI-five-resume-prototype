@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
+import './ATSConfig.css';
 
 const DEFAULT_WEIGHTS = {
   skills: 35,
@@ -156,7 +157,7 @@ const makeJdDraftContent = (job: JobOption, values: {
     'Job description:',
     (job.description || '').trim(),
     '',
-    'HR-reviewed structured screening criteria:',
+    'Structured screening criteria for HR review:',
     skillNames.length ? 'Required skills: ' + skillNames.join(', ') : '',
     values.minimumExperience.trim() ? 'Minimum relevant experience: ' + values.minimumExperience.trim() + '+ years' : '',
     values.minimumEducation.trim() ? 'Minimum qualification: ' + values.minimumEducation.trim() : '',
@@ -205,6 +206,8 @@ export default function ATSConfig() {
 
   const selectedJob = jobs.find((job) => String(job.id) === selectedJobId);
   const selectedJdLabel = JD_ROLES.find(([value]) => value === jdRole)?.[1] || '';
+  const suggestedJdRole = suggestJdRole(selectedJob);
+  const suggestedJdLabel = JD_ROLES.find(([value]) => value === suggestedJdRole)?.[1] || '';
   const jobRoleDescriptor = [selectedJob?.title, selectedJob?.employment_type].filter(Boolean).join(' ');
   const jdRoleMismatch = Boolean(
     selectedJob
@@ -327,7 +330,7 @@ export default function ATSConfig() {
   const unusedWeightCategories = criterionCategories.filter((item) => !item.configured && item.weight > 0);
   const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
   const jdRequirementGaps = (() => {
-    if (!approvedJD?.content) return [] as string[];
+    if (!approvedJD?.content || jdRoleMismatch) return [] as string[];
     const gaps: string[] = [];
     if (weights.skills > 0) {
       parseSkills(requiredSkills).forEach((item) => {
@@ -365,6 +368,9 @@ export default function ATSConfig() {
     if (!selectedJobId) errors.push('Select a job opening.');
     if (jobsLoading || loadingConfig) errors.push('Wait until the saved job configuration has finished loading.');
     if (!jdRole) errors.push('Select the approved Job Description role.');
+    if (jdRoleMismatch) {
+      errors.push('The selected JD template does not match this job. Switch to ' + (suggestedJdLabel || 'a matching role and seniority template') + ' before saving.');
+    }
     if (jdLoading) errors.push('Wait until the approved Job Description finishes loading.');
     if (jdLoadError) errors.push(jdLoadError);
     if (jdRole && !approvedJD && !jdLoading && !jdLoadError) errors.push('An approved Job Description with content is required.');
@@ -390,6 +396,55 @@ export default function ATSConfig() {
     return errors;
   })();
   const valid = validationErrors.length === 0;
+  const readinessRows = criterionCategories.map((item) => {
+    const prefixes: Record<WeightKey, string[]> = {
+      skills: ['Skill:'],
+      experience: ['Experience:'],
+      education: ['Qualification:', 'Education field:'],
+      projects: ['Project:'],
+      certifications: ['Certification:'],
+      location: ['Location:'],
+    };
+    const gaps = jdRequirementGaps.filter((gap) => prefixes[item.key].some((prefix) => gap.startsWith(prefix)));
+    const configuredRequirements: Record<WeightKey, string> = {
+      skills: parseSkills(requiredSkills).map((skill) => skill.name + ' (importance ' + skill.importance + ')').join(', '),
+      experience: minimumExperience.trim() ? minimumExperience.trim() + ' years minimum' : '',
+      education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
+      projects: splitList(projectKeywords).join(', '),
+      certifications: splitList(requiredCertifications).join(', '),
+      location: remoteAllowed ? 'Remote — excluded from scoring' : splitList(allowedLocations).join(', '),
+    };
+    let status = 'Ready';
+    let detail = 'Configured requirement is present in the selected approved JD.';
+    let tone = 'ready';
+    if (item.weight === 0) {
+      status = 'Not scored';
+      detail = item.configured ? 'Requirement is retained as evidence context but has 0% scoring weight.' : 'This category is inactive at 0% weight.';
+      tone = 'inactive';
+    } else if (!item.configured) {
+      status = 'Requirement missing';
+      detail = 'Add a real job requirement or explicitly rebalance this category to 0%.';
+      tone = 'blocked';
+    } else if (jdRoleMismatch) {
+      status = 'Wrong JD role';
+      detail = 'The job and selected JD template have different role or seniority levels.';
+      tone = 'blocked';
+    } else if (jdLoading) {
+      status = 'Checking JD';
+      detail = 'Waiting for the approved JD content to load.';
+      tone = 'pending';
+    } else if (!approvedJD) {
+      status = 'Approved JD required';
+      detail = 'Create and approve a JD version for this role before saving.';
+      tone = 'blocked';
+    } else if (gaps.length) {
+      status = gaps.length + ' JD mismatch' + (gaps.length === 1 ? '' : 'es');
+      detail = gaps.join('; ');
+      tone = 'blocked';
+    }
+    return { ...item, status, detail, tone, requirementSummary: configuredRequirements[item.key] || (item.weight > 0 ? 'No requirement entered' : 'Not configured') };
+  });
+  const readinessIssueCount = validationErrors.length;
   const canAttemptSave = Boolean(selectedJobId) && !jobsLoading && !loadingConfig && !saving;
 
   const applyProfile = (profile: RecruitmentProfile) => {
@@ -474,18 +529,28 @@ export default function ATSConfig() {
 
   const approveJdDraft = async () => {
     if (!jdDraft || !jdRole) return;
+    const editedContent = jdDraft.content.trim();
+    if (editedContent.length < 20) {
+      toast.error('The JD draft must contain at least 20 characters.');
+      return;
+    }
     setJdDraftApproving(true);
     try {
+      // Persist the HR-edited draft before the explicit approval action.
+      await api.put(
+        '/jds/' + encodeURIComponent(jdRole) + '/' + encodeURIComponent(String(jdDraft.version_number)),
+        { content: editedContent },
+      );
       await api.post('/jds/' + encodeURIComponent(jdRole) + '/' + encodeURIComponent(String(jdDraft.version_number)) + '/approve');
       const response = await api.get('/jds/' + encodeURIComponent(jdRole) + '/latest-approved');
       setApprovedJD(response.data);
       setJdDraft(null);
       setJdNotFound(false);
       setJdLoadError('');
-      toast.success('JD approved. Its version is now available for ATS configuration.');
+      toast.success('Reviewed JD saved and approved. Its version is now available for ATS configuration.');
     } catch (error: any) {
       const detail = error?.response?.data?.detail;
-      toast.error(typeof detail === 'string' ? detail : 'Could not approve the JD. Check HR Admin access.');
+      toast.error(typeof detail === 'string' ? detail : 'Could not save and approve the JD. Check HR Admin access.');
     } finally {
       setJdDraftApproving(false);
     }
@@ -581,7 +646,7 @@ export default function ATSConfig() {
           <label htmlFor="ats-job-select">Job opening</label>
           <select id="ats-job-select" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)} disabled={jobsLoading || jobs.length === 0}>
             {jobs.length === 0 && <option value="">No jobs available</option>}
-            {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} {job.status ? '(' + job.status + ')' : ''}</option>)}
+            {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} · #{job.id}{job.status ? ' (' + job.status + ')' : ''}</option>)}
           </select>
         </div>
         <div className="field mt-16" style={{ marginBottom: 0 }}>
@@ -603,6 +668,30 @@ export default function ATSConfig() {
               : PROFILE_PRESETS[recruitmentProfile].description}
           </div>
         </div>
+        {selectedJob && (
+          <div className="ats-job-summary" aria-label="Selected job details">
+            <div className="ats-job-summary__main">
+              <strong>{selectedJob.title}</strong>
+              <p>{selectedJob.description?.trim() ? 'Job description available' : 'Job description missing — add it in Manage Jobs to create a job-specific JD draft.'}</p>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Job ID</span>
+              <strong>#{selectedJob.id}</strong>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Job status</span>
+              <strong>{selectedJob.status || 'Not set'}</strong>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Employment</span>
+              <strong>{selectedJob.employment_type?.replaceAll('_', ' ') || 'Not set'}</strong>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Department / location</span>
+              <strong>{[selectedJob.department, selectedJob.location].filter(Boolean).join(' · ') || 'Not set'}</strong>
+            </div>
+          </div>
+        )}
       </div>
 
       {selectedJob && (
@@ -628,43 +717,114 @@ export default function ATSConfig() {
         </section>
       )}
 
-      {jdRoleMismatch && (
-        <div className="alert alert-amber mb-16" role="alert">
-          <b>Check the JD mapping:</b> this job is “{selectedJob?.title}” ({selectedJob?.employment_type || 'employment type not set'}), but the scoring template is “{selectedJdLabel}”. The job posting and approved JD are separate records. Confirm that the role and seniority match before approving this ATS configuration.
-        </div>
-      )}
-
-      {jobsLoading || loadingConfig ? <div className="card card-pad mb-16">Loading saved ATS configuration…</div> : null}
+      {jobsLoading || loadingConfig ? (
+        <div className="card card-pad mb-16" role="status">Loading saved ATS configuration and job details…</div>
+      ) : null}
 
       {!jobsLoading && !loadingConfig && selectedJobId && (
-        <div className={configured ? 'alert alert-green mb-16' : 'alert alert-amber mb-16'} role="status">
-          {configured ? 'This configuration has an explicit HR approval record.' : 'These are proposed defaults only. Save as HR Admin to approve and enable screening for this job.'}
-        </div>
-      )}
+        <section className="card card-pad ats-readiness mb-16" aria-labelledby="ats-readiness-title">
+          <div className="ats-readiness__header">
+            <div>
+              <div className="ats-readiness__eyebrow">Pre-save validation</div>
+              <h2 id="ats-readiness-title">Configuration readiness</h2>
+              <p>Every category with positive weight must have a real requirement that is present in the matching approved JD.</p>
+            </div>
+            <span className={valid ? 'ats-status-pill is-ready' : 'ats-status-pill is-blocked'}>
+              {valid ? 'Ready for approval' : readinessIssueCount + ' item' + (readinessIssueCount === 1 ? '' : 's') + ' to fix'}
+            </span>
+          </div>
 
-      {zeroWeightCriteria.length > 0 && (
-        <div className="alert alert-amber mb-16" role="alert">
-          These categories are disabled at 0% weight and will not affect candidate scores or be checked against the approved JD: {zeroWeightCriteria.map((item) => item.label).join(', ')}. Their requirements are retained but inactive until you assign a positive weight.
-        </div>
-      )}
-      {unusedWeightCategories.length > 0 && (
-        <div className="alert alert-amber mb-16" role="alert">
-          <b>Some configured weight is not being used.</b>
-          <p className="text-sm mt-6">
-            {unusedWeightCategories.map((item) => item.label + ' (' + item.weight + '%)').join(', ')} currently have no active requirement. Saving is blocked so the score cannot silently redistribute these percentages.
-          </p>
-          <p className="text-xs mt-6">Enter real job requirements for these categories, or redistribute their weight across the categories already configured below.</p>
-          <button className="btn btn-outline btn-sm mt-8" type="button" onClick={rebalanceUnusedWeights} disabled={saving || loadingConfig}>
-            Rebalance unused weights across configured categories
-          </button>
-        </div>
-      )}
-      {jdRequirementGaps.length > 0 && approvedJD && (
-        <div className="alert alert-amber mb-16" role="alert">
-          <b>These active requirements are not present in approved JD v{approvedJD.version_number}:</b>
-          <ul className="list-disc pl-20 mt-6">{jdRequirementGaps.map((item) => <li key={item}>{item}</li>)}</ul>
-          <p className="text-xs mt-6">Edit the job/JD, create a reviewed JD draft, or remove the unmatched requirement. The backend will reject a configuration that does not match its approved JD.</p>
-        </div>
+          {jdRoleMismatch && (
+            <div className="ats-readiness__role-alert" role="alert">
+              <div>
+                <strong>Wrong JD role or seniority selected</strong>
+                <p>
+                  This job is <b>{selectedJob?.title}</b>{selectedJob?.employment_type ? ' (' + selectedJob.employment_type.replaceAll('_', ' ').toLowerCase() + ')' : ''},
+                  but the selected template is <b>{selectedJdLabel}</b>. The JD comparison is paused until the role is corrected.
+                </p>
+                {suggestedJdRole && (
+                  <p className="ats-readiness__recommendation">
+                    Recommended template: <b>{suggestedJdLabel}</b>. Switching only changes this editor selection; HR must still review the JD and save the ATS configuration.
+                  </p>
+                )}
+              </div>
+              {suggestedJdRole && suggestedJdRole !== jdRole && (
+                <button className="btn btn-primary btn-sm" type="button"
+                  onClick={() => { setJdRole(suggestedJdRole); setJdDraft(null); setSaveError(''); }}
+                  disabled={saving || jdDraftCreating || jdDraftApproving}>
+                  Use {suggestedJdLabel}
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="ats-readiness__table-wrap">
+            <table className="ats-readiness__table">
+              <thead>
+                <tr>
+                  <th scope="col">Scoring category</th>
+                  <th scope="col">Weight</th>
+                  <th scope="col">Configured requirements</th>
+                  <th scope="col">JD validation</th>
+                  <th scope="col">Status and next action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {readinessRows.map((item) => (
+                  <tr key={item.key}>
+                    <td><strong>{item.label}</strong></td>
+                    <td className="mono">{item.weight}%</td>
+                    <td>{item.requirementSummary}</td>
+                    <td><span className={'ats-status-pill is-' + item.tone}>{item.status}</span></td>
+                    <td>{item.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {unusedWeightCategories.length > 0 && (
+            <div className="ats-readiness__action">
+              <div>
+                <strong>Unassigned scoring weight</strong>
+                <p>{unusedWeightCategories.map((item) => item.label + ' (' + item.weight + '%)').join(', ')} have positive weight but no requirement. Add real requirements or redistribute these percentages.</p>
+              </div>
+              <button className="btn btn-outline btn-sm" type="button" onClick={rebalanceUnusedWeights}
+                disabled={saving || loadingConfig}>
+                Rebalance across configured categories
+              </button>
+            </div>
+          )}
+
+          {jdRequirementGaps.length > 0 && approvedJD && (
+            <details className="ats-readiness__details" open>
+              <summary>Requirements not found in approved JD v{approvedJD.version_number} ({jdRequirementGaps.length})</summary>
+              <ul>{jdRequirementGaps.map((item) => <li key={item}>{item}</li>)}</ul>
+              <p>Validation uses explicit phrase checks. Add these requirements to the job-specific JD draft and approve the corrected version, or edit/remove a criterion that is not part of this role.</p>
+            </details>
+          )}
+
+          {zeroWeightCriteria.length > 0 && (
+            <p className="ats-readiness__note">
+              0% categories are retained in candidate evidence extraction but do not affect the ATS score or JD validation: {zeroWeightCriteria.map((item) => item.label).join(', ')}.
+            </p>
+          )}
+
+          {!valid && (
+            <details className="ats-readiness__details">
+              <summary>View all {validationErrors.length} save blockers</summary>
+              <ol>{validationErrors.map((message) => <li key={message}>{message}</li>)}</ol>
+            </details>
+          )}
+          {valid && (
+            <p className="ats-readiness__success">
+              The selected role, approved JD, active requirements, six weights and thresholds pass frontend validation. HR Admin approval is still required to activate this configuration.
+            </p>
+          )}
+          {!configured && (
+            <p className="ats-readiness__note">This is a proposed configuration. It will not be active until an HR Admin saves and approves it.</p>
+          )}
+        </section>
       )}
       <div className="grid-2">
         <section className="card card-pad">
@@ -688,7 +848,7 @@ export default function ATSConfig() {
                 onChange={(event) => updateWeight(category.key, event.target.value)}
               />
               {category.key === 'location' && remoteAllowed && (
-                <div className="text-xs text-slate">Remote is enabled, so location does not affect screening. Set this weight to 0 and redistribute it to applicable criteria; otherwise the remaining applicable weights are normalized.</div>
+                <div className="text-xs text-slate">Remote is enabled, so location must have 0% weight. The backend will reject a positive location weight for a remote role; explicitly redistribute it before saving.</div>
               )}
               <div className="text-xs text-slate">{category.description}</div>
             </div>
@@ -747,32 +907,66 @@ export default function ATSConfig() {
             </p>
             <div className="field">
               <label htmlFor="approved-jd-role">Approved JD template (role and level) *</label>
-              <select id="approved-jd-role" value={jdRole} onChange={(event) => { setJdRole(event.target.value); setJdDraft(null); }}>
+              <select id="approved-jd-role" value={jdRole}
+                onChange={(event) => { setJdRole(event.target.value); setJdDraft(null); }}
+                disabled={Boolean(jdDraft) || saving || jdDraftCreating || jdDraftApproving}>
                 <option value="">Select an approved JD role</option>
                 {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <div className="text-xs text-slate">Select the approved, versioned reference document for the same role and seniority. This is separate from the job-posting description entered in Create Job; resume screening is pinned to this approved JD version.</div>
+              <div className="text-xs text-slate">
+                Choose a versioned JD template for the same role and seniority. The job description, JD version and scoring criteria must describe the same opening.
+              </div>
               {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
               {jdLoadError && <div className="alert alert-amber mt-8" role="alert">{jdLoadError}</div>}
               {jdNotFound && selectedJob && (
                 <div className="alert alert-amber mt-8" role="status">
                   <b>No approved JD exists for this role yet.</b>
-                  <p className="text-xs mt-6">Create a draft from this job's saved description and the structured criteria below. Review the generated draft and explicitly approve it before using it for screening.</p>
-                  {!selectedJob.description?.trim() && <p className="text-xs mt-6">The job has no description. Add one in Create Job first.</p>}
-                  <button className="btn btn-outline btn-sm mt-8" type="button" onClick={() => void createJdDraftFromJob()} disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole}>
-                    {jdDraftCreating ? 'Creating JD draft…' : 'Create JD draft from this job'}
+                  <p className="text-xs mt-6">Create a draft from this job's saved description and criteria. You can edit the draft, then explicitly approve it.</p>
+                  {!selectedJob.description?.trim() && (
+                    <p className="text-xs mt-6">This job has no description. Add the full JD in Manage Jobs before creating a version.</p>
+                  )}
+                  <button className="btn btn-outline btn-sm mt-8" type="button"
+                    onClick={() => void createJdDraftFromJob()}
+                    disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
+                    {jdDraftCreating ? 'Creating draft…' : 'Create job-specific JD draft'}
+                  </button>
+                  {jdRoleMismatch && suggestedJdRole && (
+                    <p className="text-xs mt-6">First switch to the recommended role: {suggestedJdLabel}.</p>
+                  )}
+                </div>
+              )}
+              {approvedJD && (jdRequirementGaps.length > 0 || configured === false) && !jdDraft && selectedJob && (
+                <div className="ats-jd-action">
+                  <div>
+                    <b>Create a job-specific JD version</b>
+                    <p>Use this job's saved description and current structured criteria to prepare a new draft. This does not replace an already approved version. HR must review and approve the new version.</p>
+                  </div>
+                  <button className="btn btn-outline btn-sm" type="button"
+                    onClick={() => void createJdDraftFromJob()}
+                    disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
+                    {jdDraftCreating ? 'Creating draft…' : 'Create job-specific JD draft'}
                   </button>
                 </div>
               )}
               {jdDraft && (
-                <div className="alert alert-indigo mt-8">
-                  <b>Draft JD v{jdDraft.version_number} — HR approval required</b>
-                  <details className="mt-8">
-                    <summary className="cursor-pointer text-sm font-semibold">Review generated JD content</summary>
-                    <pre className="text-xs mt-8" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflowY: 'auto' }}>{jdDraft.content}</pre>
-                  </details>
-                  <button className="btn btn-primary btn-sm mt-8" type="button" onClick={() => void approveJdDraft()} disabled={jdDraftApproving}>
-                    {jdDraftApproving ? 'Approving JD…' : 'Approve reviewed JD'}
+                <div className="ats-jd-draft">
+                  <div className="ats-jd-draft__header">
+                    <div>
+                      <b>Draft JD v{jdDraft.version_number}</b>
+                      <p>Review and edit the generated text. It is not approved and cannot be used for screening yet.</p>
+                    </div>
+                    <span className="ats-status-pill is-pending">Draft · Not approved</span>
+                  </div>
+                  <label htmlFor="jd-draft-content">JD content for HR review</label>
+                  <textarea id="jd-draft-content" rows={14} value={jdDraft.content}
+                    onChange={(event) => setJdDraft((current) => current ? { ...current, content: event.target.value } : current)}
+                    disabled={jdDraftApproving} />
+                  <p className="text-xs text-slate mt-6">
+                    Approval saves your edits to this draft and then approves this exact version. Existing job configurations remain pinned to their saved JD version.
+                  </p>
+                  <button className="btn btn-primary btn-sm mt-8" type="button"
+                    onClick={() => void approveJdDraft()} disabled={jdDraftApproving || jdDraft.content.trim().length < 20}>
+                    {jdDraftApproving ? 'Saving and approving…' : 'Save edits and approve JD'}
                   </button>
                 </div>
               )}
@@ -826,6 +1020,11 @@ export default function ATSConfig() {
               />
               Remote role — exclude location from ATS scoring
             </label>
+            {remoteAllowed && (
+              <p className="text-xs text-slate mt-6">
+                Location must be 0% for a remote role. Reallocate the weight to another configured category before saving.
+              </p>
+            )}
           </section>
         </div>
       </div>

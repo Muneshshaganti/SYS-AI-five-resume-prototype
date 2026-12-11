@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -17,6 +18,33 @@ from app.services.ats_scoring import (
 
 
 router = APIRouter(prefix="/api/v1", tags=["ATS Scoring"])
+
+
+def validate_jd_role_matches_job(job: Job, jd_role: str) -> None:
+    """Prevent a Java internship JD from being used for a non-intern Java opening."""
+    title = str(job.title or "")
+    if not re.search(r"\bjava\b", title, flags=re.IGNORECASE):
+        return
+
+    descriptor = " ".join((title, str(job.employment_type or "")))
+    job_is_internship = bool(
+        re.search(r"\b(intern|internship)\b", descriptor, flags=re.IGNORECASE)
+    )
+    if jd_role not in {"java_developer", "java_developer_intern"}:
+        raise ValueError(
+            "This job is a Java role, but the selected JD belongs to a different role family. "
+            "Select Java Developer (General) or Java Developer Intern as appropriate."
+        )
+    if job_is_internship and jd_role != "java_developer_intern":
+        raise ValueError(
+            "This Java job is marked as an internship, but the selected JD is Java Developer (General). "
+            "Select Java Developer Intern."
+        )
+    if not job_is_internship and jd_role == "java_developer_intern":
+        raise ValueError(
+            "This Java job is not marked as an internship, but the selected JD is Java Developer Intern. "
+            "Select Java Developer (General), or correct the job title/employment type if this is an internship."
+        )
 
 
 def _default_config(job: Job) -> dict:
@@ -72,6 +100,11 @@ def update_ats_config(
         raise HTTPException(status_code=404, detail="Job not found")
     if not payload.criteria.jd_role:
         raise HTTPException(status_code=422, detail="Select the approved JD role before saving ATS configuration.")
+
+    try:
+        validate_jd_role_matches_job(job, payload.criteria.jd_role)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     # A remote role must not retain a stale office location as a hidden ATS
     # requirement. The UI disables location input, and the API enforces it too.
