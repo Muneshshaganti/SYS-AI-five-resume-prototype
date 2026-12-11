@@ -339,7 +339,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             skills=95, experience=0, education=0, projects=0,
             certifications=0, location=5,
         )
-        with self.assertRaisesRegex(ValueError, "Remote roles"):
+        with self.assertRaisesRegex(ValueError, "remote roles"):
             validate_weighted_criteria_defined(criteria, weights)
 
 
