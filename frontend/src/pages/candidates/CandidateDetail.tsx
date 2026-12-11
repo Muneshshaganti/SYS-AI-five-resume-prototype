@@ -286,6 +286,20 @@ export default function CandidateDetail() {
   const evidence = result?.candidate_evidence || null;
   const currentScore = result?.total_score;
   const normalizedScore = currentScore == null ? 0 : Math.max(0, Math.min(100, currentScore));
+  const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
+  const latestProcessingDetails = latestProcessingEvent?.details || {};
+  const processingStatus = (activeApplication?.processing_status || 'PENDING').toUpperCase();
+  const processingStatusMessage = processingStatus === 'PROCESSING'
+    ? 'Resume extraction and ATS evaluation are in progress.'
+    : processingStatus === 'FAILED'
+      ? 'The screening worker reported a failure. Review the failure stage and code below.'
+      : processingStatus === 'PENDING'
+        ? 'The resume is uploaded and awaiting the screening worker.'
+        : processingStatus === 'PENDING_EVIDENCE'
+          ? 'Extraction and scoring ran, but the required evidence coverage was not reached.'
+          : processingStatus === 'MANUAL_REVIEW'
+            ? 'Extraction and scoring ran, but one or more evidence categories need manual verification.'
+            : 'No validated ATS result is attached to this application.';
 
   const selectApplication = (nextId: number) => {
     setResumePreviewUrl('');
@@ -362,8 +376,24 @@ export default function CandidateDetail() {
         <div className="cp-pending-state">
           <Clock3 size={22} />
           <div>
-            <strong>Screening result is not available yet</strong>
-            <p>The application is saved, but no validated ATS result has been recorded.</p>
+            <div className="flex items-center gap-8">
+              <strong>ATS screening: {formatStatus(processingStatus)}</strong>
+              <StatusPill value={processingStatus} />
+            </div>
+            <p>{processingStatusMessage}</p>
+            {typeof latestProcessingDetails.failure_stage === 'string' && (
+              <p className="cp-small cp-muted">
+                Failure stage: {latestProcessingDetails.failure_stage}
+                {typeof latestProcessingDetails.failure_code === 'string' ? ' · Code: ' + latestProcessingDetails.failure_code : ''}
+                {typeof latestProcessingDetails.error_type === 'string' ? ' · Error: ' + latestProcessingDetails.error_type : ''}
+              </p>
+            )}
+            {latestProcessingEvent && (
+              <p className="cp-small cp-muted">Latest event: {formatStatus(latestProcessingEvent.event_type)} · {dateText(latestProcessingEvent.created_at)}</p>
+            )}
+            {processingStatus === 'PENDING' && (
+              <p className="cp-small cp-muted">Check the S3 notification, SQS queue and Lambda event-source mapping if the application remains waiting.</p>
+            )}
           </div>
         </div>
       ) : (
@@ -396,6 +426,7 @@ export default function CandidateDetail() {
             <ShieldAlert size={17} />
             <p>ATS output supports HR review. It does not make an automatic hiring decision.</p>
           </div>
+          <p className="cp-muted cp-small mt-8">{result.explanation}</p>
         </>
       )}
     </section>
@@ -408,7 +439,7 @@ export default function CandidateDetail() {
         <div className="cp-score-table-wrap">
           <table className="cp-score-table">
             <thead>
-              <tr><th>Category</th><th>Score</th><th>Weight</th><th>Weighted points</th><th>Evidence</th></tr>
+              <tr><th>Category</th><th>Score</th><th>Weight</th><th>Weighted points</th><th>Evidence status</th><th>Reason</th></tr>
             </thead>
             <tbody>
               {CATEGORIES.map(({ key, label }) => {
@@ -420,6 +451,7 @@ export default function CandidateDetail() {
                     <td>{category?.weight ?? 0}%</td>
                     <td>{category?.weighted_points == null ? '—' : category.weighted_points.toFixed(2)}</td>
                     <td><StatusPill value={category?.evidence_status} /></td>
+                    <td className="cp-small">{category?.explanation || 'No category explanation was saved.'}</td>
                   </tr>
                 );
               })}
@@ -551,6 +583,17 @@ export default function CandidateDetail() {
                   <div className="cp-timeline__heading"><strong>{formatStatus(event.event_type)}</strong><time>{dateText(event.created_at)}</time></div>
                   <p>{event.message}</p>
                   {event.status && <StatusPill value={event.status} />}
+                  {event.details && Object.keys(event.details).length > 0 && (
+                    <p className="cp-small cp-muted">
+                      {[
+                        typeof event.details.failure_stage === 'string' ? 'Stage: ' + event.details.failure_stage : '',
+                        typeof event.details.failure_code === 'string' ? 'Code: ' + event.details.failure_code : '',
+                        typeof event.details.error_type === 'string' ? 'Error: ' + event.details.error_type : '',
+                        typeof event.details.jd_role === 'string' ? 'JD role: ' + event.details.jd_role : '',
+                        typeof event.details.jd_version_number === 'number' ? 'JD version: ' + event.details.jd_version_number : '',
+                      ].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                 </div>
               </li>
             ))}

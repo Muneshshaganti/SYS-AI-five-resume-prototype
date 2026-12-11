@@ -70,6 +70,37 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD.") from exc
+
+    # Mark the application as actively screening when Lambda requests its
+    # validated context. Do not overwrite a result already synchronized for
+    # this exact resume + configuration identity.
+    existing_result = (
+        db.query(ATSResult)
+        .filter(
+            ATSResult.application_id == application.id,
+            ATSResult.resume_fingerprint == application.resume_sha256,
+            ATSResult.config_version == int(config["version"]),
+            ATSResult.config_fingerprint == config["fingerprint"],
+        )
+        .order_by(ATSResult.id.desc())
+        .first()
+    )
+    if existing_result is None and application.processing_status != "PROCESSING":
+        application.processing_status = "PROCESSING"
+        db.add(ApplicationEvent(
+            application_id=application.id,
+            event_type="ATS_PROCESSING_STARTED",
+            status="PROCESSING",
+            message="Resume received by the screening worker; extraction and ATS evaluation started.",
+            details={
+                "resume_fingerprint": application.resume_sha256,
+                "config_version": int(config["version"]),
+                "jd_version_number": int(jd["version_number"]),
+                "source": "aws_lambda",
+            },
+        ))
+        db.commit()
+
     return {
         "application_id": application.id,
         "candidate_id": application.candidate_id,

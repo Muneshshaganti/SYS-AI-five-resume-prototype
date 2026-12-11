@@ -3,6 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { api } from '../../lib/api';
 
+type ATSCategory = {
+  evidence_status?: string;
+  explanation?: string;
+};
 type ATSResult = {
   total_score: number | null;
   screening_status?: string;
@@ -10,6 +14,7 @@ type ATSResult = {
   matched_skills?: string[];
   missing_skills?: string[];
   explanation?: string;
+  breakdown?: Record<string, ATSCategory>;
 };
 
 type CandidateApplication = {
@@ -32,12 +37,35 @@ type JobOption = { id: number; title: string; status?: string };
 
 const STATUS_OPTIONS = ['APPLIED', 'SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED', 'INVITED'];
 const SCREENING_OPTIONS = ['STRONG_MATCH', 'REVIEW_REQUIRED', 'BELOW_THRESHOLD', 'PENDING_EVIDENCE', 'MANUAL_REVIEW'];
+const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDENCE', 'MANUAL_REVIEW', 'FAILED'];
 
-function scoreLabel(result: ATSResult | null | undefined) {
+function scoreLabel(result: ATSResult | null | undefined, processingStatus: string) {
   if (result?.screening_status === 'MANUAL_REVIEW') return 'Manual Review';
-  return result?.total_score === null || result?.total_score === undefined
-    ? 'Pending'
-    : result.total_score.toFixed(1) + '/100';
+  if (result && result.total_score != null) return result.total_score.toFixed(1) + '/100';
+  if (processingStatus === 'FAILED') return 'Failed';
+  if (processingStatus === 'PROCESSING') return 'Processing';
+  if (processingStatus === 'PENDING_EVIDENCE') return 'Pending Evidence';
+  return 'Not scored';
+}
+
+function screeningHint(result: ATSResult | null | undefined, processingStatus: string) {
+  const status = result?.screening_status;
+  if (status === 'STRONG_MATCH') return 'Meets the configured strong-match threshold. HR review is still required.';
+  if (status === 'REVIEW_REQUIRED') return 'Scored in the review band: at or above the minimum threshold, but below the strong-match threshold.';
+  if (status === 'BELOW_THRESHOLD') return 'Below the configured minimum score. This is not an automatic rejection; HR makes the decision.';
+  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'The required evidence coverage was not reached, so no score was published.';
+  if (status === 'MANUAL_REVIEW') {
+    const reasons = Object.values(result?.breakdown || {})
+      .filter((item) => ['INVALID_EVIDENCE', 'MANUAL_REVIEW'].includes((item.evidence_status || '').toUpperCase()))
+      .map((item) => item.explanation)
+      .filter(Boolean);
+    return reasons.length ? reasons.join(' ') : (result?.explanation || 'Evidence needs manual verification before a score can be published.');
+  }
+  if (processingStatus === 'PROCESSING') return 'Resume extraction and ATS evaluation are running.';
+  if (processingStatus === 'FAILED') return 'Screening failed. Open candidate details and check the Processing History for the failure stage.';
+  if (processingStatus === 'PENDING') return 'Resume uploaded; waiting for the screening worker to start.';
+  if (processingStatus === 'COMPLETED') return 'Processing is marked complete, but no ATS result is attached. Check the processing history.';
+  return 'No ATS screening result is available yet.';
 }
 
 function statusLabel(value: string) {
@@ -56,6 +84,7 @@ export default function CandidatesList() {
   const [jobId, setJobId] = useState('');
   const [applicationStatus, setApplicationStatus] = useState('');
   const [screeningStatus, setScreeningStatus] = useState('');
+  const [processingStatus, setProcessingStatus] = useState('');
   const [sortBy, setSortBy] = useState<'created_at' | 'name' | 'score'>('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
@@ -83,6 +112,7 @@ export default function CandidatesList() {
           job_id: jobId || undefined,
           status: applicationStatus || undefined,
           screening_status: screeningStatus || undefined,
+          processing_status: processingStatus || undefined,
           sort_by: sortBy,
           sort_order: sortOrder,
           page,
@@ -100,7 +130,7 @@ export default function CandidatesList() {
     } finally {
       setLoading(false);
     }
-  }, [search, jobId, applicationStatus, screeningStatus, sortBy, sortOrder, page, pageSize]);
+  }, [search, jobId, applicationStatus, screeningStatus, processingStatus, sortBy, sortOrder, page, pageSize]);
 
   useEffect(() => { void loadJobs(); }, [loadJobs]);
   useEffect(() => { void loadCandidates(); }, [loadCandidates]);
@@ -133,6 +163,7 @@ export default function CandidatesList() {
           job_id: jobId || undefined,
           status: applicationStatus || undefined,
           screening_status: screeningStatus || undefined,
+          processing_status: processingStatus || undefined,
         },
         responseType: 'blob',
       });
@@ -176,6 +207,7 @@ export default function CandidatesList() {
     setJobId('');
     setApplicationStatus('');
     setScreeningStatus('');
+    setProcessingStatus('');
     setSortBy('created_at');
     setSortOrder('desc');
     setPage(1);
@@ -194,6 +226,10 @@ export default function CandidatesList() {
           </button>
           <button className="btn btn-primary" onClick={() => navigate('/assessment')}>Assessment Setup</button>
         </div>
+      </div>
+
+      <div className="alert alert-amber mb-16" role="note">
+        <b>How to read ATS results:</b> Review Required means a score was calculated but needs HR review. Pending Evidence means the evidence coverage rule was not met. Manual Review means one or more categories need evidence verification. Below Threshold is not an automatic rejection.
       </div>
 
       <div className="card card-pad mb-16">
@@ -227,6 +263,13 @@ export default function CandidatesList() {
             <select id="screening-status" value={screeningStatus} onChange={(event) => { setScreeningStatus(event.target.value); setPage(1); }}>
               <option value="">All screening statuses</option>
               {SCREENING_OPTIONS.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="processing-status">Processing status</label>
+            <select id="processing-status" value={processingStatus} onChange={(event) => { setProcessingStatus(event.target.value); setPage(1); }}>
+              <option value="">All processing stages</option>
+              {PROCESSING_OPTIONS.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
             </select>
           </div>
         </div>
@@ -310,8 +353,16 @@ export default function CandidatesList() {
                     <div>{row.job_title}</div>
                     <div className="text-xs text-slate">{row.job_code || 'Job ID ' + row.job_id}</div>
                   </td>
-                  <td className="mono"><b>{scoreLabel(row.ats_score)}</b></td>
-                  <td><span className="badge badge-indigo">{statusLabel(row.ats_score?.screening_status || 'PENDING')}</span></td>
+                  <td className="mono">
+                    <b>{scoreLabel(row.ats_score, row.processing_status)}</b>
+                    {row.ats_score?.total_score != null && <div className="text-xs text-slate mt-4">Evidence: {(row.ats_score.coverage_weight_pct ?? 0).toFixed(1)}%</div>}
+                  </td>
+                  <td>
+                    <span className="badge badge-indigo">{statusLabel(row.ats_score?.screening_status || row.processing_status)}</span>
+                    <div className="text-xs text-slate mt-4" style={{ maxWidth: 260, lineHeight: 1.4 }}>
+                      {screeningHint(row.ats_score, row.processing_status)}
+                    </div>
+                  </td>
                   <td>{statusLabel(row.status)}</td>
                   <td>{statusLabel(row.processing_status)}</td>
                   <td>{new Date(row.created_at).toLocaleDateString('en-IN')}</td>

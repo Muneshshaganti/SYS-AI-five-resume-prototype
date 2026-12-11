@@ -364,6 +364,25 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(context.status_code, 200, context.text)
         self.assertEqual(context.json()["application_id"], application_id)
         self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
+        with TestSessionLocal() as db:
+            screening_application = db.query(Application).filter(Application.id == application_id).one()
+            started_events = db.query(ApplicationEvent).filter(
+                ApplicationEvent.application_id == application_id,
+                ApplicationEvent.event_type == "ATS_PROCESSING_STARTED",
+            ).all()
+            self.assertEqual(screening_application.processing_status, "PROCESSING")
+            self.assertEqual(len(started_events), 1)
+            self.assertEqual(started_events[0].details["source"], "aws_lambda")
+
+        processing_filter = self.client.get(
+            "/api/v1/candidates/?processing_status=PROCESSING",
+            headers=self.login(),
+        )
+        self.assertEqual(processing_filter.status_code, 200, processing_filter.text)
+        self.assertEqual(
+            [row["application_id"] for row in processing_filter.json()["candidates"]],
+            [application_id],
+        )
 
         result_identity = build_result_identity(
             application_id=application_id, resume_fingerprint="a" * 64,
@@ -463,10 +482,12 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(application.processing_status, "COMPLETED")
+            self.assertIn("ATS_PROCESSING_STARTED", [event.event_type for event in events])
+            self.assertIn("ATS_RESULT_SYNCHRONIZED", [event.event_type for event in events])
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
-            self.assertEqual(len(events), 1)
+            self.assertEqual(len(events), 2)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
         self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
