@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
+import AsyncState from '../../components/ui/AsyncState';
 import {
   AnalyticsOverview,
   countRows,
@@ -27,9 +28,12 @@ export default function Dashboard() {
     try {
       const response = await api.get('/platform/analytics/overview');
       setData(response.data);
-    } catch (requestError: any) {
+    } catch (requestError: unknown) {
       console.error('Dashboard analytics could not be loaded', requestError);
-      setError(requestError?.response?.data?.detail || 'Dashboard data could not be loaded. Check API access and database availability.');
+      const message = requestError && typeof requestError === 'object' && 'response' in requestError
+        ? (requestError as { response?: { data?: { detail?: string } } }).response?.data?.detail
+        : undefined;
+      setError(message || 'Dashboard data could not be loaded. Check API access and database availability.');
     } finally {
       setLoading(false);
     }
@@ -60,14 +64,32 @@ export default function Dashboard() {
           <div className="text-xs text-slate mt-6">Live figures from saved recruitment and assessment records.</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={() => navigate('/analytics')}>Detailed analytics</button>
-          <button className="btn btn-outline" onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
-          <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>Create Job</button>
+          <button className="btn btn-outline" type="button" onClick={() => navigate('/analytics')}>Detailed analytics</button>
+          <button className="btn btn-outline" type="button" onClick={() => void load()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+          <button className="btn btn-primary" type="button" onClick={() => navigate('/jobs/new')}>Create Job</button>
         </div>
       </div>
 
-      {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
-      {loading && !data ? <div className="card card-pad mb-16">Loading recruitment overview…</div> : null}
+      {error && data && (
+        <div className="alert alert-amber mb-16" role="alert">
+          The latest refresh failed. Previously loaded figures are still shown. {error}
+        </div>
+      )}
+      {loading && !data && (
+        <AsyncState kind="loading" title="Loading hiring overview"
+          description="Retrieving saved candidates, applications, screening and assessment totals." />
+      )}
+      {!loading && !data && error && (
+        <AsyncState kind="error" title="Dashboard data is unavailable" description={error}
+          onRetry={() => void load()} />
+      )}
+      {!loading && !data && !error && (
+        <AsyncState kind="empty" title="No dashboard data returned"
+          description="The analytics endpoint did not return an overview. Refresh the page or check the API response."
+          onRetry={() => void load()} />
+      )}
 
       {data && (
         <>
@@ -82,55 +104,38 @@ export default function Dashboard() {
 
           <div className="grid-2 mb-16">
             <ScoreDistribution rows={countRows(data.ats_score_distribution)} />
-            <StatusDonut
-              title="Applications by status"
+            <StatusDonut title="Applications by status"
               subtitle="Current application status in the recruitment pipeline."
-              rows={countRows(data.application_status)}
-            />
+              rows={countRows(data.application_status)} />
           </div>
 
           <div className="grid-2 mb-16">
-            <HorizontalBars
-              title="ATS screening outcomes"
+            <HorizontalBars title="ATS screening outcomes"
               subtitle="Latest screening result for each application."
-              rows={countRows(data.ats_status)}
-              color="#159A83"
-            />
-            <HorizontalBars
-              title="Resume processing"
+              rows={countRows(data.ats_status)} color="#159A83" />
+            <HorizontalBars title="Resume processing"
               subtitle="Processing state of submitted applications."
-              rows={countRows(data.processing_status)}
-              color="#D49A32"
-            />
+              rows={countRows(data.processing_status)} color="#D49A32" />
           </div>
 
           <div className="grid-2 mb-16">
-            <HorizontalBars
-              title="Candidates by location"
+            <HorizontalBars title="Candidates by location"
               subtitle="Candidate profile locations; records without a location are omitted."
-              rows={data.candidate_locations || []}
-              color="#3156A6"
-              emptyLabel="No candidate location data has been recorded."
-            />
-            <HorizontalBars
-              title="Applicant-reported experience"
+              rows={data.candidate_locations || []} color="#3156A6"
+              emptyLabel="No candidate location data has been recorded." />
+            <HorizontalBars title="Applicant-reported experience"
               subtitle="Self-reported experience grouped into broad bands. This is not ATS-verified experience."
-              rows={countRows(data.candidate_experience)}
-              color="#7C66B5"
-              emptyLabel="No applicant-reported experience data has been recorded."
-            />
+              rows={countRows(data.candidate_experience)} color="#7C66B5"
+              emptyLabel="No applicant-reported experience data has been recorded." />
           </div>
 
           <div className="grid-2 mb-16">
-            <HorizontalBars
-              title="Most matched skills"
+            <HorizontalBars title="Most matched skills"
               subtitle="Skills appearing in the latest ATS matched-skill results."
-              rows={data.top_matched_skills || []}
-              color="#159A83"
-              emptyLabel="Matched skills will appear after ATS results are available."
-            />
+              rows={data.top_matched_skills || []} color="#159A83"
+              emptyLabel="Matched skills will appear after ATS results are available." />
             <section className="card card-pad">
-              <div className="section-title">Hiring activity at a glance</div>
+              <h2 className="section-title">Hiring activity at a glance</h2>
               <div className="check-row flex justify-between items-center">
                 <span className="text-sm">Assessment invitations</span>
                 <b className="mono">{(data.totals.assessment_invitations || 0).toLocaleString('en-IN')}</b>
