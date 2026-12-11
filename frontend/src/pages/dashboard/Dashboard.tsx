@@ -1,78 +1,49 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
+import {
+  AnalyticsOverview,
+  countRows,
+  HorizontalBars,
+  JobPerformanceTable,
+  MetricCard,
+  ScoreDistribution,
+  StatusDonut,
+} from '../../components/analytics/OverviewCharts';
 
-type DashboardStats = {
-  total_candidates: number;
-  open_jobs: number;
-  applications: number;
-  ats_completed: number;
-  strong_matches: number;
-  processing_failures: number;
-  assessments_pending: number;
-  interviews_scheduled: number;
-  final_decisions: number;
-};
-
-type JobRecord = {
-  id: number;
-  title?: string;
-  department?: string;
-  location?: string;
-  status?: string;
-};
-
-const formatMetric = (value: number | null | undefined, loaded: boolean) => {
-  if (!loaded) return '—';
-  if (value === null || value === undefined) return '0';
-  return value.toLocaleString();
-};
+const value = (record: Record<string, number> | undefined, key: string) => Number(record?.[key] || 0);
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [data, setData] = useState<AnalyticsOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
-    const [statsResult, jobsResult] = await Promise.allSettled([
-      api.get('/dashboard/stats'),
-      api.get('/jobs/'),
-    ]);
-
-    if (statsResult.status === 'fulfilled') {
-      setStats(statsResult.value.data);
-    } else {
-      console.error('Dashboard metrics could not be loaded', statsResult.reason);
-      setError('Dashboard metrics could not be loaded. Check API access and database availability.');
+    try {
+      const response = await api.get('/platform/analytics/overview');
+      setData(response.data);
+    } catch (requestError: any) {
+      console.error('Dashboard analytics could not be loaded', requestError);
+      setError(requestError?.response?.data?.detail || 'Dashboard data could not be loaded. Check API access and database availability.');
+    } finally {
+      setLoading(false);
     }
-
-    if (jobsResult.status === 'fulfilled') {
-      setJobs(jobsResult.value.data?.jobs || []);
-    } else {
-      console.error('Dashboard job list could not be loaded', jobsResult.reason);
-    }
-    setLoading(false);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
-  const metrics = [
-    { key: 'total_candidates', label: 'Total Candidates', value: stats?.total_candidates, tone: 'stripe-indigo', route: '/candidates' },
-    { key: 'open_jobs', label: 'Open Jobs', value: stats?.open_jobs, tone: 'stripe-green', route: '/jobs' },
-    { key: 'applications', label: 'Applications', value: stats?.applications, tone: 'stripe-indigo', route: '/candidates' },
-    { key: 'ats_completed', label: 'ATS Completed', value: stats?.ats_completed, tone: 'stripe-gold', route: '/candidates' },
-    { key: 'strong_matches', label: 'Strong Matches', value: stats?.strong_matches, tone: 'stripe-green', route: '/candidates' },
-    { key: 'processing_failures', label: 'Processing Failures', value: stats?.processing_failures, tone: 'stripe-red', route: '/candidates' },
-    { key: 'assessments_pending', label: 'Assessments Pending', value: stats?.assessments_pending, tone: 'stripe-amber', route: '/invitations' },
-    { key: 'interviews_scheduled', label: 'Interviews Scheduled', value: stats?.interviews_scheduled, tone: 'stripe-indigo', route: '/hr-interviews' },
-    { key: 'final_decisions', label: 'Final Decisions', value: stats?.final_decisions, tone: 'stripe-gold', route: '/decisions' },
-  ];
+  const needsAttention = useMemo(() => {
+    if (!data) return 0;
+    return value(data.ats_status, 'REVIEW_REQUIRED')
+      + value(data.ats_status, 'PENDING_EVIDENCE')
+      + value(data.ats_status, 'MANUAL_REVIEW')
+      + Number(data.totals.processing_failures || 0);
+  }, [data]);
 
   const today = new Date().toLocaleDateString('en-IN', {
     day: 'numeric',
@@ -85,74 +56,110 @@ export default function Dashboard() {
       <div className="page-header">
         <div>
           <h1>Welcome, {user?.full_name?.split(' ')[0] || 'HR Team'}</h1>
-          <div className="sub">Recruitment overview · {today}</div>
+          <div className="sub">Hiring overview · {today}</div>
+          <div className="text-xs text-slate mt-6">Live figures from saved recruitment and assessment records.</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={() => navigate('/analytics')}>Analytics</button>
-          <button className="btn btn-outline" onClick={() => void load()} disabled={loading}>Refresh</button>
+          <button className="btn btn-outline" onClick={() => navigate('/analytics')}>Detailed analytics</button>
+          <button className="btn btn-outline" onClick={() => void load()} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</button>
           <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>Create Job</button>
         </div>
       </div>
 
       {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
+      {loading && !data ? <div className="card card-pad mb-16">Loading recruitment overview…</div> : null}
 
-      <div className="grid-3 mb-20">
-        {metrics.map((metric) => (
-          <button
-            key={metric.key}
-            type="button"
-            className={'card card-pad ' + metric.tone}
-            onClick={() => navigate(metric.route)}
-            style={{ textAlign: 'left', cursor: 'pointer' }}
-          >
-            <div className="val mono" style={{ fontSize: '22px' }}>
-              {formatMetric(metric.value, !loading && Boolean(stats))}
-            </div>
-            <div className="lbl">{metric.label}</div>
-          </button>
-        ))}
-      </div>
+      {data && (
+        <>
+          <div className="grid-3 mb-20">
+            <MetricCard label="Total candidates" value={data.totals.candidates} helper="Unique candidate profiles" accent="#3156A6" />
+            <MetricCard label="Open jobs" value={data.totals.open_jobs} helper="Currently published openings" accent="#159A83" />
+            <MetricCard label="Applications" value={data.totals.applications} helper="Applications saved in the system" accent="#3156A6" />
+            <MetricCard label="ATS evaluated" value={data.totals.latest_ats_results} helper="Latest result per application" accent="#7C66B5" />
+            <MetricCard label="Strong matches" value={value(data.ats_status, 'STRONG_MATCH')} helper="Still require HR review" accent="#159A83" />
+            <MetricCard label="Needs attention" value={needsAttention} helper="Pending evidence, manual review, or processing failures" accent="#C45B66" />
+          </div>
 
-      <div className="grid-2 mb-20">
-        <section className="card card-pad">
-          <div className="section-title">Recruitment Operations</div>
-          <div className="check-row flex justify-between items-center">
-            <span className="text-sm">Resume screening completed</span>
-            <b className="mono">{formatMetric(stats?.ats_completed, !loading && Boolean(stats))}</b>
+          <div className="grid-2 mb-16">
+            <ScoreDistribution rows={countRows(data.ats_score_distribution)} />
+            <StatusDonut
+              title="Applications by status"
+              subtitle="Current application status in the recruitment pipeline."
+              rows={countRows(data.application_status)}
+            />
           </div>
-          <div className="check-row flex justify-between items-center">
-            <span className="text-sm">Strong ATS matches</span>
-            <b className="mono">{formatMetric(stats?.strong_matches, !loading && Boolean(stats))}</b>
-          </div>
-          <div className="check-row flex justify-between items-center">
-            <span className="text-sm">Processing failures</span>
-            <b className="mono">{formatMetric(stats?.processing_failures, !loading && Boolean(stats))}</b>
-          </div>
-          <p className="text-xs text-slate mt-12">
-            ATS results are calculated by backend Python rules from extracted resume evidence. HR must review the evidence before making a hiring decision.
-          </p>
-        </section>
 
-        <section className="card card-pad">
-          <div className="section-title">Recent Job Openings</div>
-          {loading ? (
-            <p className="text-sm text-slate">Loading jobs…</p>
-          ) : jobs.length === 0 ? (
-            <p className="text-sm text-slate">No job records are available.</p>
-          ) : jobs.slice(0, 6).map((job) => (
-            <div key={job.id} className="check-row flex justify-between items-center gap-12">
-              <div>
-                <b className="text-sm">{job.title || 'Untitled role'}</b>
-                <div className="text-xs text-slate mt-6">
-                  {[job.department, job.location].filter(Boolean).join(' · ') || 'Job details not provided'}
-                </div>
+          <div className="grid-2 mb-16">
+            <HorizontalBars
+              title="ATS screening outcomes"
+              subtitle="Latest screening result for each application."
+              rows={countRows(data.ats_status)}
+              color="#159A83"
+            />
+            <HorizontalBars
+              title="Resume processing"
+              subtitle="Processing state of submitted applications."
+              rows={countRows(data.processing_status)}
+              color="#D49A32"
+            />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars
+              title="Candidates by location"
+              subtitle="Candidate profile locations; records without a location are omitted."
+              rows={data.candidate_locations || []}
+              color="#3156A6"
+              emptyLabel="No candidate location data has been recorded."
+            />
+            <HorizontalBars
+              title="Applicant-reported experience"
+              subtitle="Self-reported experience grouped into broad bands. This is not ATS-verified experience."
+              rows={countRows(data.candidate_experience)}
+              color="#7C66B5"
+              emptyLabel="No applicant-reported experience data has been recorded."
+            />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars
+              title="Most matched skills"
+              subtitle="Skills appearing in the latest ATS matched-skill results."
+              rows={data.top_matched_skills || []}
+              color="#159A83"
+              emptyLabel="Matched skills will appear after ATS results are available."
+            />
+            <section className="card card-pad">
+              <div className="section-title">Hiring activity at a glance</div>
+              <div className="check-row flex justify-between items-center">
+                <span className="text-sm">Assessment invitations</span>
+                <b className="mono">{(data.totals.assessment_invitations || 0).toLocaleString('en-IN')}</b>
               </div>
-              <span className="badge badge-indigo">{job.status || 'Unknown'}</span>
-            </div>
-          ))}
-          <button className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('/jobs')}>View all jobs</button>
-        </section>
-      </div>
+              <div className="check-row flex justify-between items-center">
+                <span className="text-sm">Assessment submissions</span>
+                <b className="mono">{(data.totals.assessment_submissions || 0).toLocaleString('en-IN')}</b>
+              </div>
+              <div className="check-row flex justify-between items-center">
+                <span className="text-sm">Interviews scheduled / recorded</span>
+                <b className="mono">{(data.totals.interviews || 0).toLocaleString('en-IN')}</b>
+              </div>
+              <div className="check-row flex justify-between items-center">
+                <span className="text-sm">Completed interviews</span>
+                <b className="mono">{(data.totals.completed_interviews || 0).toLocaleString('en-IN')}</b>
+              </div>
+              <div className="check-row flex justify-between items-center">
+                <span className="text-sm">Interview scorecards submitted</span>
+                <b className="mono">{(data.totals.scorecards_submitted || 0).toLocaleString('en-IN')}</b>
+              </div>
+              <p className="text-xs text-slate mt-12">
+                Use Detailed analytics for the full status breakdown. Counts are separate stage totals, not a conversion funnel.
+              </p>
+            </section>
+          </div>
+
+          <JobPerformanceTable jobs={data.top_jobs || []} />
+        </>
+      )}
     </div>
   );
 }
