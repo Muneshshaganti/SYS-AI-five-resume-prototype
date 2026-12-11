@@ -277,3 +277,200 @@
 @media (max-width: 380px) {
   .ats-job-summary { grid-template-columns: minmax(0, 1fr); }
 }
+
+
+/* Persistent JD approval workflow */
+.ats-jd-approval {
+  border: 1px solid #d8e5ef;
+  border-top: 3px solid #176c94;
+  background: #fff;
+}
+.ats-jd-approval__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.ats-jd-approval__header h2 {
+  margin-top: 4px;
+  color: #20344a;
+  font-size: 18px;
+  font-weight: 750;
+}
+.ats-jd-approval__header p {
+  max-width: 760px;
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.ats-jd-approval__notice {
+  margin-top: 12px;
+  padding: 13px 14px;
+  color: #31506a;
+  background: #f2f8fc;
+  border: 1px solid #d9e9f3;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-jd-approval__notice strong {
+  display: block;
+  color: #28465f;
+  font-size: 12px;
+}
+.ats-jd-approval__notice p { margin-top: 4px; }
+.ats-jd-approval__notice.is-warning {
+  color: #745c37;
+  background: #fff8e9;
+  border-color: #f0d69f;
+}
+.ats-jd-approval__notice.is-warning strong { color: #805017; }
+.ats-jd-approval__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 14px;
+  padding: 14px;
+  background: #f7f9fc;
+  border: 1px solid #e4eaf1;
+  border-radius: 10px;
+}
+.ats-jd-approval__actions strong {
+  color: #2b3e52;
+  font-size: 12px;
+}
+.ats-jd-approval__actions p {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-jd-approval__actions .btn { flex: 0 0 auto; }
+.ats-jd-approval__approve-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-left: auto;
+}
+.ats-jd-approval__approve-placeholder span {
+  max-width: 190px;
+  color: #788697;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.ats-jd-approval__approved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px;
+  background: #f0faf4;
+  border: 1px solid #d3ecdc;
+  border-radius: 10px;
+}
+.ats-jd-approval__approved strong {
+  color: #245a3d;
+  font-size: 12px;
+}
+.ats-jd-approval__approved p {
+  margin-top: 4px;
+  color: #567365;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-jd-approval__preview {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: #f7f9fc;
+  border: 1px solid #e4eaf1;
+  border-radius: 9px;
+}
+.ats-jd-approval__preview summary {
+  color: #29445e;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 750;
+}
+.ats-jd-approval__preview pre {
+  max-height: 300px;
+  margin-top: 10px;
+  overflow: auto;
+  color: #43566a;
+  font: 11px/1.55 Inter, ui-sans-serif, system-ui, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ats-jd-draft {
+  margin-top: 12px;
+  padding: 15px;
+  background: #f4f9ff;
+  border: 1px solid #cfe1f3;
+  border-radius: 10px;
+}
+.ats-jd-draft__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.ats-jd-draft__header strong,
+.ats-jd-draft__header b {
+  color: #25425f;
+  font-size: 12px;
+}
+.ats-jd-draft__header p {
+  margin-top: 4px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-jd-draft label {
+  display: block;
+  margin-bottom: 6px;
+  color: #263c52;
+  font-size: 11px;
+  font-weight: 750;
+}
+.ats-jd-draft textarea {
+  width: 100%;
+  min-height: 250px;
+  padding: 12px;
+  color: #26384b;
+  background: #fff;
+  border: 1px solid #cbd8e6;
+  border-radius: 8px;
+  font: 12px/1.6 Inter, ui-sans-serif, system-ui, sans-serif;
+  resize: vertical;
+}
+.ats-jd-draft textarea:focus {
+  border-color: #2385b5;
+  outline: 3px solid rgba(35, 133, 181, .14);
+}
+.ats-jd-approval__actions--bottom { margin-top: 12px; }
+.ats-jd-approval__actions--bottom .btn { min-width: 130px; }
+@media (max-width: 640px) {
+  .ats-jd-approval__header,
+  .ats-jd-approval__actions,
+  .ats-jd-approval__approved,
+  .ats-jd-draft__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .ats-jd-approval__actions .btn,
+  .ats-jd-approval__approved .btn,
+  .ats-jd-approval__actions--bottom .btn {
+    width: 100%;
+    justify-content: center;
+  }
+  .ats-jd-approval__approve-placeholder {
+    width: 100%;
+    align-items: flex-start;
+    flex-direction: column;
+    margin-left: 0;
+  }
+  .ats-jd-approval__approve-placeholder span { max-width: none; }
+}
