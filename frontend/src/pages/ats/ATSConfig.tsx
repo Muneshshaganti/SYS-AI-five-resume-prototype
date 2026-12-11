@@ -62,7 +62,7 @@ const inferRecruitmentProfile = (
   );
   return match?.[0] || 'custom';
 };
-type JobOption = { id: number | string; title: string; status?: string };
+type JobOption = { id: number | string; title: string; status?: string; employment_type?: string };
 type ApprovedJD = { role: string; version_number: string | number; content: string; approved_at?: string };
 
 const splitList = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
@@ -85,6 +85,23 @@ const JD_ROLES = [
   ['ui_ux_designer_intern', 'UI/UX Designer Intern'],
   ['ai_tester_intern', 'AI Tester Intern'],
 ];
+
+const normalizeRoleFamily = (value: string) => value
+  .toLowerCase()
+  .replace(/\\b(intern|internship|fresher|graduate|junior|senior|lead|architect)\\b/g, ' ')
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim()
+  .replace(/\\s+/g, ' ');
+
+const roleLevel = (value: string) => {
+  const normalized = value.toLowerCase();
+  if (/\\b(intern|internship)\\b/.test(normalized)) return 'internship';
+  if (/\\b(fresher|graduate|entry level)\\b/.test(normalized)) return 'fresher';
+  if (/\\bjunior\\b/.test(normalized)) return 'junior';
+  if (/\\bsenior\\b/.test(normalized)) return 'senior';
+  if (/\\b(lead|architect)\\b/.test(normalized)) return 'lead';
+  return 'unspecified';
+};
 
 export default function ATSConfig() {
   const navigate = useNavigate();
@@ -116,6 +133,19 @@ export default function ATSConfig() {
   const [requiredCertifications, setRequiredCertifications] = useState('');
   const [allowedLocations, setAllowedLocations] = useState('');
   const [remoteAllowed, setRemoteAllowed] = useState(false);
+
+  const selectedJob = jobs.find((job) => String(job.id) === selectedJobId);
+  const selectedJdLabel = JD_ROLES.find(([value]) => value === jdRole)?.[1] || '';
+  const jobRoleDescriptor = [selectedJob?.title, selectedJob?.employment_type].filter(Boolean).join(' ');
+  const jdRoleMismatch = Boolean(
+    selectedJob
+      && jdRole
+      && selectedJdLabel
+      && (
+        normalizeRoleFamily(selectedJob.title) !== normalizeRoleFamily(selectedJdLabel)
+        || roleLevel(jobRoleDescriptor) !== roleLevel(selectedJdLabel)
+      ),
+  );
 
   useEffect(() => {
     let active = true;
@@ -387,6 +417,35 @@ export default function ATSConfig() {
         </div>
       </div>
 
+      {selectedJob && (
+        <section className="card card-pad mb-16">
+          <div className="section-title">How this ATS setup is connected</div>
+          <div className="grid-3">
+            <div>
+              <b className="text-sm">1. Job opening</b>
+              <p className="text-xs text-slate mt-6">The posting created in Manage Jobs. Its description and structured fields are stored with the job record.</p>
+            </div>
+            <div>
+              <b className="text-sm">2. Approved JD template</b>
+              <p className="text-xs text-slate mt-6">A separate, versioned role document currently used as the reference source for screening.</p>
+            </div>
+            <div>
+              <b className="text-sm">3. Scoring criteria</b>
+              <p className="text-xs text-slate mt-6">Concrete requirements Python checks against cited resume evidence. The weights above determine each category’s contribution.</p>
+            </div>
+          </div>
+          <p className="text-xs text-slate mt-12">
+            For a new configuration, required skills, minimum experience, education and location are prefilled from the job record. Project keywords and certifications are configured separately. Confirm that every criterion belongs to the approved JD before saving.
+          </p>
+        </section>
+      )}
+
+      {jdRoleMismatch && (
+        <div className="alert alert-amber mb-16" role="alert">
+          <b>Check the JD mapping:</b> this job is “{selectedJob?.title}” ({selectedJob?.employment_type || 'employment type not set'}), but the scoring template is “{selectedJdLabel}”. The job posting and approved JD are separate records. Confirm that the role and seniority match before approving this ATS configuration.
+        </div>
+      )}
+
       {jobsLoading || loadingConfig ? <div className="card card-pad mb-16">Loading saved ATS configuration…</div> : null}
 
       {!jobsLoading && !loadingConfig && selectedJobId && (
@@ -437,7 +496,28 @@ export default function ATSConfig() {
             <b>Total configured weight</b>
             <b className="mono" style={{ color: Math.abs(totalWeight - 100) < 0.0001 ? 'var(--green)' : 'var(--red)' }}>{totalWeight}%</b>
           </div>
-          <p className="text-xs text-slate mt-8">Python calculates the score. LLM output is limited to structured evidence and explanations.</p>
+          <div
+            role="progressbar"
+            aria-label="ATS weight allocation"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.min(100, Math.max(0, totalWeight))}
+            style={{ display: 'flex', height: 12, overflow: 'hidden', borderRadius: 999, background: '#E8EDF4', marginTop: 10 }}
+          >
+            {categories.map((category, index) => (
+              <div
+                key={category.key}
+                title={category.label + ': ' + weights[category.key] + '%'}
+                style={{ width: Math.max(0, weights[category.key]) + '%', background: ['#3156A6', '#159A83', '#D49A32', '#7C66B5', '#C45B66', '#718096'][index] }}
+              />
+            ))}
+          </div>
+          <p className="text-xs text-slate mt-8">
+            {Math.abs(totalWeight - 100) < 0.0001
+              ? '100% allocated. The backend rejects any configuration whose six weights do not total exactly 100%.'
+              : 'The weights must add up to exactly 100% before this configuration can be saved.'}
+          </p>
+          <p className="text-xs text-slate mt-8">Python calculates the score. Gemini supplies structured evidence; it does not decide the candidate’s score.</p>
         </section>
 
         <div className="space-y-16">
@@ -459,14 +539,17 @@ export default function ATSConfig() {
           </section>
 
           <section className="card card-pad">
-            <div className="section-title">Job-specific requirements</div>
+            <div className="section-title">Structured scoring requirements</div>
+            <p className="text-xs text-slate mb-12">
+              This is not a second weight setting. It defines the evidence Python looks for in each resume. The job form supplies the basic skills, experience, education and location defaults; review them against the approved JD below.
+            </p>
             <div className="field">
-              <label htmlFor="approved-jd-role">Approved Job Description role *</label>
+              <label htmlFor="approved-jd-role">Approved JD template (role and level) *</label>
               <select id="approved-jd-role" value={jdRole} onChange={(event) => setJdRole(event.target.value)}>
                 <option value="">Select an approved JD role</option>
                 {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <div className="text-xs text-slate">Each scoring requirement must be supported by the latest approved JD for this role. The job opening and JD role are selected separately.</div>
+              <div className="text-xs text-slate">Select the approved, versioned reference document for the same role and seniority. This is separate from the job-posting description entered in Create Job; resume screening is pinned to this approved JD version.</div>
               {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
               {jdLoadError && <div className="alert alert-amber mt-8" role="alert">{jdLoadError}</div>}
               {approvedJD && (
