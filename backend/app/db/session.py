@@ -15,7 +15,8 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL is missing from .env")
 
-engine = create_engine(DATABASE_URL, echo=True)
+# SQL parameters can contain candidate PII; keep SQL echo disabled outside tests.
+engine = create_engine(DATABASE_URL, echo=False)
 
 SessionLocal = sessionmaker(
     autocommit=False,

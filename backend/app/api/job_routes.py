@@ -7,21 +7,30 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.auth import require_role
+from app.core.auth import require_role, require_roles
 from app.db.session import get_db
+from app.models.candidate_application import CandidateApplication
 from app.models.job import Job
 from app.models.user import User
-from app.models.candidate_application import CandidateApplication
+from app.services.ats_scoring import is_hr_approved_config
 
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Job Management"])
 
+
+# ============================================================
+# ROLE CODE GENERATION
+# ============================================================
 
 def generate_role_code(title: str) -> str:
     """Generate role code, e.g. AI Tester Intern -> ai_tester_intern."""
     role_code = re.sub(r"[^a-z0-9]+", "_", title.strip().lower())
     return role_code.strip("_")
 
+
+# ============================================================
+# REQUEST MODELS
+# ============================================================
 
 class JobCreateRequest(BaseModel):
     title: str = Field(min_length=2, max_length=150)
@@ -111,7 +120,10 @@ class JobUpdateRequest(BaseModel):
         return self
 
 
+# ============================================================
 # SERIALIZE JOB WITH APPLICANT COUNT
+# ============================================================
+
 def serialize_job(job: Job, applicant_count: int = 0) -> dict:
     return {
         "id": job.id,
@@ -134,6 +146,7 @@ def serialize_job(job: Job, applicant_count: int = 0) -> dict:
         "required_certifications": job.required_certifications or [],
         "responsibilities": job.responsibilities or [],
         "status": job.status,
+        "ats_config_approved": is_hr_approved_config(job.ats_config),
         "created_by": job.created_by,
         "created_at": job.created_at,
         "applicant_count": applicant_count,
@@ -141,7 +154,10 @@ def serialize_job(job: Job, applicant_count: int = 0) -> dict:
     }
 
 
+# ============================================================
 # CREATE JOB
+# ============================================================
+
 @router.post("/")
 def create_job(
     request: JobCreateRequest,
@@ -217,20 +233,25 @@ def create_job(
         )
 
 
-# GET ALL JOBS - HR ADMIN ONLY
+# ============================================================
+# GET ALL JOBS
+# ============================================================
+
 @router.get("/")
 def get_all_jobs(
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_role("HR Admin")),
+    current_user: User = Depends(
+        require_roles("HR Admin", "Recruiter", "Interviewer", "Reviewer")
+    ),
 ):
     jobs = (
         db.query(
             Job,
-            func.count(CandidateApplication.id).label("applicant_count")
+            func.count(CandidateApplication.id).label("applicant_count"),
         )
         .outerjoin(
             CandidateApplication,
-            CandidateApplication.job_id == Job.id
+            CandidateApplication.job_id == Job.id,
         )
         .group_by(Job.id)
         .order_by(Job.id.desc())
@@ -247,7 +268,10 @@ def get_all_jobs(
     }
 
 
-# GET PUBLIC APPROVED JOBS - NO LOGIN REQUIRED
+# ============================================================
+# GET PUBLIC APPROVED JOBS - YOUR EXISTING ENDPOINT
+# ============================================================
+
 @router.get("/public")
 def get_public_jobs(
     db: Session = Depends(get_db),
@@ -255,11 +279,11 @@ def get_public_jobs(
     jobs = (
         db.query(
             Job,
-            func.count(CandidateApplication.id).label("applicant_count")
+            func.count(CandidateApplication.id).label("applicant_count"),
         )
         .outerjoin(
             CandidateApplication,
-            CandidateApplication.job_id == Job.id
+            CandidateApplication.job_id == Job.id,
         )
         .filter(Job.status.ilike("approved"))
         .group_by(Job.id)
@@ -277,7 +301,55 @@ def get_public_jobs(
     }
 
 
-# GET JOB BY ID - HR ADMIN ONLY
+# ============================================================
+# GET PUBLIC OPEN JOBS - FRIEND'S ENDPOINT
+# Requires explicitly HR-approved ATS configuration
+# ============================================================
+
+@router.get("/open")
+def get_public_open_jobs(
+    db: Session = Depends(get_db),
+):
+    """Return public openings with explicitly HR-approved ATS config."""
+
+    jobs = (
+        db.query(Job)
+        .filter(
+            Job.status.ilike("open")
+            | Job.status.ilike("published")
+            | Job.status.ilike("active")
+        )
+        .order_by(Job.id.desc())
+        .all()
+    )
+
+    eligible = [
+        job for job in jobs
+        if is_hr_approved_config(job.ats_config)
+    ]
+
+    return {
+        "total_jobs": len(eligible),
+        "jobs": [
+            {
+                "id": job.id,
+                "job_id": job.id,
+                "job_code": job.job_code,
+                "title": job.title,
+                "department": job.department,
+                "location": job.location,
+                "employment_type": job.employment_type,
+                "description": job.description,
+            }
+            for job in eligible
+        ],
+    }
+
+
+# ============================================================
+# GET JOB BY ID
+# ============================================================
+
 @router.get("/{job_id}")
 def get_job_by_id(
     job_id: int,
@@ -287,11 +359,11 @@ def get_job_by_id(
     result = (
         db.query(
             Job,
-            func.count(CandidateApplication.id).label("applicant_count")
+            func.count(CandidateApplication.id).label("applicant_count"),
         )
         .outerjoin(
             CandidateApplication,
-            CandidateApplication.job_id == Job.id
+            CandidateApplication.job_id == Job.id,
         )
         .filter(Job.id == job_id)
         .group_by(Job.id)
@@ -312,7 +384,64 @@ def get_job_by_id(
     }
 
 
-# UPDATE JOB - HR ADMIN ONLY
+# ============================================================
+# PUBLISH JOB - FRIEND'S ENDPOINT
+# ============================================================
+
+@router.post("/{job_id}/publish")
+def publish_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("HR Admin")),
+):
+    """Publish a draft only after its ATS configuration has HR approval."""
+
+    job = (
+        db.query(Job)
+        .filter(Job.id == job_id)
+        .with_for_update()
+        .first()
+    )
+
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    if (job.status or "").casefold() != "draft":
+        raise HTTPException(
+            status_code=409,
+            detail="Only draft jobs can be published",
+        )
+
+    if not is_hr_approved_config(job.ats_config):
+        raise HTTPException(
+            status_code=409,
+            detail="Save and approve a valid ATS configuration before publishing this job.",
+        )
+
+    job.status = "open"
+
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to publish job",
+        ) from exc
+
+    db.refresh(job)
+
+    return {
+        "status": "success",
+        "message": "Job published successfully",
+        "job": serialize_job(job),
+    }
+
+
+# ============================================================
+# UPDATE JOB
+# ============================================================
+
 @router.put("/{job_id}")
 def update_job(
     job_id: int,
@@ -342,7 +471,6 @@ def update_job(
             detail="Provide at least one field to update",
         )
 
-    # Validate updated values against existing database values.
     exp_min = update_data.get("experience_min", job.experience_min)
     exp_max = update_data.get("experience_max", job.experience_max)
     sal_min = update_data.get("salary_min", job.salary_min)
@@ -416,7 +544,10 @@ def update_job(
         )
 
 
-# APPROVE JOB - HR ADMIN ONLY
+# ============================================================
+# APPROVE JOB - EXISTING HR APPROVAL ENDPOINT
+# ============================================================
+
 @router.post("/{job_id}/approve")
 def approve_job(
     job_id: int,

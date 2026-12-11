@@ -1,24 +1,46 @@
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
+import toast from 'react-hot-toast';
 
 interface JobRecord {
-  id: string;
+  id: string | number;
   title: string;
   department?: string;
   location?: string;
   status?: string;
+  ats_config_approved?: boolean;
   applicant_count?: number;
   applications_count?: number;
   created_at?: string;
 }
 
-function readJobs(payload: any): JobRecord[] {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.jobs)) return payload.jobs;
-  if (Array.isArray(payload?.items)) return payload.items;
+function readJobs(payload: unknown): JobRecord[] {
+  if (Array.isArray(payload)) return payload as JobRecord[];
+
+  if (payload && typeof payload === 'object') {
+    const data = payload as { jobs?: unknown; items?: unknown };
+
+    if (Array.isArray(data.jobs)) return data.jobs as JobRecord[];
+    if (Array.isArray(data.items)) return data.items as JobRecord[];
+  }
+
   return [];
+}
+
+function apiErrorMessage(error: any): string {
+  const status = error?.response?.status;
+  const detail = error?.response?.data?.detail;
+
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (status === 401) return 'Your HR session has expired. Sign out and sign in again.';
+  if (status === 403) return 'Your account does not have permission to manage jobs.';
+  if (!error?.response) {
+    return 'The API could not be reached. Check that the backend is running on port 8001.';
+  }
+
+  return `Could not complete the request (HTTP ${status || 'unknown'}).`;
 }
 
 const OPEN_STATUSES = ['APPROVED', 'OPEN', 'ACTIVE', 'PUBLISHED'];
@@ -32,28 +54,29 @@ export default function Jobs() {
   const [actionError, setActionError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
   const [approvingJobId, setApprovingJobId] = useState<string | null>(null);
+  const [publishingJobId, setPublishingJobId] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
 
-  const loadJobs = async () => {
+  const loadJobs = useCallback(async () => {
     setLoading(true);
     setError('');
 
     try {
-      const response = await api.get('/jobs');
+      const response = await api.get('/jobs/');
       setJobs(readJobs(response.data));
     } catch (requestError) {
       console.error('Failed to load jobs', requestError);
-      setError('Could not load jobs. Check the API connection and try again.');
+      setError(apiErrorMessage(requestError));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     void loadJobs();
-  }, []);
+  }, [loadJobs]);
 
   const handleApproveJob = async (job: JobRecord) => {
     const confirmed = window.confirm(
@@ -67,22 +90,57 @@ export default function Jobs() {
     setSuccessMessage('');
 
     try {
-      const response = await api.post(`/jobs/${job.id}/approve`);
-
-      console.log('Job approval response:', response.data);
+      await api.post(`/jobs/${encodeURIComponent(String(job.id))}/approve`);
 
       setSuccessMessage(`${job.title} approved successfully.`);
-
       await loadJobs();
     } catch (requestError: any) {
       console.error('Job approval failed:', requestError);
-
-      setActionError(
-        requestError?.response?.data?.detail ||
-        'Unable to approve the job. Please try again.'
-      );
+      setActionError(apiErrorMessage(requestError));
     } finally {
       setApprovingJobId(null);
+    }
+  };
+
+  const publishJob = async (jobId: string) => {
+    if (
+      !window.confirm(
+        'Publish this job opening? It will become visible on the public candidate application page.'
+      )
+    ) {
+      return;
+    }
+
+    setPublishingJobId(jobId);
+    setActionError('');
+    setSuccessMessage('');
+
+    try {
+      const response = await api.post(
+        `/jobs/${encodeURIComponent(jobId)}/publish`
+      );
+
+      const publishedJob = response.data?.job as JobRecord | undefined;
+
+      setJobs((current) =>
+        current.map((job) =>
+          String(job.id) === jobId
+            ? {
+                ...job,
+                ...(publishedJob || {}),
+                status: publishedJob?.status || 'open',
+              }
+            : job
+        )
+      );
+
+      toast.success('Job published successfully.');
+      await loadJobs();
+    } catch (requestError) {
+      console.error('Failed to publish job', requestError);
+      toast.error(apiErrorMessage(requestError));
+    } finally {
+      setPublishingJobId(null);
     }
   };
 
@@ -90,13 +148,11 @@ export default function Jobs() {
     const normalizedQuery = query.trim().toLowerCase();
 
     return jobs.filter((job) => {
-      const matchesQuery = !normalizedQuery || [
-        job.title,
-        job.department,
-        job.location,
-      ].some((value) =>
-        value?.toLowerCase().includes(normalizedQuery)
-      );
+      const matchesQuery =
+        !normalizedQuery ||
+        [job.title, job.department, job.location].some((value) =>
+          value?.toLowerCase().includes(normalizedQuery)
+        );
 
       const normalizedStatus = (job.status || 'UNKNOWN').toUpperCase();
 
@@ -108,8 +164,7 @@ export default function Jobs() {
           normalizedStatus === 'APPROVED') ||
         (statusFilter === 'CLOSED' &&
           ['CLOSED', 'ARCHIVED', 'INACTIVE'].includes(normalizedStatus)) ||
-        (statusFilter === 'DRAFT' &&
-          normalizedStatus === 'DRAFT');
+        (statusFilter === 'DRAFT' && normalizedStatus === 'DRAFT');
 
       return matchesQuery && matchesStatus;
     });
@@ -135,12 +190,22 @@ export default function Jobs() {
           </div>
         </div>
 
-        <button
-          className="btn btn-primary"
-          onClick={() => navigate('/jobs/new')}
-        >
-          + Create Job
-        </button>
+        <div className="flex gap-8">
+          <button
+            className="btn btn-outline"
+            onClick={() => void loadJobs()}
+            disabled={loading}
+          >
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+
+          <button
+            className="btn btn-primary"
+            onClick={() => navigate('/jobs/new')}
+          >
+            + Create Job
+          </button>
+        </div>
       </div>
 
       <div className="grid-3 mb-20">
@@ -173,7 +238,6 @@ export default function Jobs() {
         >
           <div className="field" style={{ flex: '1 1 260px', margin: 0 }}>
             <label htmlFor="job-search">Search jobs</label>
-
             <input
               id="job-search"
               value={query}
@@ -184,7 +248,6 @@ export default function Jobs() {
 
           <div className="field" style={{ width: '180px', margin: 0 }}>
             <label htmlFor="job-status">Status</label>
-
             <select
               id="job-status"
               value={statusFilter}
@@ -260,6 +323,7 @@ export default function Jobs() {
                   <th>Location</th>
                   <th>Applicants</th>
                   <th>Status</th>
+                  <th>ATS Approval</th>
                   <th>Created</th>
                   <th>Action</th>
                 </tr>
@@ -267,25 +331,26 @@ export default function Jobs() {
 
               <tbody>
                 {filteredJobs.map((job) => {
+                  const jobId = String(job.id);
                   const status = (job.status || 'Unknown').toUpperCase();
 
-                  const statusClass = OPEN_STATUSES.includes(status)
+                  const isOpen = OPEN_STATUSES.includes(status);
+                  const statusClass = isOpen
                     ? 'badge-green'
                     : status === 'DRAFT'
                       ? 'badge-amber'
                       : 'badge-gray';
 
-                  const isApproving =
-                    approvingJobId === String(job.id);
+                  const isApproving = approvingJobId === jobId;
+                  const isPublishing = publishingJobId === jobId;
 
                   return (
-                    <tr key={job.id}>
+                    <tr key={jobId}>
                       <td>
                         <b>{job.title || 'Untitled role'}</b>
                       </td>
 
                       <td>{job.department || '—'}</td>
-
                       <td>{job.location || '—'}</td>
 
                       <td className="mono">
@@ -295,6 +360,20 @@ export default function Jobs() {
                       <td>
                         <span className={`badge ${statusClass}`}>
                           {job.status || 'Unknown'}
+                        </span>
+                      </td>
+
+                      <td>
+                        <span
+                          className={`badge ${
+                            job.ats_config_approved
+                              ? 'badge-green'
+                              : 'badge-amber'
+                          }`}
+                        >
+                          {job.ats_config_approved
+                            ? 'HR approved'
+                            : 'Not approved'}
                         </span>
                       </td>
 
@@ -313,12 +392,40 @@ export default function Jobs() {
                             className="btn btn-ghost btn-sm"
                             onClick={() =>
                               navigate(
-                                `/ats-config?jobId=${encodeURIComponent(job.id)}`
+                                `/ats-config?jobId=${encodeURIComponent(jobId)}`
                               )
                             }
                           >
                             Configure ATS
                           </button>
+
+                          {status === 'DRAFT' && (
+                            <>
+                              <button
+                                className="btn btn-primary btn-sm"
+                                disabled={approvingJobId !== null}
+                                onClick={() => void handleApproveJob(job)}
+                              >
+                                {isApproving ? 'Approving…' : 'Approve'}
+                              </button>
+
+                              <button
+                                className="btn btn-primary btn-sm"
+                                onClick={() => void publishJob(jobId)}
+                                disabled={
+                                  publishingJobId !== null ||
+                                  !job.ats_config_approved
+                                }
+                                title={
+                                  job.ats_config_approved
+                                    ? 'Publish this HR-approved job'
+                                    : 'Save and approve ATS configuration first'
+                                }
+                              >
+                                {isPublishing ? 'Publishing…' : 'Publish Job'}
+                              </button>
+                            </>
+                          )}
 
                           <button
                             className="btn btn-ghost btn-sm"
@@ -326,16 +433,6 @@ export default function Jobs() {
                           >
                             View candidates →
                           </button>
-
-                          {status === 'DRAFT' && (
-                            <button
-                              className="btn btn-primary btn-sm"
-                              disabled={approvingJobId !== null}
-                              onClick={() => void handleApproveJob(job)}
-                            >
-                              {isApproving ? 'Approving...' : 'Approve'}
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>

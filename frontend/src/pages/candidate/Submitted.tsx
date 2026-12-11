@@ -1,51 +1,75 @@
-import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { api } from '../../lib/api';
+
+type Receipt = {
+  application_id: number;
+  candidate_name: string;
+  job_title: string;
+  application_status: string;
+  ats_processing_status: string;
+  ats_screening_status?: string | null;
+  assessment_invitation_status: string;
+  assessment_expires_at?: string | null;
+  exam_attempt_status: string;
+  assessment_result_status?: string | null;
+};
 
 export default function Submitted() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const type = params.get('type') || (sessionStorage.getItem('sysai_assessment_submitted') ? 'assessment' : 'application');
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [result, setResult] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  return (
-    <div className="cand-shell">
-      <div className="cand-card" style={{textAlign: 'center'}}>
-        <div style={{fontSize: '60px', marginBottom: '16px'}}>🎉</div>
-        <h2 style={{fontSize: '24px', marginBottom: '8px'}}>Assessment Submitted!</h2>
-        <p style={{color: 'var(--slate)', fontSize: '13px', marginBottom: '24px'}}>Thank you. Your assessment has been successfully submitted and is being evaluated.</p>
+  const refresh = useCallback(async () => {
+    setError('');
+    try {
+      if (type === 'assessment') {
+        const token = sessionStorage.getItem('sysai_assessment_token') || '';
+        if (!token) throw new Error('Assessment token is missing.');
+        const response = await api.get('/candidate-assessments/invitation/result', { headers: { 'X-Assessment-Token': token } });
+        setResult(response.data);
+      } else {
+        const token = sessionStorage.getItem('sysai_application_receipt') || '';
+        if (!token) throw new Error('Secure application receipt is not available in this browser session.');
+        const response = await api.get('/candidates/applications/receipt', { headers: { 'X-Application-Receipt': token } });
+        setReceipt(response.data);
+      }
+    } catch (requestError: any) {
+      setError(requestError?.response?.data?.detail || requestError.message || 'Status could not be refreshed.');
+    } finally { setLoading(false); }
+  }, [type]);
 
-        <div className="card card-pad mb-16" style={{textAlign: 'left', background: 'var(--green-light)', borderColor: 'var(--green)'}}>
-          <div className="check-row">
-            <span style={{fontSize: '13px', fontWeight: 600, color: 'var(--green)'}}>✅ Assessment</span>
-            <span className="text-sm text-slate">Submitted successfully</span>
-          </div>
-          <div className="check-row">
-            <span style={{fontSize: '13px', fontWeight: 600, color: 'var(--green)'}}>📊 Evaluation</span>
-            <span className="text-sm text-slate">AI scoring in progress (5–10 min)</span>
-          </div>
-          <div className="check-row">
-            <span style={{fontSize: '13px', fontWeight: 600, color: 'var(--green)'}}>📧 Confirmation Email</span>
-            <span className="text-sm text-slate">Sent to your inbox</span>
-          </div>
-          <div className="check-row">
-            <span style={{fontSize: '13px', fontWeight: 600, color: 'var(--green)'}}>💬 WhatsApp</span>
-            <span className="text-sm text-slate">Confirmation message sent</span>
-          </div>
-          <div className="check-row">
-            <span style={{fontSize: '13px', fontWeight: 600, color: 'var(--green)'}}>⏱️ Results</span>
-            <span className="text-sm text-slate">You will hear back within 3–5 business days</span>
-          </div>
-        </div>
+  useEffect(() => { void refresh(); }, [refresh]);
 
-        <div className="alert alert-indigo">
-          <span className="alert-icon">ℹ️</span>
-          <span>HR will review your profile, ATS score, and assessment results before making a decision. You will be notified by Email and WhatsApp.</span>
-        </div>
-
-        <div style={{marginTop: '24px', padding: '16px', background: 'var(--paper)', borderRadius: '8px'}}>
-          <div style={{fontSize: '12px', color: 'var(--slate)'}}>Your Reference Number</div>
-          <div style={{fontFamily: "'IBM Plex Mono', monospace", fontSize: '18px', fontWeight: 600, color: 'var(--indigo)', marginTop: '4px'}}>SYS-2026-BA-04012</div>
-        </div>
-
-        <button className="btn btn-outline w-full mt-16" style={{justifyContent: 'center'}} onClick={() => navigate('/login')}>Return to Login</button>
+  return <div className="cand-shell"><div className="cand-card" style={{ textAlign: 'center' }}>
+    <div style={{ fontSize: '44px', marginBottom: '10px' }}>✓</div>
+    <h2 style={{ fontSize: '22px', marginBottom: '8px' }}>{type === 'assessment' ? 'Assessment submitted' : 'Application received'}</h2>
+    <p className="text-sm text-slate mb-16">{type === 'assessment' ? 'Your answers have been submitted and stored for assessment review.' : 'Your application was received. The details below show the latest processing status.'}</p>
+    {loading && <p className="text-sm text-slate">Loading status…</p>}
+    {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
+    {receipt && <div className="card card-pad text-left mb-16">
+      <div><b>Application #{receipt.application_id}</b> · {receipt.candidate_name}</div>
+      <p className="text-sm text-slate mt-8">{receipt.job_title}</p>
+      <div className="grid-2 mt-12">
+        <div><span className="text-xs text-slate">Application</span><div><b>{receipt.application_status}</b></div></div>
+        <div><span className="text-xs text-slate">ATS processing</span><div><b>{receipt.ats_processing_status}</b></div></div>
+        <div><span className="text-xs text-slate">ATS screening</span><div><b>{receipt.ats_screening_status || 'PENDING'}</b></div></div>
+        <div><span className="text-xs text-slate">Assessment invitation</span><div><b>{receipt.assessment_invitation_status}</b></div></div>
       </div>
+      <p className="text-xs text-slate mt-12">Assessment attempt: {receipt.exam_attempt_status}. Result status: {receipt.assessment_result_status || 'NOT_AVAILABLE'}.</p>
+    </div>}
+    {result && <div className="card card-pad mb-16">
+      <div><b>Result status: {result.status}</b></div>
+      {result.score !== null && result.score !== undefined && <div className="mt-8"><strong style={{ fontSize: '30px' }}>{result.score}%</strong></div>}
+      {result.status === 'pending_hr_review' && <p className="text-sm text-slate mt-8">Your written or coding answers are waiting for HR review.</p>}
+    </div>}
+    <div className="flex gap-8 justify-center flex-wrap">
+      <button className="btn btn-outline" onClick={() => void refresh()}>Refresh status</button>
+      <button className="btn btn-primary" onClick={() => navigate('/candidate-view')}>Return to Candidate Portal</button>
     </div>
-  );
+  </div></div>;
 }

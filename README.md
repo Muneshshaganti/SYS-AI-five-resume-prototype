@@ -1,56 +1,44 @@
-# SYS-AI Resume Screening Prototype
+# SYS-AI Recruitment Platform
 
-This repository contains two related workflows. They serve different purposes and should not be confused.
+The repository contains the React recruitment portal, FastAPI API, PostgreSQL models and migrations, and the S3 → SQS → Lambda resume-processing workflow. The implementation remains in the existing application.
 
-## 1. AWS resume-screening pipeline
+## ATS screening flow
 
-The Lambda processor handles S3 upload events delivered through SQS:
+1. A candidate applies to a public open job with an explicitly HR-approved ATS configuration. The API stores a private resume at `applications/{application_id}/resumes/…` and stores identity-reference photos under a separate prefix.
+2. S3 sends object-created events through SQS. Lambda processes only application resume keys; identity photos and unlinked legacy uploads are not screened.
+3. Lambda retrieves the application, saved ATS configuration, and the approved JD version pinned to that configuration through the signed FastAPI integration.
+4. Gemini extracts candidate details and verbatim resume evidence. The response schema rejects scores, rankings, recommendations, and unexpected fields. Evidence excerpts and experience figures are checked against the extracted resume text.
+5. The shared Python scoring service calculates all six category results, weighted contributions, applicable weight, evidence coverage, and overall score. Pending or ambiguous evidence produces no overall score. Every outcome requires HR review.
+6. Lambda stores the result JSON in private S3 and the existing role-specific DynamoDB results table, then synchronizes it to PostgreSQL over a timestamped HMAC-authenticated API call. Results are idempotent across retries and scoring/configuration/JD changes.
 
-```text
-Resume upload to S3
-       ↓
-S3 event notification
-       ↓
-SQS queue
-       ↓
-AWS Lambda (lambda_function.lambda_handler)
-       ↓
-Role detection → approved JD lookup → resume text extraction
-       ↓
-Gemini evaluation
-       ↓
-S3 screening result + DynamoDB result/idempotency records
-```
+The scorer handles PDF and DOCX text. Scanned/image-only PDFs require a separately configured OCR workflow and currently fail without a score.
 
-The processor supports PDF and DOCX text extraction. Scanned/image-only PDFs are not OCR-processed. AI scores are estimates for human review, not a validated ATS decision.
+Review [RELIABILITY_NOTES.md](RELIABILITY_NOTES.md) before packaging or deploying Lambda. This branch does not deploy or change AWS resources.
 
-Before deployment, review [RELIABILITY_NOTES.md](RELIABILITY_NOTES.md) for DynamoDB key schema, IAM permissions, Lambda environment variables, queue/lease settings, role coverage, and validation requirements.
+## Local five-resume token experiment
 
-## 2. Local five-resume token/cost experiment
-
-The `backend/` directory also contains a developer-run script for testing five selectable-text PDF resumes, measuring Gemini token usage, and producing local reports.
-
-Follow [backend/README.md](backend/README.md) for the local setup and execution instructions. This experiment runs its analysis locally; it is not the AWS Lambda event-processing flow.
+The `backend/test_five_resumes.py` script uploads exactly five selectable-text PDF files, measures Gemini token usage, and writes local usage reports. It does not calculate ATS scores. See [backend/README.md](backend/README.md) for local setup.
 
 ## Tests
 
-The GitHub Actions workflow installs `backend/requirements_s3.txt` and runs the unit tests:
+Install API and test dependencies with `backend/requirements-api.txt`, then run:
 
 ```bash
 cd backend
 python -m unittest discover -s tests -v
 ```
 
-The tests mock AWS/Gemini boundaries where appropriate. Passing CI does not prove that the deployed AWS resources, IAM policies, Lambda configuration, credentials, or external API are correct.
+Tests mock AWS and Gemini service boundaries. Passing tests do not validate deployed IAM policies, AWS configuration, network access, credentials, or external API availability.
 
 ## Job-description data
 
-The seeding script currently includes Manual & Automation Testing, AI Tester, and DevOps Engineer Intern job descriptions. The Lambda recognizes Java Developer and UI/UX Designer prefixes too, but this repository does not supply their JD seed files. Confirm an approved JD exists in DynamoDB before processing those roles.
+ATS configuration saves are HR Admin-only. The API verifies configured requirements against a specific approved JD version in DynamoDB and stores that JD version and content hash with the PostgreSQL job configuration. The S3/Lambda worker uses that same saved configuration and JD version.
 
-Run `seed_jds_to_dynamodb.py` only after the JD contents have been reviewed and approved by HR. The script writes them with `status=approved` and intentionally refuses to overwrite a differing existing record.
+The seeding script currently supplies Manual & Automation Testing, AI Tester, and DevOps Engineer Intern JDs. Java Developer and UI/UX Designer JDs must be created and approved by HR before ATS configuration can be approved for those roles.
 
 ## Security and candidate data
 
 - Never commit API keys, AWS credentials, `.env` files, candidate resumes, or generated reports.
-- Use a least-privilege IAM role for Lambda; do not deploy with root credentials.
+- The internal Lambda-to-API secret must be shared through Secrets Manager and backend environment configuration, never source code.
+- Resume access uses short-lived, HR-authorized presigned URLs.
 - Keep candidate data in approved storage locations and follow the organization's retention/access policies.

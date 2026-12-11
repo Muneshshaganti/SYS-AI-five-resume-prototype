@@ -1,4 +1,3 @@
-
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
@@ -20,8 +19,8 @@ export default function CreateJob() {
   const [employmentType, setEmploymentType] = useState('FULL_TIME');
   const [workMode, setWorkMode] = useState('Hybrid');
 
-  const [experienceMin, setExperienceMin] = useState('0');
-  const [experienceMax, setExperienceMax] = useState('3');
+  const [experienceMin, setExperienceMin] = useState('');
+  const [experienceMax, setExperienceMax] = useState('');
 
   const [salaryMinLpa, setSalaryMinLpa] = useState('');
   const [salaryMaxLpa, setSalaryMaxLpa] = useState('');
@@ -36,26 +35,42 @@ export default function CreateJob() {
   ) => {
     event.preventDefault();
 
-    const minExperience = Number(experienceMin);
-    const maxExperience = Number(experienceMax);
+    const minExperience =
+      experienceMin.trim() === '' ? null : Number(experienceMin);
+
+    const maxExperience =
+      experienceMax.trim() === '' ? null : Number(experienceMax);
 
     const minSalary =
-      salaryMinLpa === ''
-        ? null
-        : Number(salaryMinLpa) * 100000;
+      salaryMinLpa === '' ? null : Number(salaryMinLpa) * 100000;
 
     const maxSalary =
-      salaryMaxLpa === ''
-        ? null
-        : Number(salaryMaxLpa) * 100000;
+      salaryMaxLpa === '' ? null : Number(salaryMaxLpa) * 100000;
 
+    // Validate experience
     if (
-      minExperience < 0 ||
-      maxExperience < minExperience
+      (minExperience !== null &&
+        (!Number.isFinite(minExperience) || minExperience < 0)) ||
+      (maxExperience !== null &&
+        (!Number.isFinite(maxExperience) || maxExperience < 0)) ||
+      (minExperience !== null &&
+        maxExperience !== null &&
+        maxExperience < minExperience)
     ) {
       toast.error(
-        'Check the experience range. Maximum experience must be greater than or equal to minimum experience.'
+        'Check the experience range. Values must be non-negative and the maximum must not be below the minimum.'
       );
+      return;
+    }
+
+    // Validate salary
+    if (
+      (minSalary !== null &&
+        (!Number.isFinite(minSalary) || minSalary < 0)) ||
+      (maxSalary !== null &&
+        (!Number.isFinite(maxSalary) || maxSalary < 0))
+    ) {
+      toast.error('Please enter valid salary values.');
       return;
     }
 
@@ -73,11 +88,22 @@ export default function CreateJob() {
     // Required skills
     const skills = splitSkills(requiredSkills).map((name) => ({
       name,
-      required: true,
+      aliases: [],
+      importance: 5,
     }));
 
-    // Preferred skills
-    const preferred = splitSkills(preferredSkills);
+    // Preferred skills are included in the description.
+    // Current ATS scoring uses required skills only.
+    const preferredSkillNote = splitSkills(preferredSkills).length
+      ? `Preferred skills: ${splitSkills(preferredSkills).join(', ')}`
+      : '';
+
+    const jobDescription = [
+      description.trim(),
+      preferredSkillNote,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
 
     setLoading(true);
 
@@ -90,19 +116,18 @@ export default function CreateJob() {
         employment_type: employmentType,
         work_mode: workMode,
 
-        // Send experience as numbers
-        experience_min: Number(minExperience),
-        experience_max: Number(maxExperience),
+        // Optional experience values
+        experience_min: minExperience,
+        experience_max: maxExperience,
 
         // Salary converted from LPA to rupees
         salary_min: minSalary,
         salary_max: maxSalary,
 
-        description: description.trim(),
+        description: jobDescription,
         education: education.trim(),
 
         skills: skills,
-        preferred_skills: preferred,
 
         required_certifications: [],
         responsibilities: [],
@@ -231,11 +256,15 @@ export default function CreateJob() {
               </div>
 
               <div className="field">
-                <label htmlFor="employment-type">Employment Type *</label>
+                <label htmlFor="employment-type">
+                  Employment Type *
+                </label>
                 <select
                   id="employment-type"
                   value={employmentType}
-                  onChange={(event) => setEmploymentType(event.target.value)}
+                  onChange={(event) =>
+                    setEmploymentType(event.target.value)
+                  }
                 >
                   <option value="FULL_TIME">Full-time</option>
                   <option value="PART_TIME">Part-time</option>
@@ -266,7 +295,9 @@ export default function CreateJob() {
                   type="number"
                   min="0"
                   value={experienceMin}
-                  onChange={(event) => setExperienceMin(event.target.value)}
+                  onChange={(event) =>
+                    setExperienceMin(event.target.value)
+                  }
                 />
               </div>
 
@@ -279,7 +310,9 @@ export default function CreateJob() {
                   type="number"
                   min="0"
                   value={experienceMax}
-                  onChange={(event) => setExperienceMax(event.target.value)}
+                  onChange={(event) =>
+                    setExperienceMax(event.target.value)
+                  }
                 />
               </div>
 
@@ -291,7 +324,9 @@ export default function CreateJob() {
                   min="0"
                   step="0.1"
                   value={salaryMinLpa}
-                  onChange={(event) => setSalaryMinLpa(event.target.value)}
+                  onChange={(event) =>
+                    setSalaryMinLpa(event.target.value)
+                  }
                   placeholder="e.g. 6"
                 />
               </div>
@@ -304,12 +339,17 @@ export default function CreateJob() {
                   min="0"
                   step="0.1"
                   value={salaryMaxLpa}
-                  onChange={(event) => setSalaryMaxLpa(event.target.value)}
+                  onChange={(event) =>
+                    setSalaryMaxLpa(event.target.value)
+                  }
                   placeholder="e.g. 10"
                 />
               </div>
 
-              <div className="field" style={{ gridColumn: '1 / -1' }}>
+              <div
+                className="field"
+                style={{ gridColumn: '1 / -1' }}
+              >
                 <label htmlFor="education">
                   Education Requirements
                 </label>
@@ -323,11 +363,15 @@ export default function CreateJob() {
             </div>
 
             <div className="field">
-              <label htmlFor="job-description">Job Description *</label>
+              <label htmlFor="job-description">
+                Job Description *
+              </label>
               <textarea
                 id="job-description"
                 value={description}
-                onChange={(event) => setDescription(event.target.value)}
+                onChange={(event) =>
+                  setDescription(event.target.value)
+                }
                 rows={7}
                 required
                 placeholder="Describe responsibilities, qualifications and expectations…"
@@ -339,7 +383,9 @@ export default function CreateJob() {
               <input
                 id="required-skills"
                 value={requiredSkills}
-                onChange={(event) => setRequiredSkills(event.target.value)}
+                onChange={(event) =>
+                  setRequiredSkills(event.target.value)
+                }
                 placeholder="Python, FastAPI, PostgreSQL"
               />
               <div className="text-xs text-slate mt-6">
@@ -348,13 +394,21 @@ export default function CreateJob() {
             </div>
 
             <div className="field">
-              <label htmlFor="preferred-skills">Preferred Skills</label>
+              <label htmlFor="preferred-skills">
+                Preferred Skills (not scored yet)
+              </label>
               <input
                 id="preferred-skills"
                 value={preferredSkills}
-                onChange={(event) => setPreferredSkills(event.target.value)}
+                onChange={(event) =>
+                  setPreferredSkills(event.target.value)
+                }
                 placeholder="AWS, Docker, CI/CD"
               />
+              <div className="text-xs text-slate mt-6">
+                Saved in the job description for context. Current ATS
+                scoring uses Required Skills only.
+              </div>
             </div>
 
             <div className="flex gap-8 justify-end mt-16">
@@ -393,12 +447,16 @@ export default function CreateJob() {
 
               <div className="divider"></div>
 
-              <p className="text-sm" style={{ whiteSpace: 'pre-wrap' }}>
+              <p
+                className="text-sm"
+                style={{ whiteSpace: 'pre-wrap' }}
+              >
                 {description || 'Your job description will appear here.'}
               </p>
 
               <div className="text-xs text-slate mt-12">
-                Experience: {experienceMin || '0'}–{experienceMax || '—'} years
+                Experience: {experienceMin || 'Not specified'}–
+                {experienceMax || 'Not specified'} years
                 {salaryMinLpa || salaryMaxLpa
                   ? ` · Salary: ${salaryMinLpa || '—'}–${salaryMaxLpa || '—'} LPA`
                   : ''}
@@ -413,9 +471,13 @@ export default function CreateJob() {
                 style={{ paddingLeft: '18px', lineHeight: 1.9 }}
               >
                 <li>Use clear, job-specific required skills.</li>
-                <li>Confirm experience and salary ranges with the hiring team.</li>
+                <li>
+                  Confirm experience and salary ranges with the hiring team.
+                </li>
                 <li>Review the generated ATS weights before screening.</li>
-                <li>Do not treat an AI score as the final hiring decision.</li>
+                <li>
+                  Do not treat an AI score as the final hiring decision.
+                </li>
               </ul>
             </div>
           </div>

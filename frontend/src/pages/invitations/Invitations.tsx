@@ -1,206 +1,183 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
 
-interface CandidateOption {
-  id: string;
-  full_name?: string;
-  name?: string;
-  email?: string;
-  ats_score?: number | { total_score?: number };
-  status?: string;
-}
-
-const getRows = (payload: any): CandidateOption[] => {
-  if (Array.isArray(payload)) return payload;
-  return payload?.candidates || payload?.items || [];
+type Job = { id: number; title: string; department?: string };
+type Blueprint = { id: number; job_id: number; title: string; status: string };
+type Application = {
+  id: number; job_id: number; status: string;
+  candidate: { full_name: string; email: string; phone?: string | null };
+  job_title: string;
 };
-
-const getScore = (candidate: CandidateOption) => {
-  const raw = typeof candidate.ats_score === 'number' ? candidate.ats_score : candidate.ats_score?.total_score;
-  const score = Number(raw);
-  return raw != null && Number.isFinite(score) ? score : null;
+type Delivery = { channel: string; status: string; provider: string; summary?: string };
+type Invitation = {
+  id: number; application_id: number; candidate_name: string; candidate_email: string;
+  assessment_title: string; status: string; expires_at: string;
+  attempt_status?: string | null;
+  deliveries: { id: number; channel: string; provider: string; status: string; attempt_count: number; summary: string }[];
 };
 
 export default function Invitations() {
-  const [searchParams] = useSearchParams();
-  const candidateId = searchParams.get('candidateId');
-  const [candidates, setCandidates] = useState<CandidateOption[]>([]);
-  const [selectedIds, setSelectedIds] = useState<string[]>(candidateId ? [candidateId] : []);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobId, setJobId] = useState('');
+  const [blueprints, setBlueprints] = useState<Blueprint[]>([]);
+  const [blueprintId, setBlueprintId] = useState('');
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
+  const [providerStatus, setProviderStatus] = useState<Record<string, string>>({});
+  const [channels, setChannels] = useState<string[]>(['EMAIL']);
+  const [expiresInHours, setExpiresInHours] = useState(72);
+  const [createdLinks, setCreatedLinks] = useState<{ application_id: number; candidate_invitation_url: string; deliveries: Delivery[] }[]>([]);
   const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [search, setSearch] = useState('');
-  const [deliveryResults, setDeliveryResults] = useState<Array<{ id: string; name: string; success: boolean; message: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const eligibleApplications = useMemo(
+    () => applications.filter((item) => String(item.job_id) === jobId && !['REJECTED', 'WITHDRAWN'].includes(item.status)),
+    [applications, jobId],
+  );
+
+  const loadInvitations = async () => {
+    const response = await api.get('/assessments/invitations', { params: { blueprint_id: blueprintId || undefined } });
+    setInvitations(response.data?.invitations || []);
+  };
 
   useEffect(() => {
-    let active = true;
-    const loadCandidates = async () => {
-      setLoading(true);
-      setLoadError('');
-      try {
-        const response = await api.get('/candidates');
-        const rows = getRows(response.data);
-        if (active) {
-          setCandidates(rows);
-          if (candidateId && rows.some((candidate) => String(candidate.id) === candidateId)) {
-            setSelectedIds([candidateId]);
-          } else if (candidateId) {
-            setSelectedIds([]);
-            setLoadError('The selected candidate was not found in the current candidate response.');
-          }
-        }
-      } catch (error) {
-        console.error('Failed to load candidates for invitations', error);
-        if (active) setLoadError('Candidates could not be loaded. No invitation has been sent.');
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    void loadCandidates();
-    return () => { active = false; };
-  }, [candidateId]);
+    Promise.all([
+      api.get('/jobs/'),
+      api.get('/candidates/applications'),
+      api.get('/assessments/provider-status'),
+      api.get('/assessments/invitations'),
+    ]).then(([jobResponse, applicationResponse, statusResponse, invitationResponse]) => {
+      const jobItems = jobResponse.data?.jobs || [];
+      setJobs(jobItems);
+      setJobId(jobItems[0] ? String(jobItems[0].id) : '');
+      setApplications(applicationResponse.data?.applications || []);
+      setProviderStatus(statusResponse.data || {});
+      setInvitations(invitationResponse.data?.invitations || []);
+    }).catch((requestError: any) => {
+      setError(requestError?.response?.data?.detail || 'Invitation data could not be loaded.');
+    }).finally(() => setLoading(false));
+  }, []);
 
-  const filteredCandidates = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return candidates.filter((candidate) => {
-      const name = candidate.full_name || candidate.name || '';
-      return !term || name.toLowerCase().includes(term) || (candidate.email || '').toLowerCase().includes(term);
-    });
-  }, [candidates, search]);
+  useEffect(() => {
+    if (!jobId) { setBlueprints([]); setBlueprintId(''); return; }
+    api.get('/assessments/', { params: { job_id: jobId } })
+      .then((response) => {
+        const items = (response.data?.assessments || []).filter((item: Blueprint) => item.status === 'PUBLISHED');
+        setBlueprints(items);
+        setBlueprintId((current) => items.some((item: Blueprint) => String(item.id) === current) ? current : (items[0] ? String(items[0].id) : ''));
+      })
+      .catch((requestError: any) => setError(requestError?.response?.data?.detail || 'Published assessments could not be loaded.'));
+  }, [jobId]);
 
-  const toggleCandidate = (id: string) => {
-    setSelectedIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  const issueInvitations = async () => {
+    if (!blueprintId || selectedIds.length === 0) { toast.error('Select a published assessment and at least one candidate.'); return; }
+    setBusy(true); setError(''); setCreatedLinks([]);
+    try {
+      const response = await api.post('/assessments/invitations', {
+        blueprint_id: Number(blueprintId), application_ids: selectedIds,
+        expires_in_hours: expiresInHours, channels,
+      });
+      setCreatedLinks(response.data?.invitations || []);
+      setSelectedIds([]);
+      await loadInvitations();
+      toast.success(String(response.data?.total || 0) + ' invitation(s) created. Check each provider status.');
+    } catch (requestError: any) {
+      setError(requestError?.response?.data?.detail || 'Invitations could not be issued.');
+    } finally { setBusy(false); }
   };
 
-  const handleSend = async () => {
-    const selected = candidates.filter((candidate) => selectedIds.includes(String(candidate.id)));
-    if (selected.length === 0) {
-      toast.error('Select at least one candidate.');
-      return;
-    }
-
-    setSending(true);
-    setDeliveryResults([]);
-    const results = await Promise.all(selected.map(async (candidate) => {
-      const name = candidate.full_name || candidate.name || 'Candidate';
-      try {
-        await api.post('/notifications/send', {
-          template_name: 'assessment_invitation',
-          candidate_id: candidate.id,
-          channel: 'EMAIL',
-        });
-        return { id: String(candidate.id), name, success: true, message: 'Email request accepted by API' };
-      } catch (error: any) {
-        console.error(`Invitation failed for ${name}`, error);
-        return {
-          id: String(candidate.id),
-          name,
-          success: false,
-          message: error?.response?.data?.detail || 'API request failed',
-        };
+  const retryDelivery = async (invitationId: number, channel: string) => {
+    setBusy(true);
+    try {
+      const response = await api.post('/assessments/invitations/' + invitationId + '/retry', null, { params: { channel } });
+      if (response.data?.candidate_invitation_url) {
+        const invitation = invitations.find((item) => item.id === invitationId);
+        setCreatedLinks((items) => [{
+          application_id: invitation?.application_id || 0,
+          candidate_invitation_url: response.data.candidate_invitation_url,
+          deliveries: response.data.deliveries || [response.data.delivery],
+        }, ...items]);
       }
-    }));
-
-    setDeliveryResults(results);
-    const succeeded = results.filter((result) => result.success).length;
-    const failed = results.length - succeeded;
-    if (succeeded) toast.success(`${succeeded} email invitation request(s) accepted.`);
-    if (failed) toast.error(`${failed} invitation request(s) failed. Review the delivery results below.`);
-    setSending(false);
+      await loadInvitations();
+      toast.success('Provider status: ' + (response.data?.status || 'recorded'));
+    } catch (requestError: any) { toast.error(requestError?.response?.data?.detail || 'Retry failed.'); }
+    finally { setBusy(false); }
   };
 
-  return (
-    <div className="w-full">
-      <div className="page-header">
-        <div>
-          <h1>Assessment Invitations</h1>
-          <div className="sub">Select candidate records and submit email invitation requests through the notification API.</div>
-        </div>
-        <button className="btn btn-primary" onClick={handleSend} disabled={sending || loading || selectedIds.length === 0}>
-          {sending ? 'Sending…' : `Send Email to Selected (${selectedIds.length})`}
-        </button>
-      </div>
+  const revokeInvitation = async (id: number) => {
+    if (!window.confirm('Revoke this invitation? Its token will no longer be usable.')) return;
+    setBusy(true);
+    try { await api.post('/assessments/invitations/' + id + '/revoke'); await loadInvitations(); toast.success('Invitation revoked.'); }
+    catch (requestError: any) { toast.error(requestError?.response?.data?.detail || 'Invitation could not be revoked.'); }
+    finally { setBusy(false); }
+  };
 
-      <div className="alert alert-indigo mb-20">
-        <span className="alert-icon">ℹ️</span>
-        <span>This screen currently requests the EMAIL channel only. WhatsApp delivery, secure token creation, expiry management and delivery receipts must be confirmed in the backend before they are represented as active features.</span>
-      </div>
+  if (loading) return <div className="card card-pad">Loading invitation data…</div>;
 
-      {loadError && <div className="alert alert-amber mb-20" role="alert"><span className="alert-icon">⚠️</span><span>{loadError}</span></div>}
-
-      <div className="grid-2-eq mb-20">
-        <div className="card card-pad stripe-indigo">
-          <div className="section-title">Email Template Preview</div>
-          <div style={{background: 'var(--paper)', borderRadius: '8px', padding: '16px', fontSize: '12.5px', lineHeight: 1.8}}>
-            <b>Subject:</b> Your assessment invitation<br/><br/>
-            Dear <b>[Candidate Name]</b>,<br/><br/>
-            You have been invited to complete an assessment for the role you applied to.<br/><br/>
-            <b>Assessment details and secure access link</b> will be supplied by the backend invitation service after a successful request.
-          </div>
-        </div>
-        <div className="card card-pad">
-          <div className="section-title">Dispatch Controls</div>
-          <div className="text-sm text-slate">Selected candidates: <b>{selectedIds.length}</b></div>
-          <div className="text-sm text-slate mt-8">Candidate records loaded: <b>{loading ? 'Loading…' : candidates.length}</b></div>
-          <div className="text-sm text-slate mt-8">Channel: <b>Email</b></div>
-          <div className="text-sm text-slate mt-8">Delivery status: <b>Shown per request below</b></div>
-        </div>
-      </div>
-
-      <div className="card card-pad">
-        <div className="flex justify-between items-center gap-12 mb-16" style={{flexWrap: 'wrap'}}>
-          <div className="section-title" style={{margin: 0}}>Candidates to Invite</div>
-          <div className="flex gap-8 items-center">
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search candidates…" aria-label="Search candidates" />
-            <button className="btn btn-outline btn-sm" onClick={() => setSelectedIds(filteredCandidates.map((candidate) => String(candidate.id)))} disabled={loading || filteredCandidates.length === 0}>Select filtered</button>
-            <button className="btn btn-ghost btn-sm" onClick={() => setSelectedIds([])} disabled={selectedIds.length === 0}>Clear</button>
-          </div>
-        </div>
-
-        {loading ? <div className="text-sm text-slate">Loading candidate records…</div> : candidates.length === 0 ? <div className="text-sm text-slate">No candidates are available to invite.</div> : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th><input type="checkbox" aria-label="Select all filtered candidates" checked={filteredCandidates.length > 0 && filteredCandidates.every((candidate) => selectedIds.includes(String(candidate.id)))} onChange={(event) => setSelectedIds(event.target.checked ? filteredCandidates.map((candidate) => String(candidate.id)) : [])} /></th>
-                  <th>Candidate</th><th>ATS Score</th><th>Email</th><th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredCandidates.map((candidate) => {
-                  const id = String(candidate.id);
-                  const score = getScore(candidate);
-                  return (
-                    <tr key={id}>
-                      <td><input type="checkbox" checked={selectedIds.includes(id)} onChange={() => toggleCandidate(id)} aria-label={`Select ${candidate.full_name || candidate.name || id}`} /></td>
-                      <td><b>{candidate.full_name || candidate.name || 'Unnamed candidate'}</b></td>
-                      <td className="mono">{score === null ? 'Pending' : `${score}/100`}</td>
-                      <td>{candidate.email || '—'}</td>
-                      <td><span className="badge badge-gray">{candidate.status || 'Unknown'}</span></td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {deliveryResults.length > 0 && (
-        <div className="card card-pad mt-20">
-          <div className="section-title">Invitation Request Results</div>
-          <div className="text-xs text-slate mb-12">A successful API response confirms request acceptance only. It does not independently confirm inbox delivery.</div>
-          {deliveryResults.map((result) => (
-            <div key={result.id} className="check-row flex justify-between items-center gap-12">
-              <b className="text-sm">{result.name}</b>
-              <span className={`badge ${result.success ? 'badge-green' : 'badge-red'}`}>{result.success ? 'Accepted' : 'Failed'}</span>
-              <span className="text-xs text-slate">{result.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
+  return <div className="w-full">
+    <div className="page-header">
+      <div><h1>Assessment Invitations</h1><div className="sub">Issue unique candidate links and inspect provider acceptance, expiry, attempts and review status.</div></div>
     </div>
-  );
+    {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
+    <div className="card card-pad mb-16">
+      <div className="section-title">Provider configuration</div>
+      <div className="flex gap-16 flex-wrap text-sm">
+        <span>Email: <b>{providerStatus.email || 'UNKNOWN'}</b></span>
+        <span>WhatsApp: <b>{providerStatus.whatsapp || 'UNKNOWN'}</b></span>
+        <span>Assessment AI: <b>{providerStatus.assessment_ai || 'UNKNOWN'}</b></span>
+      </div>
+      <p className="text-xs text-slate mt-8">ACCEPTED means the provider accepted the request; it does not confirm recipient delivery. NOT_CONFIGURED means no message was sent.</p>
+    </div>
+    <div className="card card-pad mb-16">
+      <div className="section-title">Create candidate invitations</div>
+      <div className="grid-2">
+        <div className="field"><label>Job</label><select value={jobId} onChange={(event) => { setJobId(event.target.value); setSelectedIds([]); }}>
+          <option value="">Select a job</option>{jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title}</option>)}
+        </select></div>
+        <div className="field"><label>Published assessment</label><select value={blueprintId} onChange={(event) => setBlueprintId(event.target.value)}>
+          <option value="">Select published assessment</option>{blueprints.map((item) => <option key={item.id} value={String(item.id)}>{item.title}</option>)}
+        </select></div>
+        <div className="field"><label>Invitation expiry (hours)</label><input type="number" min={1} max={720} value={expiresInHours} onChange={(event) => setExpiresInHours(Number(event.target.value))} /></div>
+        <div className="field"><label>Delivery channels</label><div className="flex gap-16 mt-8">
+          {['EMAIL', 'WHATSAPP'].map((channel) => <label key={channel} className="flex items-center gap-8"><input type="checkbox" checked={channels.includes(channel)} onChange={(event) => setChannels((items) => event.target.checked ? [...items, channel] : items.filter((value) => value !== channel))} />{channel}</label>)}
+        </div></div>
+      </div>
+      <div className="section-title mt-16">Eligible applications for the selected job</div>
+      <div className="text-xs text-slate mb-8">{eligibleApplications.length} eligible application(s)</div>
+      <div className="table-wrap"><table><thead><tr><th></th><th>Candidate</th><th>Email</th><th>Application</th></tr></thead><tbody>
+        {eligibleApplications.map((item) => <tr key={item.id}>
+          <td><input type="checkbox" checked={selectedIds.includes(item.id)} onChange={(event) => setSelectedIds((ids) => event.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id))} /></td>
+          <td>{item.candidate.full_name}</td><td>{item.candidate.email}</td><td>{item.status}</td>
+        </tr>)}
+        {eligibleApplications.length === 0 && <tr><td colSpan={4}>No eligible applications for this job.</td></tr>}
+      </tbody></table></div>
+      <button className="btn btn-primary mt-16" disabled={busy || !blueprintId || !selectedIds.length || !channels.length} onClick={() => void issueInvitations()}>{busy ? 'Processing…' : 'Issue ' + selectedIds.length + ' invitation(s)'}</button>
+    </div>
+    {createdLinks.length > 0 && <div className="card card-pad mb-16">
+      <div className="section-title">Invitation link details</div>
+      <p className="text-xs text-slate mb-8">Copy a candidate link only when provider delivery is NOT_CONFIGURED or FAILED. These links contain one-time access tokens.</p>
+      {createdLinks.map((item, index) => <div key={index} className="border-b py-8">
+        <div className="text-sm">Application #{item.application_id} · {item.deliveries.map((delivery) => delivery.channel + ': ' + delivery.status).join(' · ')}</div>
+        <div className="flex gap-8 mt-8 flex-wrap"><code className="text-xs break-all">{item.candidate_invitation_url}</code><button className="btn btn-outline btn-sm" onClick={() => { void navigator.clipboard.writeText(item.candidate_invitation_url); toast.success('Invitation link copied.'); }}>Copy link</button></div>
+      </div>)}
+    </div>}
+    <div className="card card-pad">
+      <div className="section-title">Issued invitations</div>
+      <div className="table-wrap"><table><thead><tr><th>Candidate</th><th>Assessment</th><th>Status</th><th>Expiry</th><th>Attempt</th><th>Delivery</th><th>Actions</th></tr></thead><tbody>
+        {invitations.map((item) => <tr key={item.id}>
+          <td>{item.candidate_name}<div className="text-xs text-slate">{item.candidate_email}</div></td>
+          <td>{item.assessment_title}</td><td>{item.status}</td><td>{new Date(item.expires_at).toLocaleString()}</td><td>{item.attempt_status || 'NOT_STARTED'}</td>
+          <td>{item.deliveries.map((delivery) => <div key={delivery.id} className="text-xs">{delivery.channel}: {delivery.status} ({delivery.provider})</div>)}</td>
+          <td><div className="flex gap-4 flex-wrap">
+            {['EMAIL', 'WHATSAPP'].map((channel) => <button key={channel} className="btn btn-ghost btn-sm" disabled={busy || ['SUBMITTED','REVOKED','EXPIRED'].includes(item.status)} onClick={() => void retryDelivery(item.id, channel)}>Retry {channel}</button>)}
+            <button className="btn btn-ghost btn-sm" disabled={busy || ['SUBMITTED','REVOKED'].includes(item.status)} onClick={() => void revokeInvitation(item.id)}>Revoke</button>
+          </div></td>
+        </tr>)}
+        {invitations.length === 0 && <tr><td colSpan={7}>No invitations have been issued yet.</td></tr>}
+      </tbody></table></div>
+    </div>
+  </div>;
 }

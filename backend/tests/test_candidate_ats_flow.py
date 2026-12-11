@@ -1,0 +1,632 @@
+import hashlib
+import json
+import os
+import time
+import unittest
+import csv
+from io import StringIO
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+os.environ["APP_ENV"] = "test"
+os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
+os.environ["JWT_SECRET_KEY"] = "test-only-secret-key-with-more-than-32-bytes"
+os.environ["JWT_ALGORITHM"] = "HS256"
+os.environ["ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
+os.environ["ATS_SYNC_SECRET"] = "test-only-internal-ats-secret-value-at-least-32-bytes"
+os.environ["AWS_EC2_METADATA_DISABLED"] = "true"
+
+import main as api_main
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.internal_auth import signature_for
+from app.db.session import Base, get_db
+from app.models.job import Job
+from app.models.recruitment import Application, ApplicationEvent, ATSResult, Candidate
+from app.models.user import Role, User
+from app.schemas.ats import ATSJobCriteria, ATSWeights, ATSThresholds, SkillRequirement
+from app.services.ats_scoring import SCORING_VERSION, build_result_identity, configuration_fingerprint
+from app.core.security import hash_password
+from jd_versioning import calculate_content_hash
+
+
+TEST_ENGINE = create_engine(
+    "sqlite+pysqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestSessionLocal = sessionmaker(bind=TEST_ENGINE, autoflush=False, autocommit=False)
+
+
+def override_get_db():
+    session = TestSessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+class CandidateATSFlowTests(unittest.TestCase):
+    JD_ROLE = "java_developer_intern"
+    JD_TEXT = "Java Developer role. Required skill: Python."
+    JD_HASH = calculate_content_hash(JD_TEXT)
+
+    def setUp(self):
+        os.environ["ATS_SYNC_SECRET"] = "test-only-internal-ats-secret-value-at-least-32-bytes"
+        Base.metadata.drop_all(bind=TEST_ENGINE)
+        Base.metadata.create_all(bind=TEST_ENGINE)
+        with TestSessionLocal() as db:
+            admin_role = Role(name="HR Admin")
+            recruiter_role = Role(name="Recruiter")
+            db.add_all([admin_role, recruiter_role])
+            db.flush()
+            self.admin_id = 1
+            db.add_all([
+                User(full_name="Test Admin", email="admin@example.com", hashed_password=hash_password("test-password-123"), role_id=admin_role.id, is_active=True),
+                User(full_name="Test Recruiter", email="recruiter@example.com", hashed_password=hash_password("test-password-123"), role_id=recruiter_role.id, is_active=True),
+            ])
+            db.commit()
+        previous_override = api_main.app.dependency_overrides.get(get_db)
+        api_main.app.dependency_overrides[get_db] = override_get_db
+        def restore_override():
+            if previous_override is None:
+                api_main.app.dependency_overrides.pop(get_db, None)
+            else:
+                api_main.app.dependency_overrides[get_db] = previous_override
+        self.addCleanup(restore_override)
+        self.client_context = TestClient(api_main.app)
+        self.client = self.client_context.__enter__()
+        self.addCleanup(self.client_context.__exit__, None, None, None)
+
+    def login(self, email="admin@example.com"):
+        response = self.client.post("/api/v1/auth/login", data={"username": email, "password": "test-password-123"})
+        self.assertEqual(response.status_code, 200)
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    def approved_config(self):
+        values = {
+            "version": 1,
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": ATSJobCriteria(
+                jd_role=self.JD_ROLE,
+                required_skills=[SkillRequirement(name="Python")],
+            ).model_dump(),
+            "jd_version_number": 1,
+            "jd_content_sha256": self.JD_HASH,
+            "approval_status": "HR_APPROVED",
+            "approved_by": 1,
+            "approved_at": datetime.now(timezone.utc).isoformat(),
+        }
+        values["fingerprint"] = configuration_fingerprint(values)
+        return values
+
+    def add_job(self, *, status="open", ats_config="default"):
+        with TestSessionLocal() as db:
+            job = Job(
+                title="Java Developer Intern", department="Engineering", location="Hyderabad",
+                status=status, created_by=self.admin_id, ats_config=self.approved_config() if ats_config == "default" else ats_config,
+            )
+            db.add(job)
+            db.commit()
+            db.refresh(job)
+            return job.id
+
+    def signed_headers(self, method, path, body=b""):
+        timestamp = str(int(time.time()))
+        return {
+            "X-ATS-Timestamp": timestamp,
+            "X-ATS-Signature": signature_for(os.environ["ATS_SYNC_SECRET"], timestamp, method, path, body),
+        }
+
+    def add_application(self, job_id, email="candidate@example.com"):
+        with TestSessionLocal() as db:
+            candidate = Candidate(full_name="Original Candidate Name", email=email, phone="5550100", location="Hyderabad")
+            db.add(candidate)
+            db.flush()
+            application = Application(
+                candidate_id=candidate.id,
+                job_id=job_id,
+                resume_file_name="resume.pdf",
+                resume_s3_key=f"applications/{candidate.id}/resumes/resume.pdf",
+                resume_sha256="a" * 64,
+                identity_verification_consented=True,
+            )
+            db.add(application)
+            db.commit()
+            db.refresh(application)
+            return candidate.id, application.id
+
+    def test_public_open_jobs_and_multipart_application_preserve_existing_profile(self):
+        job_id = self.add_job()
+        self.add_job(status="draft")
+        response = self.client.get("/api/v1/jobs/open")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item["id"] for item in response.json()["jobs"]], [job_id])
+
+        with TestSessionLocal() as db:
+            candidate = Candidate(full_name="Existing Profile", email="candidate@example.com", phone="5550100", location="Hyderabad")
+            db.add(candidate)
+            db.commit()
+
+        form = {
+            "job_id": str(job_id), "full_name": "Submitted Name", "email": "candidate@example.com",
+            "phone": "5550111", "location": "Bengaluru", "experience": "3 years",
+            "identity_verification_consent": "true",
+        }
+        files = {
+            "resume": ("resume.pdf", b"%PDF-1.7\nvalid pdf bytes", "application/pdf"),
+            "photo": ("reference.png", b"\x89PNG\r\n\x1a\nvalid png bytes", "image/png"),
+        }
+        with patch("app.api.candidate_routes.storage.put_private_object") as put_object:
+            submitted = self.client.post("/api/v1/candidates/applications/submit", data=form, files=files)
+            self.assertEqual(submitted.status_code, 201, submitted.text)
+            again = self.client.post("/api/v1/candidates/applications/submit", data=form, files=files)
+        self.assertEqual(again.status_code, 409)
+        self.assertEqual(put_object.call_count, 2)
+
+        payload = submitted.json()
+        with TestSessionLocal() as db:
+            candidate = db.query(Candidate).filter(Candidate.id == payload["candidate_id"]).one()
+            application = db.query(Application).filter(Application.id == payload["application_id"]).one()
+            event = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application.id).one()
+            self.assertEqual(candidate.full_name, "Existing Profile")
+            self.assertEqual(candidate.location, "Hyderabad")
+            self.assertEqual(application.candidate_reported_experience, "3 years")
+            self.assertTrue(application.identity_verification_consented)
+            self.assertEqual(application.resume_sha256, hashlib.sha256(b"%PDF-1.7\nvalid pdf bytes").hexdigest())
+            self.assertEqual(event.event_type, "APPLICATION_SUBMITTED")
+
+        headers = self.login()
+        with patch("app.api.candidate_routes.storage.presigned_resume_url", return_value="https://private.example/resume?signature=temporary"):
+            preview = self.client.get(f"/api/v1/candidates/applications/{payload['application_id']}/resume-preview", headers=headers)
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json()["expires_in_seconds"], 300)
+
+    def test_candidate_csv_export_neutralizes_spreadsheet_formulas(self):
+        job_id = self.add_job()
+        candidate_id, _application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            candidate = db.query(Candidate).filter(Candidate.id == candidate_id).one()
+            candidate.full_name = "=HYPERLINK(\"https://attacker.example\",\"Open\")"
+            db.commit()
+
+        response = self.client.get("/api/v1/candidates/export.csv", headers=self.login())
+        self.assertEqual(response.status_code, 200)
+        rows = list(csv.reader(StringIO(response.text)))
+        name_column = rows[0].index("Name")
+        self.assertEqual(rows[1][name_column], "'=HYPERLINK(\"https://attacker.example\",\"Open\")")
+
+    def test_ats_configuration_is_versioned_and_bound_to_approved_jd(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": ["Python3"], "importance": 2}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH,
+        }):
+            response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()
+        self.assertTrue(saved["configured"])
+        self.assertEqual(saved["approval_status"], "HR_APPROVED")
+        self.assertEqual(saved["version"], 1)
+        self.assertEqual(saved["jd_version_number"], 1)
+        self.assertEqual(len(saved["fingerprint"]), 64)
+
+    def test_ats_configuration_saves_when_zero_weight_categories_are_retained(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": {
+                "skills": 90,
+                "experience": 0,
+                "education": 0,
+                "projects": 0,
+                "certifications": 0,
+                "location": 10,
+            },
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": 2,
+                "minimum_education_level": "B.Tech / B.E. in Computer Science or equivalent",
+                "relevant_education_fields": ["Computer Science and Engineering"],
+                "project_keywords": ["REST API", "Spring Boot", "Microservices", "Order Management"],
+                "required_certifications": ["Spring Boot and REST API Development"],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad", "Bengaluru"],
+                "remote_allowed": False,
+            },
+        }
+        approved_jd = self.JD_TEXT + " Work locations Hyderabad and Bengaluru."
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE,
+            "version_number": "3",
+            "content": approved_jd,
+            "content_sha256": calculate_content_hash(approved_jd),
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()
+        self.assertEqual(saved["weights"]["skills"], 90)
+        self.assertEqual(saved["weights"]["education"], 0)
+        self.assertEqual(saved["criteria"]["minimum_education_level"], payload["criteria"]["minimum_education_level"])
+        self.assertEqual(saved["approval_status"], "HR_APPROVED")
+
+    def test_latest_approved_jd_preview_returns_only_approved_version(self):
+        preview = {
+            "role": self.JD_ROLE,
+            "version_number": "4",
+            "status": "approved",
+            "approved_at": "2026-12-09T12:00:00+00:00",
+            "content": "Java Developer role requiring Python experience",
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value=preview):
+            response = self.client.get(
+                f"/api/v1/jds/{self.JD_ROLE}/latest-approved",
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["version_number"], "4")
+        self.assertEqual(response.json()["content"], preview["content"])
+
+    def test_remote_ats_configuration_discards_location_requirements(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 1}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad"],
+                "remote_allowed": True,
+            },
+        }
+        remote_jd_text = self.JD_TEXT + " Remote role."
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": remote_jd_text, "content_sha256": calculate_content_hash(remote_jd_text),
+        }):
+            response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()["criteria"]["location"])
+        self.assertEqual(response.json()["criteria"]["allowed_locations"], [])
+
+    def test_internal_result_sync_persists_all_gemini_evidence_with_zero_weight_categories(self):
+        jd_text = self.JD_TEXT + " Work location: Hyderabad."
+        jd_hash = calculate_content_hash(jd_text)
+        config = self.approved_config()
+        config["weights"] = {
+            "skills": 90, "experience": 0, "education": 0,
+            "projects": 0, "certifications": 0, "location": 10,
+        }
+        config["criteria"] = ATSJobCriteria(
+            jd_role=self.JD_ROLE,
+            required_skills=[SkillRequirement(name="Python")],
+            minimum_experience_years=2,
+            minimum_education_level="B.Tech",
+            relevant_education_fields=["Computer Science"],
+            project_keywords=["RAG"],
+            required_certifications=["AWS Certified Developer"],
+            location="Hyderabad",
+            allowed_locations=["Hyderabad"],
+        ).model_dump()
+        config["jd_content_sha256"] = jd_hash
+        config["fingerprint"] = configuration_fingerprint(config)
+        job_id = self.add_job(ats_config=config)
+        candidate_id, application_id = self.add_application(job_id)
+
+        context_path = f"/api/v1/internal/ats/applications/{application_id}/context"
+        with patch("jd_routes.get_approved_jd_version", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
+        }):
+            unauthorized = self.client.get(context_path)
+            self.assertEqual(unauthorized.status_code, 401)
+            context = self.client.get(context_path, headers=self.signed_headers("GET", context_path))
+        self.assertEqual(context.status_code, 200, context.text)
+        self.assertEqual(context.json()["application_id"], application_id)
+        self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
+
+        result_identity = build_result_identity(
+            application_id=application_id, resume_fingerprint="a" * 64,
+            jd_role=self.JD_ROLE, jd_version_number=1, jd_content_sha256=jd_hash,
+            scoring_version=SCORING_VERSION, config_version=1, config_fingerprint=config["fingerprint"],
+        )
+        category_scores = {
+            "skills": {
+                "score": 100, "weight": 90, "weighted_points": 90,
+                "evidence_status": "SCORED", "explanation": "Python is supported.",
+                "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+            },
+            "location": {
+                "score": 100, "weight": 10, "weighted_points": 10,
+                "evidence_status": "SCORED", "explanation": "Hyderabad matches the approved location.",
+                "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
+            },
+        }
+        for name in ("experience", "education", "projects", "certifications"):
+            category_scores[name] = {
+                "score": None, "weight": 0, "weighted_points": None,
+                "evidence_status": "NOT_APPLICABLE",
+                "explanation": "Category is intentionally disabled at 0% weight; extraction remains available.",
+                "evidence": [],
+            }
+        candidate_evidence = {
+            "skills": [{
+                "name": "Python",
+                "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+            }],
+            "experience": {
+                "years": 3,
+                "evidence": [{"source": "Resume", "text": "3 years of software experience", "page": None, "section": "Summary"}],
+                "positions": [{
+                    "role_title": "Python Developer",
+                    "company": "Example Systems",
+                    "start_date": "2021",
+                    "end_date": "2024",
+                    "summary": "Built Python API services.",
+                    "evidence": [{"source": "Resume", "text": "Python Developer at Example Systems, 2021 to 2024", "page": None, "section": "Experience"}],
+                }],
+            },
+            "education": {
+                "qualification": "B.Tech",
+                "field_of_study": "Computer Science",
+                "evidence": [{"source": "Resume", "text": "B.Tech in Computer Science", "page": None, "section": "Education"}],
+                "records": [{
+                    "qualification": "B.Tech",
+                    "field_of_study": "Computer Science",
+                    "institution": "Example University",
+                    "graduation_year": 2021,
+                    "evidence": [{"source": "Resume", "text": "B.Tech in Computer Science from Example University, 2021", "page": None, "section": "Education"}],
+                }],
+            },
+            "projects": [{
+                "title": "RAG Recruitment Portal",
+                "summary": "Built a retrieval-augmented recruitment portal.",
+                "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
+            }],
+            "certifications": [{
+                "name": "AWS Certified Developer",
+                "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
+            }],
+            "location": {
+                "location": "Hyderabad",
+                "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
+            },
+        }
+        result = {
+            "result_identity": result_identity, "application_id": application_id, "candidate_id": candidate_id,
+            "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
+            "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
+            "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
+            "screening_status": "STRONG_MATCH", "coverage_weight_pct": 100, "applicable_weight_pct": 100,
+            "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
+            "candidate_evidence": candidate_evidence,
+            "explanation": "Deterministic score. Human review is required.",
+            "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
+            "recommendation": "Strong match; HR review required",
+            "human_review_required": True, "result_s3_key": f"screening-results/{result_identity}.json",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        body = json.dumps(result, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        headers = {**self.signed_headers("POST", "/api/v1/internal/ats/results", body), "Content-Type": "application/json"}
+        with patch("jd_routes.get_approved_jd_version", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
+        }):
+            response = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
+            duplicate = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "synchronized")
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json()["status"], "already_synchronized")
+        with TestSessionLocal() as db:
+            saved = db.query(ATSResult).filter(ATSResult.result_identity == result_identity).one()
+            application = db.query(Application).filter(Application.id == application_id).one()
+            events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
+            self.assertEqual(saved.overall_score, 100)
+            self.assertEqual(application.processing_status, "COMPLETED")
+            self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
+            self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
+            self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
+            self.assertEqual(len(events), 1)
+
+        candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
+        self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
+        candidate_payload = candidate_response.json()
+        saved_profile = candidate_payload["applications"][0]["ats_score"]["candidate_evidence"]
+        self.assertEqual(saved_profile["location"]["location"], "Hyderabad")
+        self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
+
+    def test_processing_failure_updates_dashboard_state_and_application_history(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        path = "/api/v1/internal/ats/failures"
+        payload = {
+            "application_id": application_id,
+            "resume_fingerprint": "a" * 64,
+            "failure_stage": "MODEL",
+            "failure_code": "MODEL_UNAVAILABLE",
+            "retryable": True,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        headers = {**self.signed_headers("POST", path, body), "Content-Type": "application/json"}
+        response = self.client.post(path, content=body, headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "failure_recorded")
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            event = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).one()
+            self.assertEqual(application.processing_status, "FAILED")
+            self.assertEqual(event.status, "MODEL_UNAVAILABLE")
+        dashboard = self.client.get("/api/v1/dashboard/stats", headers=self.login())
+        self.assertEqual(dashboard.status_code, 200, dashboard.text)
+        self.assertEqual(dashboard.json()["processing_failures"], 1)
+
+
+    def _create_published_assessment(self, job_id, *, include_subjective=False):
+        headers = self.login()
+        questions = [{
+            "question_text": "Which Python type stores key value pairs?",
+            "question_type": "MCQ",
+            "difficulty": "Easy",
+            "marks": 5,
+            "options": ["List", "Dictionary", "Tuple", "Set"],
+            "answer_key": "Dictionary",
+            "source": "MANUAL",
+        }]
+        if include_subjective:
+            questions.append({
+                "question_text": "Explain how you would debug a production API timeout.",
+                "question_type": "SUBJECTIVE",
+                "difficulty": "Medium",
+                "marks": 5,
+                "options": [],
+                "answer_key": None,
+                "rubric": {"criteria": ["Diagnosis", "Evidence", "Mitigation"]},
+                "source": "MANUAL",
+            })
+        created = self.client.post("/api/v1/assessments/", headers=headers, json={
+            "job_id": job_id,
+            "title": "Backend Engineer Assessment",
+            "description": "Assessment integration test",
+            "duration_minutes": 45,
+            "passing_score": 70,
+            "sections": [{
+                "name": "Backend Fundamentals",
+                "description": "Python and production operations",
+                "duration_minutes": 30,
+                "questions": questions,
+            }],
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        blueprint_id = created.json()["id"]
+        published = self.client.post(f"/api/v1/assessments/{blueprint_id}/publish", headers=headers)
+        self.assertEqual(published.status_code, 200, published.text)
+        return blueprint_id, headers
+
+    def _issue_invitation(self, blueprint_id, application_id, headers):
+        with patch("app.api.assessment_routes.assessment_notifications.send_email", return_value={
+            "status": "NOT_CONFIGURED", "provider": "SMTP", "summary": "Test-only provider not configured.",
+        }):
+            response = self.client.post("/api/v1/assessments/invitations", headers=headers, json={
+                "blueprint_id": blueprint_id,
+                "application_ids": [application_id],
+                "expires_in_hours": 24,
+                "channels": ["EMAIL"],
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        invitation = response.json()["invitations"][0]
+        self.assertEqual(invitation["deliveries"][0]["status"], "NOT_CONFIGURED")
+        token = invitation["candidate_invitation_url"].split("#token=", 1)[1]
+        return invitation["invitation_id"], token
+
+    def test_assessment_invitation_token_consent_autosave_and_objective_grading(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        blueprint_id, headers = self._create_published_assessment(job_id)
+        _invitation_id, token = self._issue_invitation(blueprint_id, application_id, headers)
+        candidate_headers = {"X-Assessment-Token": token}
+
+        missing_header = self.client.get("/api/v1/candidate-assessments/invitation")
+        self.assertEqual(missing_header.status_code, 422)
+        invitation = self.client.get("/api/v1/candidate-assessments/invitation", headers=candidate_headers)
+        self.assertEqual(invitation.status_code, 200, invitation.text)
+        self.assertEqual(invitation.json()["assessment_title"], "Backend Engineer Assessment")
+
+        consent = self.client.post("/api/v1/candidate-assessments/invitation/consent", headers=candidate_headers, json={"consent": True})
+        self.assertEqual(consent.status_code, 200, consent.text)
+        started = self.client.post("/api/v1/candidate-assessments/invitation/start", headers=candidate_headers)
+        self.assertEqual(started.status_code, 200, started.text)
+        questions = self.client.get("/api/v1/candidate-assessments/invitation/questions", headers=candidate_headers)
+        self.assertEqual(questions.status_code, 200, questions.text)
+        question_id = questions.json()["questions"][0]["id"]
+
+        saved = self.client.put("/api/v1/candidate-assessments/invitation/answers", headers=candidate_headers, json={
+            "question_id": question_id, "answer": "Dictionary",
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        reloaded = self.client.get("/api/v1/candidate-assessments/invitation/questions", headers=candidate_headers)
+        self.assertEqual(reloaded.json()["answers"][str(question_id)], "Dictionary")
+
+        submitted = self.client.post("/api/v1/candidate-assessments/invitation/submit", headers=candidate_headers)
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["review_status"], "AUTO_GRADED")
+        duplicate = self.client.post("/api/v1/candidate-assessments/invitation/submit", headers=candidate_headers)
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.json()["status"], "already_submitted")
+        result = self.client.get("/api/v1/candidate-assessments/invitation/result", headers=candidate_headers)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["score"], 100.0)
+
+    def test_subjective_assessment_requires_hr_review_and_declined_token_is_blocked(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        blueprint_id, headers = self._create_published_assessment(job_id, include_subjective=True)
+        _invitation_id, token = self._issue_invitation(blueprint_id, application_id, headers)
+        candidate_headers = {"X-Assessment-Token": token}
+        self.client.post("/api/v1/candidate-assessments/invitation/consent", headers=candidate_headers, json={"consent": True})
+        self.client.post("/api/v1/candidate-assessments/invitation/start", headers=candidate_headers)
+        questions = self.client.get("/api/v1/candidate-assessments/invitation/questions", headers=candidate_headers).json()["questions"]
+        mcq = next(item for item in questions if item["question_type"] == "MCQ")
+        subjective = next(item for item in questions if item["question_type"] == "SUBJECTIVE")
+        for item, answer in ((mcq, "Dictionary"), (subjective, "I would inspect traces, logs and dependencies, then isolate the slow component.")):
+            saved = self.client.put("/api/v1/candidate-assessments/invitation/answers", headers=candidate_headers, json={
+                "question_id": item["id"], "answer": answer,
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+        submitted = self.client.post("/api/v1/candidate-assessments/invitation/submit", headers=candidate_headers)
+        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.json()["review_status"], "PENDING")
+        pending_result = self.client.get("/api/v1/candidate-assessments/invitation/result", headers=candidate_headers)
+        self.assertEqual(pending_result.json()["status"], "pending_hr_review")
+        rows = self.client.get("/api/v1/assessments/results", headers=headers)
+        self.assertEqual(rows.status_code, 200, rows.text)
+        result_id = rows.json()["results"][0]["id"]
+        reviewed = self.client.post(f"/api/v1/assessments/results/{result_id}/review", headers=headers, json={
+            "score": 85, "notes": "Strong reasoning; review completed by HR.",
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        final_result = self.client.get("/api/v1/candidate-assessments/invitation/result", headers=candidate_headers)
+        self.assertEqual(final_result.json()["status"], "reviewed")
+        self.assertEqual(final_result.json()["score"], 85.0)
+
+        # A second application can receive an invitation that is explicitly declined.
+        _candidate_two, application_two = self.add_application(job_id, email="candidate-two@example.com")
+        _invitation_two, declined_token = self._issue_invitation(blueprint_id, application_two, headers)
+        declined_headers = {"X-Assessment-Token": declined_token}
+        declined = self.client.post("/api/v1/candidate-assessments/invitation/consent", headers=declined_headers, json={"consent": False})
+        self.assertEqual(declined.status_code, 403)
+        blocked = self.client.get("/api/v1/candidate-assessments/invitation", headers=declined_headers)
+        self.assertEqual(blocked.status_code, 404)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

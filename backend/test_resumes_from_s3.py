@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 from docx import Document
 from google import genai
 from pypdf import PdfReader
-from response_validator import validate_screening_result
+from ats_scoring_core import parse_evidence_response
 from jd_versioning import get_or_create_jd_version
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -248,18 +248,12 @@ def main() -> None:
             "s3_downloaded_bytes": 0,
             "resume_text_characters": 0,
             "s3_download_seconds": "",
-            "gemini_status": "NOT_STARTED",
+            "evidence_extraction_status": "NOT_STARTED",
             "gemini_latency_seconds": "",
             "input_tokens": "",
             "output_tokens": "",
             "total_tokens": "",
             "gemini_estimated_cost_usd": "",
-            "match_score_0_to_100": "",
-            "matched_skills": "",
-            "missing_or_weak_skills": "",
-            "relevant_experience": "",
-            "evidence_based_reasoning": "",
-            "recommendation": "",
             "error": "",
         }
         try:
@@ -290,20 +284,14 @@ def main() -> None:
             row["resume_text_characters"] = len(resume_text)
 
             prompt = f"""
-You are assisting with evidence-based recruitment screening. Evaluate the resume only against the job description below.
-Use only work-related evidence in the documents. Do not infer age, gender, caste, religion, disability, or other protected/personal characteristics. Do not invent candidate qualifications.
-Return valid JSON only with this schema:
-{{
-  "match_score_0_to_100": 0,
-  "matched_skills": ["skills explicitly supported by the resume"],
-  "missing_or_weak_skills": ["important JD requirements not evidenced or weakly evidenced"],
-  "relevant_experience": "brief evidence-based summary",
-  "evidence_based_reasoning": "brief explanation of score citing resume evidence and JD criteria",
-  "recommendation": "Shortlist for human review | Review manually | Low match for this JD"
-}}
-The score is an AI-generated screening estimate, not a validated ATS score. Base it on required skills, relevant experience, and evidence from the resume. Be consistent and conservative; do not treat missing evidence as proof that a skill is absent.
+Extract candidate evidence only. Do not score, rank, recommend, hire or reject this candidate.
+Return valid JSON with exactly two top-level fields: candidate_evidence and evidence_based_reasoning.
+candidate_evidence must explicitly contain skills, experience, education, projects, certifications, and location.
+Each evidence item must include source, text, page, and section. Evidence text must be a verbatim resume excerpt.
+Use null when a category could not be extracted and an empty list when extraction completed with no relevant items.
+Do not invent qualifications, experience, skills, certifications, location or other facts. Do not infer protected or personal characteristics.
 
-JOB DESCRIPTION:
+APPROVED JOB DESCRIPTION:
 {jd_versions[role]['content']}
 
 RESUME TEXT:
@@ -312,7 +300,7 @@ RESUME TEXT:
 
             gemini_started = time.perf_counter()
             metrics["gemini_requests_attempted"] += 1
-            row["gemini_status"] = "IN_PROGRESS"
+            row["evidence_extraction_status"] = "IN_PROGRESS"
             response = gemini.models.generate_content(model=GEMINI_MODEL, contents=prompt)
             gemini_elapsed = round(time.perf_counter() - gemini_started, 3)
             row["gemini_latency_seconds"] = gemini_elapsed
@@ -329,32 +317,17 @@ RESUME TEXT:
 
             if not getattr(response, "text", None):
                 raise ValueError("Gemini returned an empty text response.")
-            result = validate_screening_result(
-                parse_json_response(response.text)
-            )
-            score_num = float(result["match_score_0_to_100"])
-            row["match_score_0_to_100"] = round(score_num, 1)
-
-            for field in ("matched_skills", "missing_or_weak_skills"):
-                value = result.get(field, [])
-                if isinstance(value, list):
-                    row[field] = "; ".join(str(item) for item in value)
-                else:
-                    row[field] = str(value)
-            for field in ("relevant_experience", "evidence_based_reasoning", "recommendation"):
-                row[field] = str(result.get(field, ""))
-
-            row["gemini_status"] = "SUCCESS"
+            parse_evidence_response(response.text, resume_text, jd_versions[role]["content"])
+            row["evidence_extraction_status"] = "SUCCESS"
             metrics["gemini_requests_succeeded"] += 1
             print(
-                f"Processed {filename}: role={role}, score={row['match_score_0_to_100']}, "
-                f"tokens={row['total_tokens']}"
+                f"Validated evidence extraction for role={role}; tokens={row['total_tokens']}"
             )
         except Exception as exc:
-            if row["gemini_status"] == "IN_PROGRESS":
-                row["gemini_status"] = "FAILED"
-            row["error"] = f"{type(exc).__name__}: {exc}"
-            print(f"FAILED {filename}: {row['error']}")
+            if row["evidence_extraction_status"] == "IN_PROGRESS":
+                row["evidence_extraction_status"] = "FAILED"
+            row["error"] = type(exc).__name__
+            print(f"Evidence extraction failed (error_type={row['error']})")
         rows.append(row)
 
     with csv_path.open("w", newline="", encoding="utf-8") as file_obj:
@@ -374,7 +347,7 @@ RESUME TEXT:
         if len(total_gemini_costs) == len(rows) and rows
         else "Estimated Gemini API cost: not calculated (set verified model prices in .env)"
     )
-    success_count = sum(row["gemini_status"] == "SUCCESS" for row in rows)
+    success_count = sum(row["evidence_extraction_status"] == "SUCCESS" for row in rows)
     summary = [
         f"Run ID: {run_id}",
         f"AWS region: {AWS_REGION}",
@@ -383,7 +356,7 @@ RESUME TEXT:
         f"Supported resume objects found: {len(object_details)}",
         f"Gemini requests attempted: {metrics['gemini_requests_attempted']}",
         f"Gemini requests succeeded: {metrics['gemini_requests_succeeded']}",
-        f"Successful resume analyses: {success_count}/{len(rows)}",
+        f"Evidence extractions validated: {success_count}/{len(rows)}",
         "",
         "S3 SDK calls observed by this script (SDK retries may add wire requests):",
         f"HeadBucket calls: {metrics['head_bucket_requests_observed']}",
@@ -401,8 +374,8 @@ RESUME TEXT:
         "This report measures application-observed API calls and downloaded bytes, not the exact AWS bill or remaining credits.",
         "S3 charges depend on applicable regional rates, storage duration, request type, credits, and account terms.",
         "Check AWS Billing/Cost Explorer for billed costs; billing data may be delayed.",
-        "Gemini API billing is separate from AWS credits. ATS estimates require human review.",
-        "Resume content and analysis are written only to this local report; protect these files as candidate data.",
+        "Gemini API billing is separate from AWS credits. This script does not calculate ATS scores or hiring recommendations.",
+        "Evidence is validated in memory. Reports contain usage/status metrics only and no resume excerpts.",
     ]
     summary_path.write_text("\n".join(summary), encoding="utf-8")
 

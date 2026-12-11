@@ -1,197 +1,218 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
-import { useAuth } from '../../lib/auth';
 import toast from 'react-hot-toast';
 
-interface CandidateOption {
-  id: string;
-  full_name?: string;
-  name?: string;
-  email?: string;
-}
+type Application = {
+  id: number;
+  job_id: number;
+  job_title: string;
+  status: string;
+  candidate: { full_name: string; email: string };
+};
+type Interviewer = { id: number; full_name: string; email: string; role: string };
+type Interview = {
+  id: number;
+  application_id: number;
+  candidate_name: string;
+  candidate_email: string;
+  job_title: string;
+  interviewer_id: number;
+  interviewer_name: string;
+  interview_type: string;
+  scheduled_at: string;
+  duration_minutes: number;
+  meeting_url?: string | null;
+  status: string;
+  overall_score?: number | null;
+  recommendation?: string | null;
+  strengths?: string[];
+  scorecard_notes?: string | null;
+};
 
-interface InterviewRecord {
-  id: string;
-  candidate_name?: string;
-  candidate?: string | { full_name?: string; name?: string };
-  interviewer_name?: string;
-  interviewer?: string | { full_name?: string; name?: string };
-  scheduled_at?: string;
-  duration_minutes?: number;
-  status?: string;
-  meeting_url?: string;
-  join_url?: string;
-  meet_link?: string;
-}
-
-const rowsFrom = <T,>(data: any, key: string): T[] =>
-  Array.isArray(data) ? data : Array.isArray(data?.[key]) ? data[key] : Array.isArray(data?.items) ? data.items : [];
-const personName = (value: InterviewRecord['candidate'] | InterviewRecord['interviewer']) =>
-  typeof value === 'string' ? value : value?.full_name || value?.name || '';
-
-const localDateInput = (date: Date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+const localDateTime = () => {
+  const date = new Date(Date.now() + 60 * 60 * 1000);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
 };
 
 export default function HRInterviews() {
-  const { user } = useAuth();
-  const [candidates, setCandidates] = useState<CandidateOption[]>([]);
-  const [interviews, setInterviews] = useState<InterviewRecord[]>([]);
-  const [candidateId, setCandidateId] = useState('');
-  const [date, setDate] = useState(() => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return localDateInput(tomorrow);
-  });
-  const [time, setTime] = useState('11:00');
-  const [duration, setDuration] = useState(45);
+  const [applications, setApplications] = useState<Application[]>([]);
+  const [interviewers, setInterviewers] = useState<Interviewer[]>([]);
+  const [interviews, setInterviews] = useState<Interview[]>([]);
+  const [applicationId, setApplicationId] = useState('');
+  const [interviewerId, setInterviewerId] = useState('');
+  const [interviewType, setInterviewType] = useState('TECHNICAL');
+  const [scheduledAt, setScheduledAt] = useState(localDateTime());
+  const [duration, setDuration] = useState(60);
+  const [meetingUrl, setMeetingUrl] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [scorecardId, setScorecardId] = useState<number | null>(null);
+  const [score, setScore] = useState(0);
+  const [recommendation, setRecommendation] = useState('HOLD');
+  const [strengths, setStrengths] = useState('');
+  const [notes, setNotes] = useState('');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
     setError('');
-    const [candidateResult, interviewResult] = await Promise.allSettled([
-      api.get('/candidates'),
-      api.get('/interviews'),
+    const results = await Promise.allSettled([
+      api.get('/candidates/applications', { params: { page: 1, page_size: 500 } }),
+      api.get('/platform/interviewers'),
+      api.get('/interviews/'),
     ]);
-
-    if (candidateResult.status === 'fulfilled') {
-      const rows = rowsFrom<CandidateOption>(candidateResult.value.data, 'candidates');
-      setCandidates(rows);
-      setCandidateId((current) => current || rows[0]?.id || '');
+    const [applicationsResult, interviewersResult, interviewsResult] = results;
+    if (applicationsResult.status === 'fulfilled') {
+      const rows = applicationsResult.value.data?.applications || [];
+      setApplications(rows);
+      setApplicationId((current) => current || (rows[0] ? String(rows[0].id) : ''));
     } else {
-      console.error('Failed to load candidates for interview scheduling', candidateResult.reason);
-      setError('Candidate data could not be loaded. Interview scheduling is unavailable.');
+      setError('Applications could not be loaded. Check your HR role and API connection.');
     }
-
-    if (interviewResult.status === 'fulfilled') {
-      setInterviews(rowsFrom<InterviewRecord>(interviewResult.value.data, 'interviews'));
+    if (interviewersResult.status === 'fulfilled') {
+      const rows = interviewersResult.value.data?.interviewers || [];
+      setInterviewers(rows);
+      setInterviewerId((current) => current || (rows[0] ? String(rows[0].id) : ''));
     } else {
-      console.error('Failed to load interviews', interviewResult.reason);
-      setError((current) => current ? current + ' Interview records could not be loaded.' : 'Interview records could not be loaded.');
+      setError('Interviewer accounts could not be loaded.');
+    }
+    if (interviewsResult.status === 'fulfilled') {
+      setInterviews(interviewsResult.value.data?.interviews || []);
+    } else {
+      setError('Saved interviews could not be loaded.');
     }
     setLoading(false);
   }, []);
 
-  useEffect(() => { void loadData(); }, [loadData]);
+  useEffect(() => { void load(); }, [load]);
 
-  const handleSchedule = async (event: React.FormEvent<HTMLFormElement>) => {
+  const pendingScorecards = useMemo(
+    () => interviews.filter((item) => ['SCHEDULED', 'CONFIRMED'].includes(item.status) && item.overall_score == null).length,
+    [interviews],
+  );
+
+  const schedule = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!candidateId) {
-      toast.error('Select a candidate with a valid ID.');
-      return;
-    }
-    if (!user?.id) {
-      toast.error('The signed-in HR account has no user ID to assign as interviewer.');
-      return;
-    }
-    const scheduledAt = new Date(`${date}T${time}:00`);
-    if (Number.isNaN(scheduledAt.getTime()) || scheduledAt <= new Date()) {
-      toast.error('Choose a valid future interview date and time.');
-      return;
-    }
-
-    setSaving(true);
+    setSaving(true); setError('');
     try {
-      const response = await api.post('/interviews/schedule', {
-        candidate_id: candidateId,
-        interviewer_id: user.id,
-        scheduled_at: scheduledAt.toISOString(),
+      const response = await api.post('/interviews/', {
+        application_id: Number(applicationId),
+        interviewer_id: Number(interviewerId),
+        interview_type: interviewType,
+        scheduled_at: new Date(scheduledAt).toISOString(),
         duration_minutes: duration,
+        meeting_url: meetingUrl.trim() || null,
       });
-      toast.success('Interview schedule request accepted by the API.');
-      const created = response.data?.interview || response.data;
-      if (created?.id) setInterviews((current) => [created, ...current]);
-      else await loadData();
+      toast.success('Interview scheduled and saved.');
+      setMeetingUrl('');
+      setScheduledAt(localDateTime());
+      await load();
+      setInterviews((items) => items.some((item) => item.id === response.data.id) ? items : [...items, response.data]);
     } catch (requestError: any) {
-      console.error('Failed to schedule interview', requestError);
-      toast.error(requestError?.response?.data?.detail || 'Interview was not scheduled. Please retry.');
-    } finally {
-      setSaving(false);
+      const message = requestError?.response?.data?.detail || 'Interview could not be scheduled.';
+      setError(message);
+      toast.error(message);
+    } finally { setSaving(false); }
+  };
+
+  const updateStatus = async (item: Interview, status: string) => {
+    try {
+      await api.patch('/interviews/' + item.id, { status });
+      toast.success('Interview status updated.');
+      await load();
+    } catch (requestError: any) {
+      toast.error(requestError?.response?.data?.detail || 'Interview status could not be updated.');
     }
   };
+
+  const submitScorecard = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!scorecardId) return;
+    setSaving(true);
+    try {
+      await api.post('/interviews/' + scorecardId + '/scorecard', {
+        overall_score: score,
+        recommendation,
+        strengths: strengths.split('\n').map((value) => value.trim()).filter(Boolean).slice(0, 20),
+        notes,
+      });
+      toast.success('Interview scorecard saved.');
+      setScorecardId(null); setScore(0); setRecommendation('HOLD'); setStrengths(''); setNotes('');
+      await load();
+    } catch (requestError: any) {
+      toast.error(requestError?.response?.data?.detail || 'Scorecard could not be saved.');
+    } finally { setSaving(false); }
+  };
+
+  if (loading) return <div className="card card-pad">Loading interview records…</div>;
 
   return (
     <div className="w-full">
       <div className="page-header">
-        <div><h1>HR & Technical Interviews</h1><div className="sub">Schedule candidate interviews using actual candidate and interviewer IDs.</div></div>
-        <button className="btn btn-outline" onClick={() => void loadData()} disabled={loading}>Refresh</button>
+        <div><h1>HR & Technical Interviews</h1><div className="sub">Schedule interviews against real applications, prevent interviewer overlaps, and persist scorecards.</div></div>
+        <button className="btn btn-outline" onClick={() => void load()}>Refresh</button>
       </div>
-
-      {error && <div className="alert alert-amber mb-20" role="alert"><span className="alert-icon">⚠️</span><span>{error}</span></div>}
-
-      <div className="grid-2 mb-20">
-        <div className="card card-pad">
-          <div className="section-title">Schedule an Interview</div>
-          <form onSubmit={handleSchedule}>
-            <div className="field">
-              <label htmlFor="interview-candidate">Candidate *</label>
-              <select id="interview-candidate" value={candidateId} onChange={(event) => setCandidateId(event.target.value)} required disabled={loading || candidates.length === 0}>
-                {candidates.length === 0 && <option value="">No candidates available</option>}
-                {candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.full_name || candidate.name || candidate.id}</option>)}
-              </select>
-            </div>
-            <div className="field">
-              <label>Interviewer</label>
-              <input value={user?.full_name || user?.email || 'Signed-in HR user'} readOnly />
-              <div className="text-xs text-slate mt-6">The signed-in account is sent as interviewer_id.</div>
-            </div>
-            <div className="form-grid">
-              <div className="field"><label htmlFor="interview-date">Date *</label><input id="interview-date" type="date" min={localDateInput(new Date())} value={date} onChange={(event) => setDate(event.target.value)} required /></div>
-              <div className="field"><label htmlFor="interview-time">Time *</label><input id="interview-time" type="time" value={time} onChange={(event) => setTime(event.target.value)} required /></div>
-            </div>
-            <div className="field">
-              <label htmlFor="interview-duration">Duration</label>
-              <select id="interview-duration" value={duration} onChange={(event) => setDuration(Number(event.target.value))}>
-                <option value={30}>30 minutes</option><option value={45}>45 minutes</option><option value={60}>60 minutes</option><option value={90}>90 minutes</option>
-              </select>
-            </div>
-            <button className="btn btn-primary" type="submit" disabled={saving || loading || !candidateId || !user?.id}>{saving ? 'Scheduling…' : 'Schedule Interview'}</button>
-          </form>
+      {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
+      <div className="grid-3 mb-20">
+        <div className="card card-pad stripe-indigo"><div className="val mono">{interviews.length}</div><div className="lbl">Saved interviews</div></div>
+        <div className="card card-pad stripe-amber"><div className="val mono">{pendingScorecards}</div><div className="lbl">Awaiting scorecard</div></div>
+        <div className="card card-pad stripe-green"><div className="val mono">{interviews.filter((item) => item.status === 'COMPLETED').length}</div><div className="lbl">Completed interviews</div></div>
+      </div>
+      <form className="card card-pad mb-20" onSubmit={(event) => void schedule(event)}>
+        <div className="section-title">Schedule an interview</div>
+        <div className="grid-2">
+          <div className="field"><label>Candidate application</label><select required value={applicationId} onChange={(event) => setApplicationId(event.target.value)}>
+            <option value="">Select application</option>
+            {applications.map((item) => <option key={item.id} value={String(item.id)}>#{item.id} · {item.candidate?.full_name || 'Candidate'} · {item.job_title}</option>)}
+          </select></div>
+          <div className="field"><label>Interviewer</label><select required value={interviewerId} onChange={(event) => setInterviewerId(event.target.value)}>
+            <option value="">Select interviewer</option>
+            {interviewers.map((item) => <option key={item.id} value={String(item.id)}>{item.full_name} · {item.role}</option>)}
+          </select></div>
+          <div className="field"><label>Interview type</label><select value={interviewType} onChange={(event) => setInterviewType(event.target.value)}>
+            <option value="TECHNICAL">Technical</option><option value="HR">HR</option><option value="MANAGERIAL">Managerial</option><option value="CULTURE">Culture</option>
+          </select></div>
+          <div className="field"><label>Scheduled date and time (local)</label><input type="datetime-local" required value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></div>
+          <div className="field"><label>Duration (minutes)</label><input type="number" min={15} max={240} step={15} required value={duration} onChange={(event) => setDuration(Number(event.target.value))} /></div>
+          <div className="field"><label>Meeting URL (optional)</label><input type="url" value={meetingUrl} onChange={(event) => setMeetingUrl(event.target.value)} placeholder="https://…" /></div>
         </div>
-
-        <div className="card card-pad">
-          <div className="section-title">Integration Status</div>
-          <div className="alert alert-indigo mb-12"><span className="alert-icon">ℹ️</span><span>Scheduling uses the existing POST /interviews/schedule API.</span></div>
-          <ul className="text-sm text-slate" style={{paddingLeft: '18px', lineHeight: 1.9}}>
-            <li>Calendar sync with Google / Microsoft is not connected here.</li>
-            <li>Meeting links appear only when returned by the backend.</li>
-            <li>Email / WhatsApp interview invitations are not confirmed by this UI.</li>
-            <li>Structured interview scorecard persistence needs a backend evaluation endpoint.</li>
-          </ul>
+        <div className="flex justify-between items-center mt-16">
+          <p className="text-xs text-slate">Calendar invitations are not automated. The meeting URL is stored as entered.</p>
+          <button className="btn btn-primary" type="submit" disabled={saving || !applicationId || !interviewerId}>{saving ? 'Saving…' : 'Schedule interview'}</button>
         </div>
-      </div>
+      </form>
 
-      <div className="card card-pad">
-        <div className="section-title">Interview Schedule</div>
-        {loading ? <div className="text-sm text-slate p-16" role="status">Loading interviews…</div> : interviews.length === 0 ? <div className="text-sm text-slate p-16">No interview records returned by the API.</div> : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Candidate</th><th>Interviewer</th><th>Date & Time</th><th>Duration</th><th>Status</th><th>Meeting</th></tr></thead>
-              <tbody>{interviews.map((item) => {
-                const meetingUrl = item.meeting_url || item.join_url || item.meet_link;
-                const candidate = item.candidate_name || personName(item.candidate) || 'Candidate not supplied';
-                const interviewer = item.interviewer_name || personName(item.interviewer) || 'Interviewer not supplied';
-                const timestamp = item.scheduled_at ? new Date(item.scheduled_at) : null;
-                return (
-                  <tr key={item.id}>
-                    <td><b>{candidate}</b></td><td>{interviewer}</td>
-                    <td>{timestamp && !Number.isNaN(timestamp.getTime()) ? timestamp.toLocaleString() : '—'}</td>
-                    <td>{item.duration_minutes ? `${item.duration_minutes} min` : '—'}</td>
-                    <td><span className="badge badge-gray">{item.status || 'Unknown'}</span></td>
-                    <td>{meetingUrl ? <a href={meetingUrl} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">Open meeting →</a> : 'Not supplied by API'}</td>
-                  </tr>
-                );
-              })}</tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      {scorecardId !== null && <form className="card card-pad mb-20" onSubmit={(event) => void submitScorecard(event)}>
+        <div className="section-title">Interview scorecard · #{scorecardId}</div>
+        <div className="grid-2">
+          <div className="field"><label>Overall score (0–100)</label><input type="number" min={0} max={100} value={score} onChange={(event) => setScore(Number(event.target.value))} required /></div>
+          <div className="field"><label>Recommendation</label><select value={recommendation} onChange={(event) => setRecommendation(event.target.value)}><option value="SELECT">Select</option><option value="HOLD">Hold</option><option value="REJECT">Reject</option></select></div>
+          <div className="field"><label>Strengths (one per line)</label><textarea rows={3} value={strengths} onChange={(event) => setStrengths(event.target.value)} /></div>
+          <div className="field"><label>Interview notes</label><textarea rows={3} required minLength={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
+        </div>
+        <div className="flex gap-8 justify-end mt-12">
+          <button type="button" className="btn btn-outline" onClick={() => setScorecardId(null)}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save scorecard'}</button>
+        </div>
+      </form>}
+
+      <section className="card card-pad">
+        <div className="section-title">Interview schedule</div>
+        {interviews.length === 0 ? <p className="text-sm text-slate">No interviews have been scheduled yet.</p> : <div className="table-wrap"><table>
+          <thead><tr><th>Candidate / Role</th><th>Interviewer</th><th>Schedule</th><th>Status</th><th>Scorecard</th><th>Actions</th></tr></thead>
+          <tbody>{interviews.map((item) => <tr key={item.id}>
+            <td><b>{item.candidate_name}</b><div className="text-xs text-slate">{item.job_title} · {item.interview_type}</div></td>
+            <td>{item.interviewer_name}</td>
+            <td>{new Date(item.scheduled_at).toLocaleString('en-IN')}<div className="text-xs text-slate">{item.duration_minutes} min</div>{item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}</td>
+            <td><span className="badge badge-indigo">{item.status}</span></td>
+            <td>{item.overall_score == null ? 'Pending' : <><b>{item.overall_score}/100</b><div className="text-xs">{item.recommendation}</div></>}</td>
+            <td><div className="flex gap-6 flex-wrap">
+              {['SCHEDULED', 'CONFIRMED'].includes(item.status) && <><button className="btn btn-outline btn-sm" onClick={() => void updateStatus(item, item.status === 'SCHEDULED' ? 'CONFIRMED' : 'SCHEDULED')}>{item.status === 'SCHEDULED' ? 'Confirm' : 'Mark scheduled'}</button><button className="btn btn-ghost btn-sm" onClick={() => { setScorecardId(item.id); setScore(item.overall_score || 0); setRecommendation(item.recommendation || 'HOLD'); setStrengths((item.strengths || []).join('\n')); setNotes(item.scorecard_notes || ''); }}>Scorecard</button><button className="btn btn-ghost btn-sm" onClick={() => void updateStatus(item, 'CANCELLED')}>Cancel</button></>}
+            </div></td>
+          </tr>)}</tbody>
+        </table></div>}
+      </section>
+      <div className="alert alert-indigo mt-16">Interview scheduling and scorecards are saved in PostgreSQL. Calendar synchronization and automatic meeting-link creation are not configured.</div>
     </div>
   );
 }

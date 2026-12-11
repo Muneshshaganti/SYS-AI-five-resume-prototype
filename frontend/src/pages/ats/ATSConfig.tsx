@@ -1,622 +1,454 @@
-
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
 
 const DEFAULT_WEIGHTS = {
-  'Skills Match': 30,
-  Experience: 25,
-  Education: 15,
-  Projects: 10,
-  'Certificates & Additional Requirements': 10,
-  Location: 10,
+  skills: 35,
+  experience: 20,
+  education: 15,
+  projects: 10,
+  certifications: 10,
+  location: 10,
 };
 
 type WeightKey = keyof typeof DEFAULT_WEIGHTS;
+type JobOption = { id: number | string; title: string; status?: string };
+type ApprovedJD = { role: string; version_number: string | number; content: string; approved_at?: string };
 
-type Job = {
-  id: string | number;
-  title: string;
-  role_code?: string;
-};
-
-type ATSConfiguration = {
-  id: number;
-  role: string;
-  version_number: number;
-  status: string;
-  technical_skills: number;
-  experience: number;
-  education: number;
-  projects: number;
-  additional_requirements: number;
-  location_suitability: number;
-  minimum_threshold: number;
-};
+const splitList = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
+const listValue = (value: unknown) => Array.isArray(value)
+  ? value.map((item: any) => typeof item === 'string' ? item : item?.name).filter(Boolean).join(', ')
+  : '';
+const formatSkills = (value: unknown) => Array.isArray(value)
+  ? value.map((item: any) => `${item?.name || ''} | ${(item?.aliases || []).join(', ')} | ${item?.importance ?? 1}`).join('\n')
+  : '';
+const parseSkills = (value: string) => value.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+  const [rawName, rawAliases = '', rawImportance = '1'] = line.split('|');
+  const name = rawName.trim();
+  const importance = Number(rawImportance.trim() || '1');
+  return { name, aliases: splitList(rawAliases), importance };
+}).filter((item) => item.name);
+const JD_ROLES = [
+  ['devops_engineer_intern', 'DevOps Engineer Intern'],
+  ['manual_automation_testing_intern', 'Manual & Automation Testing Intern'],
+  ['java_developer_intern', 'Java Developer Intern'],
+  ['ui_ux_designer_intern', 'UI/UX Designer Intern'],
+  ['ai_tester_intern', 'AI Tester Intern'],
+];
 
 export default function ATSConfig() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-
-  const queryJobId = searchParams.get('jobId');
-
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [selectedJobId, setSelectedJobId] = useState(queryJobId || '');
+  const queryJobId = searchParams.get('jobId') || '';
+  const [jobs, setJobs] = useState<JobOption[]>([]);
+  const [selectedJobId, setSelectedJobId] = useState(queryJobId);
   const [jobsLoading, setJobsLoading] = useState(true);
+  const [loadingConfig, setLoadingConfig] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [configured, setConfigured] = useState(false);
+  const [jdRole, setJdRole] = useState('');
+  const [approvedJD, setApprovedJD] = useState<ApprovedJD | null>(null);
+  const [jdLoading, setJdLoading] = useState(false);
+  const [jdLoadError, setJdLoadError] = useState('');
+  const [saveError, setSaveError] = useState('');
 
-  const [weights, setWeights] = useState<Record<WeightKey, number>>({
-    ...DEFAULT_WEIGHTS,
-  });
-
+  const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
   const [minimumScore, setMinimumScore] = useState(60);
-
-  const [configId, setConfigId] = useState<number | null>(null);
-  const [configStatus, setConfigStatus] = useState<string | null>(null);
-  const [configVersion, setConfigVersion] = useState<number | null>(null);
-
-  const [loading, setLoading] = useState(false);
-  const [configLoading, setConfigLoading] = useState(false);
-
-  // ============================================================
-  // 1. LOAD JOBS
-  // ============================================================
+  const [strongMatchScore, setStrongMatchScore] = useState(80);
+  const [minimumCoverage, setMinimumCoverage] = useState(80);
+  const [requiredSkills, setRequiredSkills] = useState('');
+  const [minimumExperience, setMinimumExperience] = useState('');
+  const [minimumEducation, setMinimumEducation] = useState('');
+  const [educationFields, setEducationFields] = useState('');
+  const [projectKeywords, setProjectKeywords] = useState('');
+  const [requiredCertifications, setRequiredCertifications] = useState('');
+  const [allowedLocations, setAllowedLocations] = useState('');
+  const [remoteAllowed, setRemoteAllowed] = useState(false);
 
   useEffect(() => {
     let active = true;
-
-    const loadJobs = async () => {
-      try {
-        const response = await api.get('/jobs');
-
-        const rows = Array.isArray(response.data)
-          ? response.data
-          : response.data?.jobs || response.data?.items || [];
-
-        if (active) {
-          setJobs(rows);
-
-          setSelectedJobId((current) =>
-            rows.some((job: Job) => String(job.id) === current)
-              ? current
-              : String(rows[0]?.id || '')
-          );
-        }
-      } catch (error) {
-        console.error('Failed to load jobs', error);
-        toast.error('Unable to load job openings.');
-      } finally {
-        if (active) {
-          setJobsLoading(false);
-        }
-      }
-    };
-
-    void loadJobs();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const selectedJob = jobs.find(
-    (job) => String(job.id) === selectedJobId
-  );
-
-  // ============================================================
-  // 2. LOAD SAVED ATS CONFIGURATION WHEN JOB CHANGES
-  // ============================================================
+    api.get('/jobs/')
+      .then((response) => {
+        const rows = response.data?.jobs || response.data?.items || [];
+        if (!active) return;
+        setJobs(rows);
+        const initial = rows.some((job: JobOption) => String(job.id) === queryJobId)
+          ? queryJobId
+          : String(rows[0]?.id || '');
+        setSelectedJobId(initial);
+      })
+      .catch((error) => {
+        console.error('Failed to load jobs for ATS configuration', error);
+        if (active) setLoadError('Jobs could not be loaded. Check your API connection and permissions.');
+      })
+      .finally(() => { if (active) setJobsLoading(false); });
+    return () => { active = false; };
+  }, [queryJobId]);
 
   useEffect(() => {
-    if (!selectedJob?.role_code) {
-      setWeights({ ...DEFAULT_WEIGHTS });
-      setMinimumScore(60);
-      setConfigId(null);
-      setConfigStatus(null);
-      setConfigVersion(null);
+    if (!selectedJobId) return;
+    let active = true;
+    setLoadingConfig(true);
+    setLoadError('');
+    setJdRole('');
+    setApprovedJD(null);
+    setSaveError('');
+    api.get('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config')
+      .then((response) => {
+        if (!active) return;
+        const config = response.data || {};
+        setConfigured(Boolean(config.configured));
+        setJdRole(config.criteria?.jd_role || '');
+        setWeights({ ...DEFAULT_WEIGHTS, ...(config.weights || {}) });
+        setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
+        setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
+        setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
+        const criteria = config.criteria || {};
+        setRequiredSkills(formatSkills(criteria.required_skills));
+        setMinimumExperience(criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years));
+        setMinimumEducation(criteria.minimum_education_level || '');
+        setEducationFields(listValue(criteria.relevant_education_fields));
+        setProjectKeywords(listValue(criteria.project_keywords));
+        setRequiredCertifications(listValue(criteria.required_certifications));
+        setAllowedLocations(listValue(criteria.allowed_locations || (criteria.location ? [criteria.location] : [])));
+        setRemoteAllowed(Boolean(criteria.remote_allowed));
+      })
+      .catch((error) => {
+        console.error('Failed to load ATS configuration', error);
+        if (active) setLoadError('Saved ATS configuration could not be loaded.');
+      })
+      .finally(() => { if (active) setLoadingConfig(false); });
+    return () => { active = false; };
+  }, [selectedJobId]);
+
+  useEffect(() => {
+    if (!jdRole) {
+      setApprovedJD(null);
+      setJdLoadError('');
+      setJdLoading(false);
       return;
     }
-
     let active = true;
-
-    const loadConfiguration = async () => {
-      setConfigLoading(true);
-
-      // Reset to defaults while loading another role.
-      setWeights({ ...DEFAULT_WEIGHTS });
-      setMinimumScore(60);
-      setConfigId(null);
-      setConfigStatus(null);
-      setConfigVersion(null);
-
-      try {
-        const response = await api.get(
-          `/ats-configurations/${encodeURIComponent(selectedJob.role_code!)}`
-        );
-
+    setJdLoading(true);
+    setApprovedJD(null);
+    setJdLoadError('');
+    api.get('/jds/' + encodeURIComponent(jdRole) + '/latest-approved')
+      .then((response) => {
         if (!active) return;
-
-        const config: ATSConfiguration = response.data;
-
-        setWeights({
-          'Skills Match': config.technical_skills,
-          Experience: config.experience,
-          Education: config.education,
-          Projects: config.projects,
-          'Certificates & Additional Requirements':
-            config.additional_requirements,
-          Location: config.location_suitability,
-        });
-
-        setMinimumScore(config.minimum_threshold);
-        setConfigId(config.id);
-        setConfigStatus(config.status);
-        setConfigVersion(config.version_number);
-      } catch (error: any) {
-        if (!active) return;
-
-        if (error?.response?.status === 404) {
-          // No saved configuration: keep default values.
-          setWeights({ ...DEFAULT_WEIGHTS });
-          setMinimumScore(60);
-          setConfigId(null);
-          setConfigStatus(null);
-          setConfigVersion(null);
+        const jd = response.data;
+        if (jd?.status !== 'approved' || typeof jd?.content !== 'string' || !jd.content.trim()) {
+          setJdLoadError('No approved JD version with content exists for this role. Create and approve a JD before saving ATS configuration.');
+          setApprovedJD(null);
         } else {
-          console.error('Failed to load ATS configuration', error);
-          toast.error('Unable to load saved ATS configuration.');
+          setApprovedJD(jd);
         }
-      } finally {
+      })
+      .catch((error) => {
+        console.error('Failed to load approved JD preview', error);
         if (active) {
-          setConfigLoading(false);
+          setApprovedJD(null);
+          setJdLoadError(error?.response?.data?.detail || 'The latest approved JD could not be loaded. Check HR Admin access and the JD service.');
         }
-      }
-    };
-
-    void loadConfiguration();
-
-    return () => {
-      active = false;
-    };
-  }, [selectedJob?.role_code]);
-
-  // ============================================================
-  // 3. WEIGHT VALIDATION
-  // ============================================================
+      })
+      .finally(() => { if (active) setJdLoading(false); });
+    return () => { active = false; };
+  }, [jdRole]);
 
   const totalWeight = useMemo(
-    () =>
-      Object.values(weights).reduce(
-        (total, value) => total + Number(value || 0),
-        0
-      ),
-    [weights]
+    () => Object.values(weights).reduce((total, value) => total + Number(value || 0), 0),
+    [weights],
   );
-
-  const isValid =
-    Object.values(weights).every(
-      (value) =>
-        Number.isFinite(value) &&
-        value >= 0 &&
-        value <= 100
-    ) &&
-    totalWeight === 100 &&
-    minimumScore >= 0 &&
-    minimumScore <= 100;
+  const criterionCategories = [
+    { configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
+    { configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
+    { configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
+    { configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
+    { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
+    { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
+  ];
+  const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
+  const unusedWeightCategories = criterionCategories.filter((item) => !item.configured && item.weight > 0);
+  const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
+  const minimumExperienceValid = minimumExperience.trim() === ''
+    || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
+  const validationErrors = (() => {
+    const errors: string[] = [];
+    if (loadError) errors.push(loadError);
+    if (!selectedJobId) errors.push('Select a job opening.');
+    if (jobsLoading || loadingConfig) errors.push('Wait until the saved job configuration has finished loading.');
+    if (!jdRole) errors.push('Select the approved Job Description role.');
+    if (jdLoading) errors.push('Wait until the approved Job Description finishes loading.');
+    if (jdLoadError) errors.push(jdLoadError);
+    if (jdRole && !approvedJD && !jdLoading && !jdLoadError) errors.push('An approved Job Description with content is required.');
+    if (!Object.values(weights).every((value) => Number.isFinite(value) && value >= 0 && value <= 100)) {
+      errors.push('Every category weight must be between 0 and 100.');
+    }
+    if (Math.abs(totalWeight - 100) >= 0.0001) errors.push('Category weights must total exactly 100%.');
+    if (!minimumExperienceValid) errors.push('Minimum experience must be between 0 and 60 years.');
+    if (minimumScore < 0 || minimumScore > 100) errors.push('Minimum screening score must be between 0 and 100.');
+    if (strongMatchScore < minimumScore || strongMatchScore > 100) errors.push('Strong match score must be at least the minimum screening score and no more than 100.');
+    if (minimumCoverage < 0 || minimumCoverage > 100) errors.push('Minimum evidence coverage must be between 0 and 100.');
+    if (!hasWeightedCriterion) errors.push('Configure at least one requirement with a positive scoring weight.');
+    if (!criterionCategories.some((item) => item.configured)) errors.push('Add at least one job-specific requirement.');
+    if (!parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)) {
+      errors.push('Each skill importance must be a whole number from 1 to 5.');
+    }
+    return errors;
+  })();
+  const valid = validationErrors.length === 0;
+  const canAttemptSave = Boolean(selectedJobId) && !jobsLoading && !loadingConfig && !saving;
 
   const updateWeight = (key: WeightKey, value: string) => {
     const parsed = Number(value);
-
-    setWeights((current) => ({
-      ...current,
-      [key]: Number.isFinite(parsed) ? parsed : 0,
-    }));
+    setWeights((current) => ({ ...current, [key]: Number.isFinite(parsed) ? parsed : 0 }));
   };
 
   const handleReset = () => {
     setWeights({ ...DEFAULT_WEIGHTS });
     setMinimumScore(60);
+    setStrongMatchScore(80);
+    setMinimumCoverage(80);
   };
-
-  // ============================================================
-  // 4. BUILD BACKEND PAYLOAD
-  // ============================================================
-
-  const buildPayload = () => ({
-    technical_skills: weights['Skills Match'],
-    experience: weights.Experience,
-    education: weights.Education,
-    projects: weights.Projects,
-    additional_requirements:
-      weights['Certificates & Additional Requirements'],
-    location_suitability: weights.Location,
-    minimum_threshold: minimumScore,
-  });
-
-  // ============================================================
-  // 5. SAVE CONFIGURATION
-  // ============================================================
 
   const handleSave = async () => {
-    if (!selectedJobId || !selectedJob) {
-      toast.error('Please select a job.');
+    setSaveError('');
+    if (!selectedJobId) {
+      toast.error('Select a job before saving ATS configuration.');
       return;
     }
-
-    if (!selectedJob.role_code) {
-      toast.error('Job role code is missing.');
+    if (!valid) {
+      const message = validationErrors[0] || 'Review the ATS configuration before saving.';
+      setSaveError(validationErrors.join(' '));
+      toast.error(message);
       return;
     }
-
-    if (!isValid) {
-      toast.error('ATS weights must total exactly 100%.');
-      return;
-    }
-
-    if (configLoading) {
-      toast.error('Please wait until the configuration loads.');
-      return;
-    }
-
-    setLoading(true);
-
+    setSaving(true);
     try {
-      const payload = buildPayload();
-
-      let response;
-
-      if (configId && configStatus === 'draft') {
-        // Update the existing draft.
-        response = await api.put(
-          `/ats-configurations/${configId}`,
-          payload
-        );
-      } else {
-        // Create a new version if no draft exists.
-        // Approved configurations are never overwritten.
-        response = await api.post('/ats-configurations/', {
-          role: selectedJob.role_code,
-          ...payload,
-        });
-      }
-
-      const saved: ATSConfiguration = response.data;
-
-      setConfigId(saved.id);
-      setConfigStatus(saved.status);
-      setConfigVersion(saved.version_number);
-
-      toast.success(
-        `ATS configuration saved as draft. Version ${saved.version_number}.`
-      );
+      const skills = parseSkills(requiredSkills);
+      await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
+        weights,
+        thresholds: {
+          minimum_score: minimumScore,
+          strong_match_score: strongMatchScore,
+          minimum_evidence_coverage: minimumCoverage,
+        },
+        criteria: {
+          jd_role: jdRole,
+          required_skills: skills,
+          minimum_experience_years: minimumExperience.trim() === '' ? null : Number(minimumExperience),
+          minimum_education_level: minimumEducation.trim() || null,
+          relevant_education_fields: splitList(educationFields),
+          project_keywords: splitList(projectKeywords),
+          required_certifications: splitList(requiredCertifications),
+          location: remoteAllowed ? null : (splitList(allowedLocations)[0] || null),
+          allowed_locations: remoteAllowed ? [] : splitList(allowedLocations),
+          remote_allowed: remoteAllowed,
+        },
+      });
+      setConfigured(true);
+      toast.success('ATS configuration saved and approved for this job.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
-
-      toast.error(
-        error?.response?.data?.detail ||
-          'ATS configuration was not saved.'
-      );
+      const detail = error?.response?.data?.detail;
+      const message = Array.isArray(detail)
+        ? detail.map((item: any) => typeof item === 'string' ? item : item?.msg || JSON.stringify(item)).join('; ')
+        : (typeof detail === 'string' ? detail : 'ATS configuration was not saved.');
+      setSaveError(message);
+      toast.error(message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  // ============================================================
-  // 6. SUBMIT CONFIGURATION FOR APPROVAL
-  // ============================================================
-
-  const handleSubmit = async () => {
-    if (!configId || configStatus !== 'draft') {
-      toast.error('Save a draft configuration first.');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      const response = await api.post(
-        `/ats-configurations/${configId}/submit`
-      );
-
-      setConfigStatus(response.data.status);
-
-      toast.success('ATS configuration submitted for approval.');
-    } catch (error: any) {
-      console.error('Failed to submit ATS configuration', error);
-
-      toast.error(
-        error?.response?.data?.detail ||
-          'Unable to submit configuration.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ============================================================
-  // 7. UI
-  // ============================================================
+  const categories: Array<{ key: WeightKey; label: string; description: string }> = [
+    { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
+    { key: 'experience', label: 'Relevant Experience', description: 'Verified years compared with the job minimum' },
+    { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
+    { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
+    { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
+    { key: 'location', label: 'Location', description: 'Exact match against approved work locations' },
+  ];
 
   return (
     <div className="w-full">
-
       <div className="page-header">
         <div>
           <h1>ATS Configuration</h1>
-
-          <div className="sub">
-            Configure role-specific scoring weights.
-            The total must equal 100%.
-          </div>
+          <div className="sub">Configure deterministic Python scoring rules for each job. Weights must total 100%.</div>
         </div>
-
         <div className="flex gap-8">
-          <button
-            className="btn btn-outline"
-            onClick={handleReset}
-            disabled={loading || configLoading}
-          >
-            Reset Defaults
-          </button>
-
-          <button
-            className="btn btn-primary"
-            onClick={handleSave}
-            disabled={
-              loading ||
-              configLoading ||
-              jobsLoading ||
-              !selectedJobId ||
-              !isValid
-            }
-          >
-            {loading ? 'Saving…' : 'Save Configuration'}
+          <button className="btn btn-outline" onClick={handleReset} disabled={saving || loadingConfig}>Reset default weights</button>
+          <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
+            {saving ? 'Saving…' : 'Save Configuration'}
           </button>
         </div>
       </div>
 
-      {!selectedJobId && !jobsLoading && (
-        <div className="alert alert-amber mb-20">
-          <span className="alert-icon">⚠️</span>
-          <span>
-            No job is selected.{' '}
-            <Link
-              to="/jobs/new"
-              style={{
-                fontWeight: 700,
-                textDecoration: 'underline',
-              }}
-            >
-              Create a job first
-            </Link>
-            .
-          </span>
+      {loadError && <div className="alert alert-amber mb-20" role="alert">{loadError}</div>}
+      {saveError && <div className="alert alert-amber mb-20" role="alert">{saveError}</div>}
+      {!valid && !jobsLoading && !loadingConfig && (
+        <div className="alert alert-amber mb-20" role="status">
+          <b>Save requirements:</b>
+          <ul className="list-disc pl-20 mt-6">
+            {validationErrors.map((message) => <li key={message}>{message}</li>)}
+          </ul>
         </div>
       )}
-
-      <div className="stepper">
-        <div className="step done">
-          <div className="step-num">1</div>
-          Job Details
-        </div>
-
-        <div className="step-line"></div>
-
-        <div className="step active">
-          <div className="step-num">2</div>
-          ATS Configuration
-        </div>
-
-        <div className="step-line"></div>
-
-        <div className="step">
-          <div className="step-num">3</div>
-          Screening
-        </div>
-
-        <div className="step-line"></div>
-
-        <div className="step">
-          <div className="step-num">4</div>
-          Assessment
-        </div>
-      </div>
-
       <div className="card card-pad mb-16">
         <div className="field" style={{ marginBottom: 0 }}>
-          <label htmlFor="ats-job-select">Job Opening</label>
-
-          <select
-            id="ats-job-select"
-            value={selectedJobId}
-            onChange={(event) =>
-              setSelectedJobId(event.target.value)
-            }
-            disabled={jobsLoading || jobs.length === 0}
-          >
-            {jobs.length === 0 && (
-              <option value="">No jobs available</option>
-            )}
-
-            {jobs.map((job) => (
-              <option key={job.id} value={job.id}>
-                {job.title || job.id}
-              </option>
-            ))}
+          <label htmlFor="ats-job-select">Job opening</label>
+          <select id="ats-job-select" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)} disabled={jobsLoading || jobs.length === 0}>
+            {jobs.length === 0 && <option value="">No jobs available</option>}
+            {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} {job.status ? '(' + job.status + ')' : ''}</option>)}
           </select>
-
-          <div className="text-xs text-slate mt-6">
-            Select a job to load its saved ATS configuration.
-            Configurations are stored against the job role code.
-          </div>
         </div>
       </div>
 
-      {configLoading && (
-        <div className="alert alert-amber mb-16">
-          Loading saved ATS configuration...
+      {jobsLoading || loadingConfig ? <div className="card card-pad mb-16">Loading saved ATS configuration…</div> : null}
+
+      {!jobsLoading && !loadingConfig && selectedJobId && (
+        <div className={configured ? 'alert alert-green mb-16' : 'alert alert-amber mb-16'} role="status">
+          {configured ? 'This configuration has an explicit HR approval record.' : 'These are proposed defaults only. Save as HR Admin to approve and enable screening for this job.'}
         </div>
       )}
 
-      {configId !== null && !configLoading && (
-        <div className="alert alert-amber mb-16">
-          Configuration Version: <b>{configVersion}</b>
-          {' | '}
-          Status: <b>{configStatus?.toUpperCase()}</b>
+      {zeroWeightCriteria.length > 0 && (
+        <div className="alert alert-amber mb-16" role="alert">
+          These categories are disabled at 0% weight and will not affect candidate scores or be checked against the approved JD: {zeroWeightCriteria.map((item) => item.label).join(', ')}. Their requirements are retained but inactive until you assign a positive weight.
         </div>
       )}
-
+      {unusedWeightCategories.length > 0 && (
+        <div className="alert alert-amber mb-16" role="status">
+          These categories have weight but no matching requirement, so their weight is excluded from the effective score: {unusedWeightCategories.map((item) => item.label).join(', ')}. Active category weights are normalized against applicable evidence.
+        </div>
+      )}
       <div className="grid-2">
-
-        <div className="card card-pad">
-          <div className="section-title">
-            Scoring Criteria
-          </div>
-
-          {(Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map(
-            (key) => (
-              <div key={key} className="field">
-                <div className="flex justify-between items-center">
-                  <label htmlFor={`weight-${key}`}>
-                    {key}
-                  </label>
-
-                  <b className="mono">
-                    {weights[key]}%
-                  </b>
-                </div>
-
-                <input
-                  id={`weight-${key}`}
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={weights[key]}
-                  disabled={configLoading || loading}
-                  onChange={(event) =>
-                    updateWeight(key, event.target.value)
-                  }
-                />
+        <section className="card card-pad">
+          <div className="section-title">Weighted scoring criteria</div>
+          <p className="text-xs text-slate mb-12">
+            Gemini extracts all six resume categories for every candidate, regardless of scoring weight. These percentages control only the deterministic ATS score; a 0% category is still available in the candidate evidence profile.
+          </p>
+          {categories.map((category) => (
+            <div className="field" key={category.key}>
+              <div className="flex justify-between items-center">
+                <label htmlFor={'weight-' + category.key}>{category.label}</label>
+                <b className="mono">{weights[category.key]}%</b>
               </div>
-            )
-          )}
-
-          <div className="divider"></div>
-
+              <input
+                id={'weight-' + category.key}
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={weights[category.key]}
+                onChange={(event) => updateWeight(category.key, event.target.value)}
+              />
+              {category.key === 'location' && remoteAllowed && (
+                <div className="text-xs text-slate">Remote is enabled, so location does not affect screening. Set this weight to 0 and redistribute it to applicable criteria; otherwise the remaining applicable weights are normalized.</div>
+              )}
+              <div className="text-xs text-slate">{category.description}</div>
+            </div>
+          ))}
+          <div className="divider" />
           <div className="flex justify-between items-center">
-            <b>Total Weight</b>
-
-            <b
-              className="mono"
-              style={{
-                color:
-                  totalWeight === 100
-                    ? 'var(--green)'
-                    : 'var(--red)',
-              }}
-            >
-              {totalWeight}%
-            </b>
+            <b>Total configured weight</b>
+            <b className="mono" style={{ color: Math.abs(totalWeight - 100) < 0.0001 ? 'var(--green)' : 'var(--red)' }}>{totalWeight}%</b>
           </div>
+          <p className="text-xs text-slate mt-8">Python calculates the score. LLM output is limited to structured evidence and explanations.</p>
+        </section>
 
-          <div className="text-xs text-slate mt-6" role="status">
-            {totalWeight === 100
-              ? 'Weights are balanced and ready to save.'
-              : 'Adjust the criteria so the total equals exactly 100%.'}
-          </div>
-        </div>
-
-        <div>
-          <div className="card card-pad mb-16">
-            <div className="section-title">
-              Minimum Screening Score
+        <div className="space-y-16">
+          <section className="card card-pad">
+            <div className="section-title">Screening thresholds</div>
+            <div className="field">
+              <div className="flex justify-between"><label htmlFor="minimum-score">Minimum screening score</label><b className="mono">{minimumScore}/100</b></div>
+              <input id="minimum-score" type="range" min="0" max="100" value={minimumScore} onChange={(event) => setMinimumScore(Number(event.target.value))} />
             </div>
-
-            <div className="flex justify-between items-center">
-              <label htmlFor="minimum-score">
-                Threshold
-              </label>
-
-              <b className="mono">
-                {minimumScore}/100
-              </b>
+            <div className="field">
+              <div className="flex justify-between"><label htmlFor="strong-score">Strong match score</label><b className="mono">{strongMatchScore}/100</b></div>
+              <input id="strong-score" type="range" min={minimumScore} max="100" value={strongMatchScore} onChange={(event) => setStrongMatchScore(Number(event.target.value))} />
             </div>
-
-            <input
-              id="minimum-score"
-              type="range"
-              min="0"
-              max="100"
-              value={minimumScore}
-              disabled={configLoading || loading}
-              onChange={(event) =>
-                setMinimumScore(Number(event.target.value))
-              }
-            />
-
-            <p className="text-xs text-slate mt-8">
-              This threshold is a screening aid.
-              HR must review candidate evidence before making a decision.
-            </p>
-          </div>
-
-          <div className="card card-pad">
-            <div className="section-title">
-              Candidate Data Requirements
+            <div className="field">
+              <div className="flex justify-between"><label htmlFor="minimum-coverage">Minimum evidence coverage</label><b className="mono">{minimumCoverage}%</b></div>
+              <input id="minimum-coverage" type="range" min="0" max="100" value={minimumCoverage} onChange={(event) => setMinimumCoverage(Number(event.target.value))} />
             </div>
+            <p className="text-xs text-slate">A score remains Pending until enough configured scoring weight has supporting evidence.</p>
+          </section>
 
-            <div className="alert alert-amber">
-              <span className="alert-icon">⚠️</span>
-
-              <span>
-                Resume (PDF/DOCX) and reference photo (JPG/PNG)
-                are required for the current candidate verification flow.
-              </span>
+          <section className="card card-pad">
+            <div className="section-title">Job-specific requirements</div>
+            <div className="field">
+              <label htmlFor="approved-jd-role">Approved Job Description role *</label>
+              <select id="approved-jd-role" value={jdRole} onChange={(event) => setJdRole(event.target.value)}>
+                <option value="">Select an approved JD role</option>
+                {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <div className="text-xs text-slate">Each scoring requirement must be supported by the latest approved JD for this role. The job opening and JD role are selected separately.</div>
+              {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
+              {jdLoadError && <div className="alert alert-amber mt-8" role="alert">{jdLoadError}</div>}
+              {approvedJD && (
+                <details className="mt-8">
+                  <summary className="cursor-pointer text-sm font-semibold">
+                    Preview approved JD v{approvedJD.version_number} — {JD_ROLES.find(([value]) => value === jdRole)?.[1] || jdRole}
+                  </summary>
+                  <pre className="text-xs mt-8" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 280, overflowY: 'auto' }}>{approvedJD.content}</pre>
+                </details>
+              )}
             </div>
-
-            <p className="text-sm text-slate mt-12">
-              Confirm the photo collection purpose, consent wording,
-              access permissions and retention period with the
-              organisation before enabling biometric verification
-              in production.
-            </p>
-          </div>
+            <div className="field">
+              <label htmlFor="required-skills">Required skills, aliases, and importance</label>
+              <textarea id="required-skills" rows={4} value={requiredSkills} onChange={(event) => setRequiredSkills(event.target.value)} placeholder={'Python | py, python3 | 5\nFastAPI | fast api | 3'} />
+              <div className="text-xs text-slate">One skill per line: <code>name | aliases separated by commas | importance 1–5</code>. A skill counts only when its alias appears in a cited resume excerpt.</div>
+            </div>
+            <div className="field">
+              <label htmlFor="minimum-experience">Minimum relevant experience (years)</label>
+              <input id="minimum-experience" type="number" min="0" max="60" step="0.5" value={minimumExperience} onChange={(event) => setMinimumExperience(event.target.value)} placeholder="Leave blank if not required" />
+            </div>
+            <div className="field">
+              <label htmlFor="minimum-education">Minimum qualification</label>
+              <input id="minimum-education" value={minimumEducation} onChange={(event) => setMinimumEducation(event.target.value)} placeholder="Bachelor, Master, Diploma…" />
+            </div>
+            <div className="field">
+              <label htmlFor="education-fields">Relevant education fields</label>
+              <input id="education-fields" value={educationFields} onChange={(event) => setEducationFields(event.target.value)} placeholder="Computer Science, Information Technology" />
+            </div>
+            <div className="field">
+              <label htmlFor="project-keywords">Project requirements / keywords</label>
+              <textarea id="project-keywords" rows={2} value={projectKeywords} onChange={(event) => setProjectKeywords(event.target.value)} placeholder="RAG, multi-agent systems, resume screening" />
+            </div>
+            <div className="field">
+              <label htmlFor="certification-requirements">Required certifications</label>
+              <input id="certification-requirements" value={requiredCertifications} onChange={(event) => setRequiredCertifications(event.target.value)} placeholder="AWS Certified Developer, AZ-900" />
+            </div>
+            <div className="field">
+              <label htmlFor="allowed-locations">Allowed work locations</label>
+              <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
+            </div>
+            <label className="flex items-center gap-8 text-sm">
+              <input
+                type="checkbox"
+                checked={remoteAllowed}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setRemoteAllowed(enabled);
+                  if (enabled) setAllowedLocations('');
+                }}
+              />
+              Remote role — exclude location from ATS scoring
+            </label>
+          </section>
         </div>
       </div>
 
       <div className="flex gap-8 justify-end mt-20">
-        <button
-          className="btn btn-outline"
-          onClick={() => navigate('/jobs')}
-        >
-          Back to Jobs
-        </button>
-
-        {configStatus === 'draft' && configId !== null && (
-          <button
-            className="btn btn-outline"
-            onClick={handleSubmit}
-            disabled={loading || configLoading}
-          >
-            {loading ? 'Processing…' : 'Submit for Approval'}
-          </button>
-        )}
-
-        <button
-          className="btn btn-primary"
-          onClick={handleSave}
-          disabled={
-            loading ||
-            configLoading ||
-            jobsLoading ||
-            !selectedJobId ||
-            !isValid
-          }
-        >
-          {loading ? 'Saving…' : 'Save ATS Configuration'}
+        <button className="btn btn-outline" onClick={() => navigate('/jobs')}>Back to Jobs</button>
+        <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
+          {saving ? 'Saving…' : 'Save ATS Configuration'}
         </button>
       </div>
+      {!selectedJobId && !jobsLoading && <div className="alert alert-amber mt-16">Create a job first. <Link to="/jobs/new" className="underline font-semibold">Create job</Link></div>}
     </div>
   );
 }

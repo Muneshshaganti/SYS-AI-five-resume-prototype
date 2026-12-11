@@ -27,10 +27,7 @@ class Job(Base):
     )
 
     role_code: Mapped[str | None] = mapped_column(
-        String(100),
-        unique=True,
-        nullable=True,
-        index=True
+        String(100), unique=True, nullable=True, index=True
     )
 
     title: Mapped[str] = mapped_column(String(150), nullable=False)
@@ -73,7 +70,6 @@ class Job(Base):
     )
 
     # Structured JD requirements
-
     preferred_skills: Mapped[list | None] = mapped_column(
         JSON, nullable=True
     )
@@ -88,6 +84,11 @@ class Job(Base):
 
     work_mode: Mapped[str | None] = mapped_column(
         String(30), nullable=True
+    )
+
+    # ATS configuration from origin/main
+    ats_config: Mapped[dict | None] = mapped_column(
+        JSON, nullable=True
     )
 
     status: Mapped[str] = mapped_column(

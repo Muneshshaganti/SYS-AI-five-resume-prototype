@@ -123,7 +123,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
         </div>
         <div style={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span>Enterprise Portal</span>
-          <button onClick={() => { localStorage.removeItem('access_token'); navigate('/login'); }} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontSize: '11px' }}>Sign Out</button>
+          <button onClick={() => void logout()} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontSize: '11px' }}>Sign Out</button>
         </div>
       </div>
 
