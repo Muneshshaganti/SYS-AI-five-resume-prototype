@@ -1,80 +1,125 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/api';
-
-type AnalyticsData = {
-  generated_from: string;
-  totals: Record<string, number>;
-  application_status: Record<string, number>;
-  processing_status: Record<string, number>;
-  ats_status: Record<string, number>;
-  assessment_status: Record<string, number>;
-  assessment_attempt_status: Record<string, number>;
-  assessment_review_status: Record<string, number>;
-  interview_status: Record<string, number>;
-  interview_scorecards: Record<string, number>;
-};
-
-const Metric = ({ label, value }: { label: string; value: number | undefined }) => (
-  <div className="card card-pad"><div className="val mono">{(value ?? 0).toLocaleString()}</div><div className="lbl">{label}</div></div>
-);
-
-const Distribution = ({ title, values }: { title: string; values: Record<string, number> }) => {
-  const entries = Object.entries(values || {}).sort((a, b) => b[1] - a[1]);
-  const max = Math.max(1, ...entries.map(([, count]) => count));
-  return <section className="card card-pad">
-    <div className="section-title">{title}</div>
-    {entries.length === 0 ? <p className="text-sm text-slate">No records yet.</p> : entries.map(([name, count]) => (
-      <div key={name} className="mb-12">
-        <div className="flex justify-between text-sm mb-6"><span>{name.replaceAll('_', ' ')}</span><b className="mono">{count.toLocaleString()}</b></div>
-        <div className="hbar-track"><div className="hbar-fill" style={{ width: (count / max * 100) + '%' }} /></div>
-      </div>
-    ))}
-  </section>;
-};
+import {
+  AnalyticsOverview,
+  countRows,
+  HorizontalBars,
+  JobPerformanceTable,
+  MetricCard,
+  ScoreDistribution,
+  StatusDonut,
+} from '../../components/analytics/OverviewCharts';
 
 export default function Analytics() {
-  const [data, setData] = useState<AnalyticsData | null>(null);
+  const [data, setData] = useState<AnalyticsOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    setLoading(true); setError('');
+    setLoading(true);
+    setError('');
     try {
       const response = await api.get('/platform/analytics/overview');
       setData(response.data);
     } catch (requestError: any) {
       setError(requestError?.response?.data?.detail || 'Analytics could not be loaded from PostgreSQL.');
-    } finally { setLoading(false); }
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
-  return <div className="w-full">
-    <div className="page-header"><div><h1>Recruitment Analytics</h1><div className="sub">Live aggregates calculated from persisted recruitment, ATS, assessment and interview records.</div></div><button className="btn btn-outline" onClick={() => void load()} disabled={loading}>Refresh</button></div>
-    {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
-    {loading ? <div className="card card-pad">Loading analytics…</div> : data && <>
-      <p className="text-xs text-slate mb-12">Source: {data.generated_from}. Figures are database counts, not forecasts or sample values.</p>
-      <div className="grid-3 mb-20">
-        <Metric label="Candidates" value={data.totals.candidates} />
-        <Metric label="Open jobs" value={data.totals.open_jobs} />
-        <Metric label="Applications" value={data.totals.applications} />
-        <Metric label="Latest ATS results" value={data.totals.latest_ats_results} />
-        <Metric label="Assessment invitations" value={data.totals.assessment_invitations} />
-        <Metric label="Assessment submissions" value={data.totals.assessment_submissions} />
-        <Metric label="Interviews" value={data.totals.interviews} />
-        <Metric label="Completed interviews" value={data.totals.completed_interviews} />
-        <Metric label="Scorecards submitted" value={data.totals.scorecards_submitted} />
+  return (
+    <div className="w-full">
+      <div className="page-header">
+        <div>
+          <h1>Recruitment Analytics</h1>
+          <div className="sub">Recruitment, ATS, assessment and interview performance from persisted records.</div>
+          <div className="text-xs text-slate mt-6">Source: PostgreSQL · No mock or forecast values.</div>
+        </div>
+        <button className="btn btn-outline" onClick={() => void load()} disabled={loading}>
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
       </div>
-      <div className="grid-2 mb-20">
-        <Distribution title="Application outcomes" values={data.application_status} />
-        <Distribution title="Resume processing" values={data.processing_status} />
-        <Distribution title="ATS screening outcomes" values={data.ats_status} />
-        <Distribution title="Assessment invitations" values={data.assessment_status} />
-        <Distribution title="Assessment attempts" values={data.assessment_attempt_status} />
-        <Distribution title="Assessment HR review" values={data.assessment_review_status} />
-        <Distribution title="Interview status" values={data.interview_status} />
-        <Distribution title="Interview scorecards" values={data.interview_scorecards} />
-      </div>
-    </>}
-  </div>;
+
+      {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
+      {loading && !data ? <div className="card card-pad">Loading analytics…</div> : null}
+
+      {data && (
+        <>
+          <div className="grid-3 mb-20">
+            <MetricCard label="Candidates" value={data.totals.candidates} accent="#3156A6" />
+            <MetricCard label="Total jobs" value={data.totals.jobs} accent="#3156A6" />
+            <MetricCard label="Open jobs" value={data.totals.open_jobs} accent="#159A83" />
+            <MetricCard label="Applications" value={data.totals.applications} accent="#3156A6" />
+            <MetricCard label="Latest ATS results" value={data.totals.latest_ats_results} accent="#7C66B5" />
+            <MetricCard
+              label="Average ATS score"
+              value={data.totals.average_ats_score == null ? '—' : data.totals.average_ats_score + '/100'}
+              helper="Only numeric, completed ATS scores"
+              accent="#159A83"
+            />
+            <MetricCard label="Assessment invitations" value={data.totals.assessment_invitations} accent="#D49A32" />
+            <MetricCard label="Assessment submissions" value={data.totals.assessment_submissions} accent="#D49A32" />
+            <MetricCard label="Interviews" value={data.totals.interviews} helper={data.totals.completed_interviews + ' completed'} accent="#7C66B5" />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <ScoreDistribution rows={countRows(data.ats_score_distribution)} />
+            <StatusDonut
+              title="Application outcomes"
+              subtitle="Distribution of current application statuses."
+              rows={countRows(data.application_status)}
+            />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars title="ATS screening outcomes" rows={countRows(data.ats_status)} color="#159A83" />
+            <HorizontalBars title="Resume processing status" rows={countRows(data.processing_status)} color="#D49A32" />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars title="Assessment invitations" rows={countRows(data.assessment_status)} color="#3156A6" />
+            <HorizontalBars title="Assessment attempts" rows={countRows(data.assessment_attempt_status)} color="#7C66B5" />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars title="Assessment HR review" rows={countRows(data.assessment_review_status)} color="#D49A32" />
+            <HorizontalBars title="Interview status" rows={countRows(data.interview_status)} color="#3156A6" />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars title="Interview scorecards" rows={countRows(data.interview_scorecards)} color="#159A83" />
+            <HorizontalBars
+              title="Candidates by location"
+              subtitle="Candidate profile location, not inferred from IP or resume."
+              rows={data.candidate_locations || []}
+              color="#3156A6"
+              emptyLabel="No candidate location data has been recorded."
+            />
+          </div>
+
+          <div className="grid-2 mb-16">
+            <HorizontalBars
+              title="Applicant-reported experience"
+              subtitle="Self-reported application form values grouped into broad bands; not verified employment history."
+              rows={countRows(data.candidate_experience)}
+              color="#7C66B5"
+              emptyLabel="No usable applicant-reported experience values are available."
+            />
+            <HorizontalBars
+              title="Most matched skills"
+              subtitle="Counts are based on skills present in the latest ATS matched-skill results."
+              rows={data.top_matched_skills || []}
+              color="#159A83"
+              emptyLabel="No matched-skill data is available yet."
+            />
+          </div>
+
+          <JobPerformanceTable jobs={data.top_jobs || []} />
+        </>
+      )}
+    </div>
+  );
 }
