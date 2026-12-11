@@ -717,6 +717,126 @@ export default function ATSConfig() {
         </section>
       )}
 
+
+      {!jobsLoading && !loadingConfig && selectedJob && jdRole && (
+        <section className="card card-pad ats-jd-approval mb-16" aria-labelledby="ats-jd-approval-title">
+          <div className="ats-jd-approval__header">
+            <div>
+              <div className="ats-readiness__eyebrow">Job description workflow</div>
+              <h2 id="ats-jd-approval-title">JD approval</h2>
+              <p>Create, review and approve the job description used by ATS screening. Approval stays on this page and is separate from saving the ATS weights.</p>
+            </div>
+            <span className={
+              jdDraft ? 'ats-status-pill is-pending'
+                : approvedJD && !jdRoleMismatch && jdRequirementGaps.length === 0 ? 'ats-status-pill is-ready'
+                  : 'ats-status-pill is-blocked'
+            }>
+              {jdDraft ? 'Draft · Review required'
+                : approvedJD && !jdRoleMismatch && jdRequirementGaps.length === 0 ? 'JD Approved · v' + approvedJD.version_number
+                  : approvedJD ? 'Approved JD needs alignment'
+                    : jdLoading ? 'Checking approval' : 'Approval required'}
+            </span>
+          </div>
+
+          {jdLoading && (
+            <div className="ats-jd-approval__notice" role="status">
+              Checking the latest approved JD for {selectedJdLabel || jdRole}…
+            </div>
+          )}
+
+          {jdLoadError && !jdLoading && !jdDraft && (
+            <div className="ats-jd-approval__notice is-warning" role="status">
+              <strong>{jdNotFound ? 'No approved JD exists for this role.' : 'The approved JD could not be loaded.'}</strong>
+              <p>{jdLoadError}</p>
+            </div>
+          )}
+
+          {jdRoleMismatch && (
+            <div className="ats-jd-approval__notice is-warning" role="alert">
+              <strong>Correct the JD role before creating or approving a version.</strong>
+              <p>The selected job and JD template do not match. Use the recommended role in Configuration readiness above.</p>
+            </div>
+          )}
+
+          {!jdDraft && !approvedJD && jdNotFound && (
+            <div className="ats-jd-approval__actions">
+              <div>
+                <strong>Step 1 — Create a job-specific JD draft</strong>
+                <p>The draft uses the selected job description and current screening criteria. Review and edit it before approval.</p>
+                {!selectedJob.description?.trim() && <p className="is-warning-text">Add the complete job description in Manage Jobs first.</p>}
+              </div>
+              <button className="btn btn-outline" type="button"
+                onClick={() => void createJdDraftFromJob()}
+                disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
+                {jdDraftCreating ? 'Creating draft…' : 'Create JD draft'}
+              </button>
+              <div className="ats-jd-approval__approve-placeholder">
+                <button className="btn btn-primary" type="button" disabled>Approve JD</button>
+                <span>Available after a draft has been created and reviewed.</span>
+              </div>
+            </div>
+          )}
+
+          {approvedJD && !jdDraft && (
+            <div className="ats-jd-approval__approved">
+              <div>
+                <strong>Approved reference: {selectedJdLabel || jdRole} · Version {approvedJD.version_number}</strong>
+                <p>
+                  {jdRoleMismatch
+                    ? 'This approved JD belongs to a different role or seniority. It cannot be used for this job.'
+                    : jdRequirementGaps.length
+                      ? jdRequirementGaps.length + ' active requirement(s) still need alignment with this approved JD.'
+                      : configured
+                        ? 'This job has an HR-approved ATS configuration pinned to its saved JD version.'
+                        : 'The JD is approved. Review the six scoring criteria and save the ATS configuration to enable screening.'}
+                </p>
+              </div>
+              {(jdRequirementGaps.length > 0 || jdRoleMismatch || !configured) && (
+                <button className="btn btn-outline" type="button"
+                  onClick={() => void createJdDraftFromJob()}
+                  disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
+                  {jdDraftCreating ? 'Creating draft…' : 'Create new JD version'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {jdDraft && (
+            <div className="ats-jd-draft">
+              <div className="ats-jd-draft__header">
+                <div>
+                  <b>Draft JD v{jdDraft.version_number}</b>
+                  <p>Step 2 — Review and edit this content. It is still a draft and cannot be used for screening until HR approves it.</p>
+                </div>
+                <span className="ats-status-pill is-pending">Draft · Not approved</span>
+              </div>
+              <label htmlFor="jd-draft-content">Job description for HR review</label>
+              <textarea id="jd-draft-content" rows={14} value={jdDraft.content}
+                onChange={(event) => setJdDraft((current) => current ? { ...current, content: event.target.value } : current)}
+                disabled={jdDraftApproving} />
+              <div className="ats-jd-approval__actions ats-jd-approval__actions--bottom">
+                <div>
+                  <strong>Step 3 — Approve this reviewed version</strong>
+                  <p>Clicking Approve JD first saves your edits and then approves this exact version. Older approved JD versions are not overwritten.</p>
+                </div>
+                <button className="btn btn-primary" type="button"
+                  onClick={() => void approveJdDraft()}
+                  disabled={jdDraftApproving || jdDraft.content.trim().length < 20}>
+                  {jdDraftApproving ? 'Saving and approving…' : 'Approve JD'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {approvedJD && (
+            <details className="ats-jd-approval__preview">
+              <summary>Preview approved JD v{approvedJD.version_number}</summary>
+              <pre>{approvedJD.content}</pre>
+            </details>
+          )}
+        </section>
+      )}
+
       {jobsLoading || loadingConfig ? (
         <div className="card card-pad mb-16" role="status">Loading saved ATS configuration and job details…</div>
       ) : null}
@@ -917,67 +1037,7 @@ export default function ATSConfig() {
                 Choose a versioned JD template for the same role and seniority. The job description, JD version and scoring criteria must describe the same opening.
               </div>
               {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
-              {jdLoadError && <div className="alert alert-amber mt-8" role="alert">{jdLoadError}</div>}
-              {jdNotFound && selectedJob && (
-                <div className="alert alert-amber mt-8" role="status">
-                  <b>No approved JD exists for this role yet.</b>
-                  <p className="text-xs mt-6">Create a draft from this job's saved description and criteria. You can edit the draft, then explicitly approve it.</p>
-                  {!selectedJob.description?.trim() && (
-                    <p className="text-xs mt-6">This job has no description. Add the full JD in Manage Jobs before creating a version.</p>
-                  )}
-                  <button className="btn btn-outline btn-sm mt-8" type="button"
-                    onClick={() => void createJdDraftFromJob()}
-                    disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
-                    {jdDraftCreating ? 'Creating draft…' : 'Create job-specific JD draft'}
-                  </button>
-                  {jdRoleMismatch && suggestedJdRole && (
-                    <p className="text-xs mt-6">First switch to the recommended role: {suggestedJdLabel}.</p>
-                  )}
-                </div>
-              )}
-              {approvedJD && (jdRequirementGaps.length > 0 || configured === false) && !jdDraft && selectedJob && (
-                <div className="ats-jd-action">
-                  <div>
-                    <b>Create a job-specific JD version</b>
-                    <p>Use this job's saved description and current structured criteria to prepare a new draft. This does not replace an already approved version. HR must review and approve the new version.</p>
-                  </div>
-                  <button className="btn btn-outline btn-sm" type="button"
-                    onClick={() => void createJdDraftFromJob()}
-                    disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
-                    {jdDraftCreating ? 'Creating draft…' : 'Create job-specific JD draft'}
-                  </button>
-                </div>
-              )}
-              {jdDraft && (
-                <div className="ats-jd-draft">
-                  <div className="ats-jd-draft__header">
-                    <div>
-                      <b>Draft JD v{jdDraft.version_number}</b>
-                      <p>Review and edit the generated text. It is not approved and cannot be used for screening yet.</p>
-                    </div>
-                    <span className="ats-status-pill is-pending">Draft · Not approved</span>
-                  </div>
-                  <label htmlFor="jd-draft-content">JD content for HR review</label>
-                  <textarea id="jd-draft-content" rows={14} value={jdDraft.content}
-                    onChange={(event) => setJdDraft((current) => current ? { ...current, content: event.target.value } : current)}
-                    disabled={jdDraftApproving} />
-                  <p className="text-xs text-slate mt-6">
-                    Approval saves your edits to this draft and then approves this exact version. Existing job configurations remain pinned to their saved JD version.
-                  </p>
-                  <button className="btn btn-primary btn-sm mt-8" type="button"
-                    onClick={() => void approveJdDraft()} disabled={jdDraftApproving || jdDraft.content.trim().length < 20}>
-                    {jdDraftApproving ? 'Saving and approving…' : 'Save edits and approve JD'}
-                  </button>
-                </div>
-              )}
-              {approvedJD && (
-                <details className="mt-8">
-                  <summary className="cursor-pointer text-sm font-semibold">
-                    Preview approved JD v{approvedJD.version_number} — {JD_ROLES.find(([value]) => value === jdRole)?.[1] || jdRole}
-                  </summary>
-                  <pre className="text-xs mt-8" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 280, overflowY: 'auto' }}>{approvedJD.content}</pre>
-                </details>
-              )}
+
             </div>
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
