@@ -129,7 +129,12 @@ export function ScoreDistribution({
   rows: CountItem[];
   title?: string;
 }) {
-  const total = rows.reduce((sum, item) => sum + item.count, 0);
+  const chartRows = [...rows].sort((a, b) => {
+    const startA = Number(a.label.match(/\\d+/)?.[0] || 0);
+    const startB = Number(b.label.match(/\\d+/)?.[0] || 0);
+    return startA - startB;
+  });
+  const total = chartRows.reduce((sum, item) => sum + item.count, 0);
   return (
     <section className="card card-pad">
       <div className="section-title">{title}</div>
@@ -139,7 +144,7 @@ export function ScoreDistribution({
       ) : (
         <>
           <ResponsiveContainer width="100%" height={236}>
-            <BarChart data={rows} margin={{ top: 18, right: 12, bottom: 4, left: -18 }}>
+            <BarChart data={chartRows} margin={{ top: 18, right: 12, bottom: 4, left: -18 }}>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E8EDF4" />
               <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#3C485B' }} />
               <YAxis allowDecimals={false} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#718096' }} />
