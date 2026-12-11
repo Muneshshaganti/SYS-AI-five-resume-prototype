@@ -85,8 +85,12 @@ def detect_role(key):
         return "ai_tester_intern"
     if "manual" in name and "automation" in name:
         return "manual_automation_testing_intern"
-    if name.startswith("java resumes/") or any(k in name for k in ("java developer", "java backend", "java engineer")):
-        return "java_developer_intern"
+    if "java" in name or "java backend" in name or "java engineer" in name:
+        # Preserve the historical Java_resumes/ prefix as the internship JD
+        # contract. New generic Java Developer filenames map to the general JD.
+        if "intern" in name or name.startswith("java resumes/"):
+            return "java_developer_intern"
+        return "java_developer"
     if "ui ux" in name or "ui/ux" in name:
         return "ui_ux_designer_intern"
     raise ValueError("Cannot identify JD role from S3 prefix or filename. Use a role-specific prefix or filename; refusing to guess.")
@@ -169,6 +173,7 @@ def to_dynamodb_compatible(value):
 def get_results_table(role):
     """Use the configured existing role table; Lambda never creates DynamoDB resources."""
     role_to_table = {
+        "java_developer": "sys-ai-java-results",
         "java_developer_intern": "sys-ai-java-results",
         "devops_engineer_intern": "sys-ai-devops-results",
         "ai_tester_intern": "sys-ai-ai-tester-results",

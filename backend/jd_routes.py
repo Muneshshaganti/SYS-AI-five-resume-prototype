@@ -32,6 +32,7 @@ def get_jd_table() -> Any:
 SUPPORTED_ROLES = {
     "devops_engineer_intern",
     "manual_automation_testing_intern",
+    "java_developer",
     "java_developer_intern",
     "ui_ux_designer_intern",
     "ai_tester_intern",

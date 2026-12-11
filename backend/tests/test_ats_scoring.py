@@ -27,6 +27,7 @@ from app.services.ats_scoring import (
     calculate_ats_score,
     configuration_fingerprint,
     validate_criteria_against_jd,
+    validate_weighted_criteria_defined,
 )
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -312,6 +313,35 @@ class DeterministicATSScoringTests(unittest.TestCase):
         validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience")
         with self.assertRaisesRegex(ValueError, "not present"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
+
+    def test_every_positive_weight_must_have_an_active_requirement(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer",
+            required_skills=[SkillRequirement(name="Python")],
+        )
+        with self.assertRaisesRegex(ValueError, "Projects has 20% weight"):
+            validate_weighted_criteria_defined(criteria, ATSWeights())
+
+        skills_only = ATSWeights(
+            skills=100, experience=0, education=0, projects=0,
+            certifications=0, location=0,
+        )
+        validated = validate_weighted_criteria_defined(criteria, skills_only)
+        self.assertEqual(validated.required_skills[0].name, "Python")
+
+    def test_remote_role_must_not_allocate_positive_weight_to_location(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer",
+            required_skills=[SkillRequirement(name="Python")],
+            remote_allowed=True,
+        )
+        weights = ATSWeights(
+            skills=95, experience=0, education=0, projects=0,
+            certifications=0, location=5,
+        )
+        with self.assertRaisesRegex(ValueError, "remote roles"):
+            validate_weighted_criteria_defined(criteria, weights)
+
 
     def test_zero_weight_requirements_are_not_checked_against_approved_jd(self):
         criteria = ATSJobCriteria(

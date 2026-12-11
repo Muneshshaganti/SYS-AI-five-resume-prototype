@@ -9,7 +9,11 @@ from app.models.job import Job
 from app.models.recruitment import Application, ATSResult
 from app.models.user import User
 from app.schemas.ats import ATSConfigUpdate, ATSJobCriteria, ATSWeights, ATSThresholds
-from app.services.ats_scoring import configuration_fingerprint, is_hr_approved_config
+from app.services.ats_scoring import (
+    configuration_fingerprint,
+    is_hr_approved_config,
+    validate_weighted_criteria_defined,
+)
 
 
 router = APIRouter(prefix="/api/v1", tags=["ATS Scoring"])
@@ -86,6 +90,10 @@ def update_ats_config(
         jd = get_latest_approved_jd(effective_payload.criteria.jd_role)
         from app.services.ats_scoring import validate_criteria_against_jd
 
+        validate_weighted_criteria_defined(
+            effective_payload.criteria,
+            effective_payload.weights,
+        )
         validate_criteria_against_jd(
             effective_payload.criteria,
             jd["content"],

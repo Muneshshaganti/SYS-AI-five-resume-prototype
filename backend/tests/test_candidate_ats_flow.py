@@ -90,7 +90,10 @@ class CandidateATSFlowTests(unittest.TestCase):
     def approved_config(self):
         values = {
             "version": 1,
-            "weights": ATSWeights().model_dump(),
+            "weights": ATSWeights(
+                skills=100, experience=0, education=0, projects=0,
+                certifications=0, location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": ATSJobCriteria(
                 jd_role=self.JD_ROLE,
@@ -218,17 +221,23 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "jd_role": self.JD_ROLE,
                 "required_skills": [{"name": "Python", "aliases": ["Python3"], "importance": 2}],
                 "minimum_experience_years": None,
-                "minimum_education_level": None,
-                "relevant_education_fields": [],
-                "project_keywords": [],
-                "required_certifications": [],
+                "minimum_education_level": "B.Tech",
+                "relevant_education_fields": ["Computer Science"],
+                "project_keywords": ["RAG"],
+                "required_certifications": ["AWS Certified Developer"],
                 "location": None,
                 "allowed_locations": [],
                 "remote_allowed": False,
             },
         }
+        fresher_jd = (
+            self.JD_TEXT
+            + " Minimum qualification B.Tech. Relevant education field Computer Science."
+            + " Relevant project requirement RAG. Required certification AWS Certified Developer."
+        )
+        fresher_jd_hash = calculate_content_hash(fresher_jd)
         with patch("jd_routes.get_latest_approved_jd", return_value={
-            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH,
+            "role": self.JD_ROLE, "version_number": "1", "content": fresher_jd, "content_sha256": fresher_jd_hash,
         }):
             response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
         self.assertEqual(response.status_code, 200, response.text)
@@ -241,6 +250,38 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved["version"], 1)
         self.assertEqual(saved["jd_version_number"], 1)
         self.assertEqual(len(saved["fingerprint"]), 64)
+
+    def test_ats_configuration_rejects_positive_weights_without_requirements(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": 2,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE,
+            "version_number": "1",
+            "content": self.JD_TEXT + " 2+ years of Java experience.",
+            "content_sha256": calculate_content_hash(self.JD_TEXT + " 2+ years of Java experience."),
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Projects has 20% weight", response.json()["detail"])
 
     def test_ats_configuration_saves_when_zero_weight_categories_are_retained(self):
         job_id = self.add_job(ats_config=None)
@@ -306,7 +347,10 @@ class CandidateATSFlowTests(unittest.TestCase):
     def test_remote_ats_configuration_discards_location_requirements(self):
         job_id = self.add_job(ats_config=None)
         payload = {
-            "weights": ATSWeights().model_dump(),
+            "weights": ATSWeights(
+                skills=100, experience=0, education=0, projects=0,
+                certifications=0, location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": {
                 "jd_role": self.JD_ROLE,
