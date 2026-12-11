@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
+import './ATSConfig.css';
 
 const DEFAULT_WEIGHTS = {
   skills: 35,
@@ -659,6 +660,26 @@ export default function ATSConfig() {
               : PROFILE_PRESETS[recruitmentProfile].description}
           </div>
         </div>
+        {selectedJob && (
+          <div className="ats-job-summary" aria-label="Selected job details">
+            <div className="ats-job-summary__main">
+              <strong>{selectedJob.title}</strong>
+              <p>{selectedJob.description?.trim() ? 'Job description available' : 'Job description missing — add it in Manage Jobs to create a job-specific JD draft.'}</p>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Job status</span>
+              <strong>{selectedJob.status || 'Not set'}</strong>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Employment</span>
+              <strong>{selectedJob.employment_type?.replaceAll('_', ' ') || 'Not set'}</strong>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Department / location</span>
+              <strong>{[selectedJob.department, selectedJob.location].filter(Boolean).join(' · ') || 'Not set'}</strong>
+            </div>
+          </div>
+        )}
       </div>
 
       {selectedJob && (
@@ -757,7 +778,7 @@ export default function ATSConfig() {
                 <p>{unusedWeightCategories.map((item) => item.label + ' (' + item.weight + '%)').join(', ')} have positive weight but no requirement. Add real requirements or redistribute these percentages.</p>
               </div>
               <button className="btn btn-outline btn-sm" type="button" onClick={rebalanceUnusedWeights}
-                disabled={saving || loadingConfig || loadingConfig}>
+                disabled={saving || loadingConfig}>
                 Rebalance across configured categories
               </button>
             </div>
