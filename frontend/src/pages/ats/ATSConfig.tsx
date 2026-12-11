@@ -133,9 +133,6 @@ const phraseInJd = (text: string, phrase: string) => {
   const escaped = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return Boolean(escaped) && new RegExp('(^|[^A-Za-z0-9])' + escaped + '($|[^A-Za-z0-9])', 'i').test(text);
 };
-');
-  return Boolean(escaped) && new RegExp('(^|[^A-Za-z0-9])' + escaped + '($|[^A-Za-z0-9])', 'i').test(text);
-};
 
 const makeJdDraftContent = (job: JobOption, values: {
   requiredSkills: string;
