@@ -102,7 +102,7 @@ const JD_ROLES = [
 
 const normalizeRoleFamily = (value: string) => value
   .toLowerCase()
-  .replace(/\b(intern|internship|fresher|graduate|junior|senior|lead|architect)\b/g, ' ')
+  .replace(/\b(intern|internship|fresher|graduate|junior|senior|lead|architect|general)\b/g, ' ')
   .replace(/[^a-z0-9]+/g, ' ')
   .trim()
   .replace(/\s+/g, ' ');
@@ -130,14 +130,8 @@ const suggestJdRole = (job?: JobOption): string => {
 };
 
 const phraseInJd = (text: string, phrase: string) => {
-  const escaped = phrase.trim().replace(/[.*+?^\u0024{}()|[\]\\]/g, '\\const roleLevel = (value: string) => {
-  const normalized = value.toLowerCase();
-  if (/\b(intern|internship)\b/.test(normalized)) return 'internship';
-  if (/\b(fresher|graduate|entry level)\b/.test(normalized)) return 'fresher';
-  if (/\bjunior\b/.test(normalized)) return 'junior';
-  if (/\bsenior\b/.test(normalized)) return 'senior';
-  if (/\b(lead|architect)\b/.test(normalized)) return 'lead';
-  return 'unspecified';
+  const escaped = phrase.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return Boolean(escaped) && new RegExp('(^|[^A-Za-z0-9])' + escaped + '($|[^A-Za-z0-9])', 'i').test(text);
 };
 ');
   return Boolean(escaped) && new RegExp('(^|[^A-Za-z0-9])' + escaped + '($|[^A-Za-z0-9])', 'i').test(text);
@@ -324,13 +318,13 @@ export default function ATSConfig() {
     () => Object.values(weights).reduce((total, value) => total + Number(value || 0), 0),
     [weights],
   );
-  const criterionCategories = [
-    { configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
-    { configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
-    { configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
-    { configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
-    { configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
-    { configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
+  const criterionCategories: Array<{ key: WeightKey; configured: boolean; weight: number; label: string }> = [
+    { key: 'skills', configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
+    { key: 'experience', configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
+    { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
+    { key: 'projects', configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
+    { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
+    { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
   const unusedWeightCategories = criterionCategories.filter((item) => !item.configured && item.weight > 0);
@@ -429,22 +423,16 @@ export default function ATSConfig() {
       toast.error('Add at least one requirement and assign it a positive weight before rebalancing.');
       return;
     }
-    const next = Object.fromEntries((Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0])) as Record<WeightKey, number>;
+    const next = Object.fromEntries(
+      (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0]),
+    ) as Record<WeightKey, number>;
     const allocations = active.map((item, index) => {
       const exact = item.weight / sourceTotal * 100;
       const whole = Math.floor(exact);
-      next[item.label === 'Technical Skills' ? 'skills'
-        : item.label === 'Relevant Experience' ? 'experience'
-          : item.label === 'Education' ? 'education'
-            : item.label === 'Projects' ? 'projects'
-              : item.label === 'Certifications' ? 'certifications' : 'location'] = whole;
-      return { key: item.label === 'Technical Skills' ? 'skills'
-        : item.label === 'Relevant Experience' ? 'experience'
-          : item.label === 'Education' ? 'education'
-            : item.label === 'Projects' ? 'projects'
-              : item.label === 'Certifications' ? 'certifications' : 'location' as WeightKey, remainder: exact - whole, index };
+      next[item.key] = whole;
+      return { key: item.key, remainder: exact - whole, index };
     });
-    let remaining = 100 - Object.values(next).reduce((sum, amount) => sum + amount, 0);
+    const remaining = 100 - Object.values(next).reduce((sum, amount) => sum + amount, 0);
     allocations.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
     for (let index = 0; index < remaining; index += 1) {
       next[allocations[index % allocations.length].key] += 1;
