@@ -89,7 +89,7 @@
 }
 .ats-readiness__table {
   width: 100%;
-  min-width: 740px;
+  min-width: 900px;
   border-collapse: collapse;
   background: #fff;
   font-size: 11px;
@@ -170,7 +170,7 @@
 .ats-readiness__success { color: #176545; }
 .ats-job-summary {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(120px, 1fr));
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(100px, 1fr));
   gap: 12px;
   margin-top: 14px;
   padding: 13px 14px;
