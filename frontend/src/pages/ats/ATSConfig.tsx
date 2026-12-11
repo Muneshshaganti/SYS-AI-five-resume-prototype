@@ -273,7 +273,7 @@ export default function ATSConfig() {
       })
       .finally(() => { if (active) setLoadingConfig(false); });
     return () => { active = false; };
-  }, [selectedJobId, selectedJob?.title, selectedJob?.employment_type]);
+  }, [selectedJobId, selectedJob]);
 
   useEffect(() => {
     if (!jdRole) {
