@@ -41,7 +41,7 @@ const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDE
 
 function scoreLabel(result: ATSResult | null | undefined, processingStatus: string) {
   if (result?.screening_status === 'MANUAL_REVIEW') return 'Manual Review';
-  if (result?.total_score !== null && result?.total_score !== undefined) return result.total_score.toFixed(1) + '/100';
+  if (result && result.total_score != null) return result.total_score.toFixed(1) + '/100';
   if (processingStatus === 'FAILED') return 'Failed';
   if (processingStatus === 'PROCESSING') return 'Processing';
   if (processingStatus === 'PENDING_EVIDENCE') return 'Pending Evidence';
@@ -55,11 +55,11 @@ function screeningHint(result: ATSResult | null | undefined, processingStatus: s
   if (status === 'BELOW_THRESHOLD') return 'Below the configured minimum score. This is not an automatic rejection; HR makes the decision.';
   if (status === 'PENDING_EVIDENCE') return result?.explanation || 'The required evidence coverage was not reached, so no score was published.';
   if (status === 'MANUAL_REVIEW') {
-    const reasons = Object.values(result.breakdown || {})
+    const reasons = Object.values(result?.breakdown || {})
       .filter((item) => ['INVALID_EVIDENCE', 'MANUAL_REVIEW'].includes((item.evidence_status || '').toUpperCase()))
       .map((item) => item.explanation)
       .filter(Boolean);
-    return reasons.length ? reasons.join(' ') : (result.explanation || 'Evidence needs manual verification before a score can be published.');
+    return reasons.length ? reasons.join(' ') : (result?.explanation || 'Evidence needs manual verification before a score can be published.');
   }
   if (processingStatus === 'PROCESSING') return 'Resume extraction and ATS evaluation are running.';
   if (processingStatus === 'FAILED') return 'Screening failed. Open candidate details and check the Processing History for the failure stage.';
