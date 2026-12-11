@@ -347,7 +347,10 @@ class CandidateATSFlowTests(unittest.TestCase):
     def test_remote_ats_configuration_discards_location_requirements(self):
         job_id = self.add_job(ats_config=None)
         payload = {
-            "weights": ATSWeights().model_dump(),
+            "weights": ATSWeights(
+                skills=100, experience=0, education=0, projects=0,
+                certifications=0, location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": {
                 "jd_role": self.JD_ROLE,
