@@ -31,7 +31,6 @@ def _latest_ats_subquery(db: Session):
     return db.query(ATSResult).join(latest, ATSResult.id == latest.c.latest_id).subquery()
 
 
-@router.get("/analytics/overview")
 def _experience_band(value: str | None) -> str | None:
     """Bucket candidate-reported experience without treating it as verified ATS evidence."""
     raw = (value or "").strip().casefold()
@@ -55,6 +54,7 @@ def _experience_band(value: str | None) -> str | None:
     return "8+ yrs"
 
 
+@router.get("/analytics/overview")
 def analytics_overview(
     db: Session = Depends(get_db),
     _actor: User = Depends(require_roles(*REPORT_ROLES)),
