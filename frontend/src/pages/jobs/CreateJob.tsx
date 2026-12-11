@@ -164,6 +164,9 @@ export default function CreateJob() {
             <div className="field">
               <label htmlFor="job-description">Job Description *</label>
               <textarea id="job-description" value={description} onChange={(event) => setDescription(event.target.value)} rows={7} required placeholder="Describe responsibilities, qualifications and expectations…" />
+              <div className="text-xs text-slate mt-6">
+                This text is saved as the job-posting description. It does not create a versioned, HR-approved JD template. The current ATS flow uses a separate approved role template when screening resumes; select the matching role and level in ATS Configuration. This form currently accepts pasted text, not PDF/DOCX uploads.
+              </div>
             </div>
             <div className="field">
               <label htmlFor="required-skills">Required Skills</label>
