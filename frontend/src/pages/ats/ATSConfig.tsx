@@ -62,8 +62,21 @@ const inferRecruitmentProfile = (
   );
   return match?.[0] || 'custom';
 };
-type JobOption = { id: number | string; title: string; status?: string; employment_type?: string };
+type JobOption = {
+  id: number | string;
+  title: string;
+  status?: string;
+  employment_type?: string;
+  department?: string;
+  description?: string | null;
+  location?: string | null;
+  experience_min?: number | null;
+  experience_max?: number | null;
+  education?: string | null;
+  skills?: Array<{ name?: string } | string>;
+};
 type ApprovedJD = { role: string; version_number: string | number; content: string; approved_at?: string };
+type JDDraft = { role: string; version_number: string | number; content: string; status: 'draft' };
 
 const splitList = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
 const listValue = (value: unknown) => Array.isArray(value)
@@ -81,6 +94,7 @@ const parseSkills = (value: string) => value.split('\n').map((line) => line.trim
 const JD_ROLES = [
   ['devops_engineer_intern', 'DevOps Engineer Intern'],
   ['manual_automation_testing_intern', 'Manual & Automation Testing Intern'],
+  ['java_developer', 'Java Developer (General)'],
   ['java_developer_intern', 'Java Developer Intern'],
   ['ui_ux_designer_intern', 'UI/UX Designer Intern'],
   ['ai_tester_intern', 'AI Tester Intern'],
@@ -103,6 +117,66 @@ const roleLevel = (value: string) => {
   return 'unspecified';
 };
 
+const suggestJdRole = (job?: JobOption): string => {
+  const descriptor = [job?.title, job?.employment_type].filter(Boolean).join(' ').toLowerCase();
+  if (/\bjava\b/.test(descriptor)) {
+    return /\b(intern|internship)\b/.test(descriptor) ? 'java_developer_intern' : 'java_developer';
+  }
+  if (/\bdevops?\b/.test(descriptor)) return 'devops_engineer_intern';
+  if (/\b(ai tester|ai testing)\b/.test(descriptor)) return 'ai_tester_intern';
+  if (/\b(manual|automation)\b/.test(descriptor)) return 'manual_automation_testing_intern';
+  if (/\bui\s*\/?\s*ux\b/.test(descriptor)) return 'ui_ux_designer_intern';
+  return '';
+};
+
+const phraseInJd = (text: string, phrase: string) => {
+  const escaped = phrase.trim().replace(/[.*+?^\u0024{}()|[\]\\]/g, '\\const roleLevel = (value: string) => {
+  const normalized = value.toLowerCase();
+  if (/\b(intern|internship)\b/.test(normalized)) return 'internship';
+  if (/\b(fresher|graduate|entry level)\b/.test(normalized)) return 'fresher';
+  if (/\bjunior\b/.test(normalized)) return 'junior';
+  if (/\bsenior\b/.test(normalized)) return 'senior';
+  if (/\b(lead|architect)\b/.test(normalized)) return 'lead';
+  return 'unspecified';
+};
+');
+  return Boolean(escaped) && new RegExp('(^|[^A-Za-z0-9])' + escaped + '($|[^A-Za-z0-9])', 'i').test(text);
+};
+
+const makeJdDraftContent = (job: JobOption, values: {
+  requiredSkills: string;
+  minimumExperience: string;
+  minimumEducation: string;
+  educationFields: string;
+  projectKeywords: string;
+  requiredCertifications: string;
+  allowedLocations: string;
+  remoteAllowed: boolean;
+}) => {
+  const skillNames = parseSkills(values.requiredSkills).map((item) => item.name);
+  const lines = [
+    'Job title: ' + job.title,
+    job.department ? 'Department: ' + job.department : '',
+    job.employment_type ? 'Employment type: ' + job.employment_type : '',
+    job.location ? 'Job location: ' + job.location : '',
+    job.experience_min != null ? 'Experience range: ' + job.experience_min + (job.experience_max != null ? ' to ' + job.experience_max : '+') + ' years' : '',
+    job.education ? 'Education: ' + job.education : '',
+    '',
+    'Job description:',
+    (job.description || '').trim(),
+    '',
+    'HR-reviewed structured screening criteria:',
+    skillNames.length ? 'Required skills: ' + skillNames.join(', ') : '',
+    values.minimumExperience.trim() ? 'Minimum relevant experience: ' + values.minimumExperience.trim() + '+ years' : '',
+    values.minimumEducation.trim() ? 'Minimum qualification: ' + values.minimumEducation.trim() : '',
+    splitList(values.educationFields).length ? 'Relevant education fields: ' + splitList(values.educationFields).join(', ') : '',
+    splitList(values.projectKeywords).length ? 'Relevant project requirements: ' + splitList(values.projectKeywords).join(', ') : '',
+    splitList(values.requiredCertifications).length ? 'Required certifications: ' + splitList(values.requiredCertifications).join(', ') : '',
+    values.remoteAllowed ? 'Work arrangement: Remote.' : (splitList(values.allowedLocations).length ? 'Allowed work locations: ' + splitList(values.allowedLocations).join(', ') : ''),
+  ].filter((line) => line !== '');
+  return lines.join('\n');
+};
+
 export default function ATSConfig() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -118,6 +192,10 @@ export default function ATSConfig() {
   const [approvedJD, setApprovedJD] = useState<ApprovedJD | null>(null);
   const [jdLoading, setJdLoading] = useState(false);
   const [jdLoadError, setJdLoadError] = useState('');
+  const [jdNotFound, setJdNotFound] = useState(false);
+  const [jdDraft, setJdDraft] = useState<JDDraft | null>(null);
+  const [jdDraftCreating, setJdDraftCreating] = useState(false);
+  const [jdDraftApproving, setJdDraftApproving] = useState(false);
   const [saveError, setSaveError] = useState('');
 
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
@@ -180,7 +258,8 @@ export default function ATSConfig() {
         if (!active) return;
         const config = response.data || {};
         setConfigured(Boolean(config.configured));
-        setJdRole(config.criteria?.jd_role || '');
+        setJdRole(config.criteria?.jd_role || suggestJdRole(selectedJob));
+        setJdDraft(null);
         const loadedWeights = { ...DEFAULT_WEIGHTS, ...(config.weights || {}) } as Record<WeightKey, number>;
         setWeights(loadedWeights);
         setRecruitmentProfile(inferRecruitmentProfile(config.recruitment_profile, loadedWeights));
@@ -203,18 +282,20 @@ export default function ATSConfig() {
       })
       .finally(() => { if (active) setLoadingConfig(false); });
     return () => { active = false; };
-  }, [selectedJobId]);
+  }, [selectedJobId, selectedJob?.title, selectedJob?.employment_type]);
 
   useEffect(() => {
     if (!jdRole) {
       setApprovedJD(null);
       setJdLoadError('');
+      setJdNotFound(false);
       setJdLoading(false);
       return;
     }
     let active = true;
     setJdLoading(true);
     setApprovedJD(null);
+    setJdNotFound(false);
     setJdLoadError('');
     api.get('/jds/' + encodeURIComponent(jdRole) + '/latest-approved')
       .then((response) => {
@@ -231,6 +312,7 @@ export default function ATSConfig() {
         console.error('Failed to load approved JD preview', error);
         if (active) {
           setApprovedJD(null);
+          setJdNotFound(error?.response?.status === 404);
           setJdLoadError(error?.response?.data?.detail || 'The latest approved JD could not be loaded. Check HR Admin access and the JD service.');
         }
       })
@@ -253,6 +335,37 @@ export default function ATSConfig() {
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
   const unusedWeightCategories = criterionCategories.filter((item) => !item.configured && item.weight > 0);
   const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
+  const jdRequirementGaps = (() => {
+    if (!approvedJD?.content) return [] as string[];
+    const gaps: string[] = [];
+    if (weights.skills > 0) {
+      parseSkills(requiredSkills).forEach((item) => {
+        if (!phraseInJd(approvedJD.content, item.name)) gaps.push('Skill: ' + item.name);
+      });
+    }
+    if (weights.experience > 0 && minimumExperience.trim()) {
+      const number = Number(minimumExperience);
+      const pattern = new RegExp('(^|[^0-9])' + number + '\\s*\\+?\\s*(years?|yrs?)(?=$|[^A-Za-z])', 'i');
+      if (!pattern.test(approvedJD.content)) gaps.push('Experience: ' + minimumExperience + ' years');
+    }
+    if (weights.education > 0) {
+      if (minimumEducation.trim() && !phraseInJd(approvedJD.content, minimumEducation.trim())) gaps.push('Qualification: ' + minimumEducation.trim());
+      splitList(educationFields).forEach((item) => {
+        if (!phraseInJd(approvedJD.content, item)) gaps.push('Education field: ' + item);
+      });
+    }
+    if (weights.projects > 0) splitList(projectKeywords).forEach((item) => {
+      if (!phraseInJd(approvedJD.content, item)) gaps.push('Project: ' + item);
+    });
+    if (weights.certifications > 0) splitList(requiredCertifications).forEach((item) => {
+      if (!phraseInJd(approvedJD.content, item)) gaps.push('Certification: ' + item);
+    });
+    if (weights.location > 0 && !remoteAllowed) splitList(allowedLocations).forEach((item) => {
+      if (!phraseInJd(approvedJD.content, item)) gaps.push('Location: ' + item);
+    });
+    if (remoteAllowed && weights.location > 0) gaps.push('Remote roles must use 0% Location weight.');
+    return gaps;
+  })();
   const minimumExperienceValid = minimumExperience.trim() === ''
     || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
   const validationErrors = (() => {
@@ -274,6 +387,12 @@ export default function ATSConfig() {
     if (minimumCoverage < 0 || minimumCoverage > 100) errors.push('Minimum evidence coverage must be between 0 and 100.');
     if (!hasWeightedCriterion) errors.push('Configure at least one requirement with a positive scoring weight.');
     if (!criterionCategories.some((item) => item.configured)) errors.push('Add at least one job-specific requirement.');
+    if (unusedWeightCategories.length) {
+      errors.push('Every positive weight must have an active requirement. Add requirements for ' + unusedWeightCategories.map((item) => item.label).join(', ') + ', or rebalance the weights across configured categories.');
+    }
+    if (jdRequirementGaps.length) {
+      errors.push('The approved JD does not contain these active scoring requirements: ' + jdRequirementGaps.join('; ') + '. Update the approved JD or remove these requirements before saving.');
+    }
     if (!parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)) {
       errors.push('Each skill importance must be a whole number from 1 to 5.');
     }
@@ -301,6 +420,90 @@ export default function ATSConfig() {
     setMinimumScore(60);
     setStrongMatchScore(80);
     setMinimumCoverage(80);
+  };
+
+  const rebalanceUnusedWeights = () => {
+    const active = criterionCategories.filter((item) => item.configured);
+    const sourceTotal = active.reduce((sum, item) => sum + item.weight, 0);
+    if (!active.length || sourceTotal <= 0) {
+      toast.error('Add at least one requirement and assign it a positive weight before rebalancing.');
+      return;
+    }
+    const next = Object.fromEntries((Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0])) as Record<WeightKey, number>;
+    const allocations = active.map((item, index) => {
+      const exact = item.weight / sourceTotal * 100;
+      const whole = Math.floor(exact);
+      next[item.label === 'Technical Skills' ? 'skills'
+        : item.label === 'Relevant Experience' ? 'experience'
+          : item.label === 'Education' ? 'education'
+            : item.label === 'Projects' ? 'projects'
+              : item.label === 'Certifications' ? 'certifications' : 'location'] = whole;
+      return { key: item.label === 'Technical Skills' ? 'skills'
+        : item.label === 'Relevant Experience' ? 'experience'
+          : item.label === 'Education' ? 'education'
+            : item.label === 'Projects' ? 'projects'
+              : item.label === 'Certifications' ? 'certifications' : 'location' as WeightKey, remainder: exact - whole, index };
+    });
+    let remaining = 100 - Object.values(next).reduce((sum, amount) => sum + amount, 0);
+    allocations.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+    for (let index = 0; index < remaining; index += 1) {
+      next[allocations[index % allocations.length].key] += 1;
+    }
+    setWeights(next);
+    setRecruitmentProfile('custom');
+    toast.success('Unused weight redistributed across configured categories.');
+  };
+
+  const createJdDraftFromJob = async () => {
+    if (!selectedJob || !jdRole) return;
+    if (!selectedJob.description?.trim()) {
+      toast.error('Add the full job description in Create Job before creating a JD draft.');
+      return;
+    }
+    const content = makeJdDraftContent(selectedJob, {
+      requiredSkills,
+      minimumExperience,
+      minimumEducation,
+      educationFields,
+      projectKeywords,
+      requiredCertifications,
+      allowedLocations,
+      remoteAllowed,
+    });
+    setJdDraftCreating(true);
+    try {
+      const response = await api.post('/jds/', { role: jdRole, content });
+      const draft = response.data?.jd;
+      if (!draft?.version_number) throw new Error('JD draft version was not returned by the API.');
+      setJdDraft({ role: jdRole, version_number: draft.version_number, content, status: 'draft' });
+      setJdNotFound(false);
+      setJdLoadError('');
+      toast.success('JD draft created. Review it before HR approval.');
+    } catch (error: any) {
+      const detail = error?.response?.data?.detail;
+      toast.error(typeof detail === 'string' ? detail : error.message || 'Could not create the JD draft.');
+    } finally {
+      setJdDraftCreating(false);
+    }
+  };
+
+  const approveJdDraft = async () => {
+    if (!jdDraft || !jdRole) return;
+    setJdDraftApproving(true);
+    try {
+      await api.post('/jds/' + encodeURIComponent(jdRole) + '/' + encodeURIComponent(String(jdDraft.version_number)) + '/approve');
+      const response = await api.get('/jds/' + encodeURIComponent(jdRole) + '/latest-approved');
+      setApprovedJD(response.data);
+      setJdDraft(null);
+      setJdNotFound(false);
+      setJdLoadError('');
+      toast.success('JD approved. Its version is now available for ATS configuration.');
+    } catch (error: any) {
+      const detail = error?.response?.data?.detail;
+      toast.error(typeof detail === 'string' ? detail : 'Could not approve the JD. Check HR Admin access.');
+    } finally {
+      setJdDraftApproving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -460,8 +663,22 @@ export default function ATSConfig() {
         </div>
       )}
       {unusedWeightCategories.length > 0 && (
-        <div className="alert alert-amber mb-16" role="status">
-          These categories have weight but no matching requirement, so their weight is excluded from the effective score: {unusedWeightCategories.map((item) => item.label).join(', ')}. Active category weights are normalized against applicable evidence.
+        <div className="alert alert-amber mb-16" role="alert">
+          <b>Some configured weight is not being used.</b>
+          <p className="text-sm mt-6">
+            {unusedWeightCategories.map((item) => item.label + ' (' + item.weight + '%)').join(', ')} currently have no active requirement. Saving is blocked so the score cannot silently redistribute these percentages.
+          </p>
+          <p className="text-xs mt-6">Enter real job requirements for these categories, or redistribute their weight across the categories already configured below.</p>
+          <button className="btn btn-outline btn-sm mt-8" type="button" onClick={rebalanceUnusedWeights} disabled={saving || loadingConfig}>
+            Rebalance unused weights across configured categories
+          </button>
+        </div>
+      )}
+      {jdRequirementGaps.length > 0 && approvedJD && (
+        <div className="alert alert-amber mb-16" role="alert">
+          <b>These active requirements are not present in approved JD v{approvedJD.version_number}:</b>
+          <ul className="list-disc pl-20 mt-6">{jdRequirementGaps.map((item) => <li key={item}>{item}</li>)}</ul>
+          <p className="text-xs mt-6">Edit the job/JD, create a reviewed JD draft, or remove the unmatched requirement. The backend will reject a configuration that does not match its approved JD.</p>
         </div>
       )}
       <div className="grid-2">
@@ -545,13 +762,35 @@ export default function ATSConfig() {
             </p>
             <div className="field">
               <label htmlFor="approved-jd-role">Approved JD template (role and level) *</label>
-              <select id="approved-jd-role" value={jdRole} onChange={(event) => setJdRole(event.target.value)}>
+              <select id="approved-jd-role" value={jdRole} onChange={(event) => { setJdRole(event.target.value); setJdDraft(null); }}>
                 <option value="">Select an approved JD role</option>
                 {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
               <div className="text-xs text-slate">Select the approved, versioned reference document for the same role and seniority. This is separate from the job-posting description entered in Create Job; resume screening is pinned to this approved JD version.</div>
               {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
               {jdLoadError && <div className="alert alert-amber mt-8" role="alert">{jdLoadError}</div>}
+              {jdNotFound && selectedJob && (
+                <div className="alert alert-amber mt-8" role="status">
+                  <b>No approved JD exists for this role yet.</b>
+                  <p className="text-xs mt-6">Create a draft from this job's saved description and the structured criteria below. Review the generated draft and explicitly approve it before using it for screening.</p>
+                  {!selectedJob.description?.trim() && <p className="text-xs mt-6">The job has no description. Add one in Create Job first.</p>}
+                  <button className="btn btn-outline btn-sm mt-8" type="button" onClick={() => void createJdDraftFromJob()} disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole}>
+                    {jdDraftCreating ? 'Creating JD draft…' : 'Create JD draft from this job'}
+                  </button>
+                </div>
+              )}
+              {jdDraft && (
+                <div className="alert alert-indigo mt-8">
+                  <b>Draft JD v{jdDraft.version_number} — HR approval required</b>
+                  <details className="mt-8">
+                    <summary className="cursor-pointer text-sm font-semibold">Review generated JD content</summary>
+                    <pre className="text-xs mt-8" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 320, overflowY: 'auto' }}>{jdDraft.content}</pre>
+                  </details>
+                  <button className="btn btn-primary btn-sm mt-8" type="button" onClick={() => void approveJdDraft()} disabled={jdDraftApproving}>
+                    {jdDraftApproving ? 'Approving JD…' : 'Approve reviewed JD'}
+                  </button>
+                </div>
+              )}
               {approvedJD && (
                 <details className="mt-8">
                   <summary className="cursor-pointer text-sm font-semibold">
@@ -580,11 +819,11 @@ export default function ATSConfig() {
             </div>
             <div className="field">
               <label htmlFor="project-keywords">Project requirements / keywords</label>
-              <textarea id="project-keywords" rows={2} value={projectKeywords} onChange={(event) => setProjectKeywords(event.target.value)} placeholder="RAG, multi-agent systems, resume screening" />
+              <textarea id="project-keywords" rows={2} value={projectKeywords} onChange={(event) => setProjectKeywords(event.target.value)} placeholder="Optional — enter actual JD project requirements" />
             </div>
             <div className="field">
               <label htmlFor="certification-requirements">Required certifications</label>
-              <input id="certification-requirements" value={requiredCertifications} onChange={(event) => setRequiredCertifications(event.target.value)} placeholder="AWS Certified Developer, AZ-900" />
+              <input id="certification-requirements" value={requiredCertifications} onChange={(event) => setRequiredCertifications(event.target.value)} placeholder="Optional — enter required certifications from the JD" />
             </div>
             <div className="field">
               <label htmlFor="allowed-locations">Allowed work locations</label>
