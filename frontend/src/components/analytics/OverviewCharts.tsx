@@ -76,7 +76,7 @@ export function MetricCard({
 }) {
   const shown = typeof value === 'number' ? value.toLocaleString('en-IN') : value ?? '—';
   return (
-    <article className="card card-pad analytics-metric" aria-label={label + ': ' + shown}>
+    <article className="card card-pad analytics-metric" aria-label={label + ': ' + shown} style={{ borderTop: '3px solid ' + accent, minHeight: 104 }}>
       <div className="val mono" style={{ fontSize: 25, lineHeight: 1.2 }}>{shown}</div>
       <div className="lbl" style={{ marginTop: 7 }}>{label}</div>
       {helper ? <div className="text-xs text-slate mt-6">{helper}</div> : null}
