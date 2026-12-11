@@ -913,6 +913,14 @@ export default function ATSConfig() {
                   {!selectedJob.description?.trim() && (
                     <p className="text-xs mt-6">This job has no description. Add the full JD in Manage Jobs before creating a version.</p>
                   )}
+                  <button className="btn btn-outline btn-sm mt-8" type="button"
+                    onClick={() => void createJdDraftFromJob()}
+                    disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
+                    {jdDraftCreating ? 'Creating draft…' : 'Create job-specific JD draft'}
+                  </button>
+                  {jdRoleMismatch && suggestedJdRole && (
+                    <p className="text-xs mt-6">First switch to the recommended role: {suggestedJdLabel}.</p>
+                  )}
                 </div>
               )}
               {approvedJD && (jdRequirementGaps.length > 0 || configured === false) && !jdDraft && selectedJob && (
