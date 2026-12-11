@@ -157,6 +157,51 @@ def validate_criteria_against_jd(
     return criteria
 
 
+def validate_weighted_criteria_defined(
+    criteria: ATSJobCriteria | dict[str, Any],
+    weights: ATSWeights | dict[str, Any],
+) -> ATSJobCriteria:
+    """Require a real requirement for every category with positive weight.
+
+    The six saved percentages must all be usable by the deterministic scorer.
+    Requirements can remain stored for zero-weight categories, but cannot be
+    silently ignored while their positive weight is normalized away.
+    """
+    criteria = ATSJobCriteria.model_validate(criteria)
+    weights = ATSWeights.model_validate(weights)
+    missing: list[str] = []
+
+    checks = (
+        ("skills", bool(criteria.required_skills), "at least one required skill"),
+        ("experience", criteria.minimum_experience_years is not None, "a minimum experience in years"),
+        (
+            "education",
+            bool(criteria.minimum_education_level or criteria.relevant_education_fields),
+            "a minimum qualification or relevant education field",
+        ),
+        ("projects", bool(criteria.project_keywords), "at least one project keyword"),
+        ("certifications", bool(criteria.required_certifications), "at least one required certification"),
+        (
+            "location",
+            not criteria.remote_allowed and bool(criteria.allowed_locations or criteria.location),
+            "at least one allowed work location (or set Location weight to 0 for remote roles)",
+        ),
+    )
+    for category, configured, requirement in checks:
+        weight = getattr(weights, category)
+        if weight > 0 and not configured:
+            label = category.replace("_", " ").title()
+            missing.append(f"{label} has {weight:g}% weight but is missing {requirement}.")
+
+    if missing:
+        raise ValueError(
+            "Every positive ATS weight must have an active requirement. "
+            + " ".join(missing)
+            + " Add the requirement to this job and its approved JD, or set that category's weight to 0 and redistribute the percentage."
+        )
+    return criteria
+
+
 def _quotes_contain(quotes: list[Any] | None, phrase: str) -> bool:
     return any(_phrase_in(item.text, phrase) for item in (quotes or []))
 
