@@ -406,6 +406,14 @@ export default function ATSConfig() {
       location: ['Location:'],
     };
     const gaps = jdRequirementGaps.filter((gap) => prefixes[item.key].some((prefix) => gap.startsWith(prefix)));
+    const configuredRequirements: Record<WeightKey, string> = {
+      skills: parseSkills(requiredSkills).map((skill) => skill.name + ' (importance ' + skill.importance + ')').join(', '),
+      experience: minimumExperience.trim() ? minimumExperience.trim() + ' years minimum' : '',
+      education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
+      projects: splitList(projectKeywords).join(', '),
+      certifications: splitList(requiredCertifications).join(', '),
+      location: remoteAllowed ? 'Remote — excluded from scoring' : splitList(allowedLocations).join(', '),
+    };
     let status = 'Ready';
     let detail = 'Configured requirement is present in the selected approved JD.';
     let tone = 'ready';
@@ -434,7 +442,7 @@ export default function ATSConfig() {
       detail = gaps.join('; ');
       tone = 'blocked';
     }
-    return { ...item, status, detail, tone };
+    return { ...item, status, detail, tone, requirementSummary: configuredRequirements[item.key] || (item.weight > 0 ? 'No requirement entered' : 'Not configured') };
   });
   const readinessIssueCount = validationErrors.length;
   const canAttemptSave = Boolean(selectedJobId) && !jobsLoading && !loadingConfig && !saving;
@@ -638,7 +646,7 @@ export default function ATSConfig() {
           <label htmlFor="ats-job-select">Job opening</label>
           <select id="ats-job-select" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)} disabled={jobsLoading || jobs.length === 0}>
             {jobs.length === 0 && <option value="">No jobs available</option>}
-            {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} {job.status ? '(' + job.status + ')' : ''}</option>)}
+            {jobs.map((job) => <option key={job.id} value={String(job.id)}>{job.title} · #{job.id}{job.status ? ' (' + job.status + ')' : ''}</option>)}
           </select>
         </div>
         <div className="field mt-16" style={{ marginBottom: 0 }}>
@@ -665,6 +673,10 @@ export default function ATSConfig() {
             <div className="ats-job-summary__main">
               <strong>{selectedJob.title}</strong>
               <p>{selectedJob.description?.trim() ? 'Job description available' : 'Job description missing — add it in Manage Jobs to create a job-specific JD draft.'}</p>
+            </div>
+            <div className="ats-job-summary__item">
+              <span>Job ID</span>
+              <strong>#{selectedJob.id}</strong>
             </div>
             <div className="ats-job-summary__item">
               <span>Job status</span>
@@ -752,9 +764,9 @@ export default function ATSConfig() {
                 <tr>
                   <th scope="col">Scoring category</th>
                   <th scope="col">Weight</th>
-                  <th scope="col">Requirement</th>
+                  <th scope="col">Configured requirements</th>
                   <th scope="col">JD validation</th>
-                  <th scope="col">What to do</th>
+                  <th scope="col">Status and next action</th>
                 </tr>
               </thead>
               <tbody>
@@ -762,7 +774,7 @@ export default function ATSConfig() {
                   <tr key={item.key}>
                     <td><strong>{item.label}</strong></td>
                     <td className="mono">{item.weight}%</td>
-                    <td>{item.configured ? 'Configured' : item.weight > 0 ? 'Missing' : 'Not required'}</td>
+                    <td>{item.requirementSummary}</td>
                     <td><span className={'ats-status-pill is-' + item.tone}>{item.status}</span></td>
                     <td>{item.detail}</td>
                   </tr>
