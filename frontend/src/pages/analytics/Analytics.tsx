@@ -34,6 +34,46 @@ export default function Analytics() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const exportCsv = () => {
+    if (!data) return;
+    const rows: unknown[][] = [['Section', 'Metric', 'Value']];
+    const appendCounts = (section: string, values?: Record<string, unknown>) => {
+      Object.entries(values || {}).forEach(([metric, count]) => rows.push([section, metric, count]));
+    };
+    appendCounts('Totals', data.totals as unknown as Record<string, unknown>);
+    appendCounts('Application status', data.application_status);
+    appendCounts('ATS screening status', data.ats_status);
+    appendCounts('Resume processing status', data.processing_status);
+    appendCounts('Assessment invitations', data.assessment_status);
+    appendCounts('Assessment attempts', data.assessment_attempt_status);
+    appendCounts('Assessment HR review', data.assessment_review_status);
+    appendCounts('Interview status', data.interview_status);
+    appendCounts('Interview scorecards', data.interview_scorecards);
+    appendCounts('ATS score distribution', data.ats_score_distribution);
+    (data.candidate_locations || []).forEach((item) => rows.push(['Candidate locations', item.label, item.count]));
+    Object.entries(data.candidate_experience || {}).forEach(([band, count]) => rows.push(['Applicant-reported experience', band, count]));
+    (data.top_matched_skills || []).forEach((item) => rows.push(['Matched skills', item.label, item.count]));
+    (data.top_jobs || []).forEach((job) => {
+      rows.push(['Job performance', String(job.title) + ' (#' + job.job_id + ')', JSON.stringify({
+        applications: job.applications,
+        ats_completed: job.ats_completed,
+        strong_matches: job.strong_matches,
+        status: job.status,
+      })]);
+    });
+
+    const csvCell = (value: unknown) => '"' + String(value ?? '').replaceAll('"', '""') + '"';
+    const csv = '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+    const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'sys-ai-recruitment-analytics-' + new Date().toISOString().slice(0, 10) + '.csv';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="w-full">
       <div className="page-header">
@@ -42,9 +82,14 @@ export default function Analytics() {
           <div className="sub">Recruitment, ATS, assessment and interview performance from persisted records.</div>
           <div className="text-xs text-slate mt-6">Source: PostgreSQL · No mock or forecast values.</div>
         </div>
-        <button className="btn btn-outline" type="button" onClick={() => void load()} disabled={loading}>
-          {loading ? 'Refreshing…' : 'Refresh'}
-        </button>
+        <div className="flex gap-8">
+          <button className="btn btn-outline" type="button" onClick={exportCsv} disabled={!data || loading}>
+            Export CSV
+          </button>
+          <button className="btn btn-outline" type="button" onClick={() => void load()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </div>
       </div>
 
       {error && data && (
