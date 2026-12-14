@@ -716,15 +716,15 @@ export default function ATSConfig() {
               <b className="text-sm">3. Scoring criteria</b>
               <p className="text-xs text-slate mt-6">Concrete requirements Python checks against cited resume evidence. The weights above determine each category’s contribution.</p>
             </div>
-            <p className="text-xs text-slate mt-12">
-              For a new configuration, required skills, minimum experience, education and location are prefilled from the job record. Project keywords and certifications are configured separately. Confirm that every criterion belongs to the approved JD before saving.
-            </p>
           </div>
+          <p className="text-xs text-slate mt-12">
+            For a new configuration, required skills, minimum experience, education and location are prefilled from the job record. Project keywords and certifications are configured separately. Confirm that every criterion belongs to the approved JD before saving.
+          </p>
         </details>
       )}
 
 
-      {!jobsLoading && !loadingConfig && selectedJob && jdRole && (
+      {!jobsLoading && !loadingConfig && selectedJob && (
         <section className="card card-pad ats-jd-approval mb-16" aria-labelledby="ats-jd-approval-title">
           <div className="ats-jd-approval__header">
             <div>
@@ -743,6 +743,23 @@ export default function ATSConfig() {
                     : jdLoading ? 'Checking approval' : 'Approval required'}
             </span>
           </div>
+
+          <div className="field ats-jd-role-select">
+            <label htmlFor="approved-jd-role">Approved JD role and seniority</label>
+            <select id="approved-jd-role" value={jdRole}
+              onChange={(event) => { setJdRole(event.target.value); setJdDraft(null); setSaveError(''); }}
+              disabled={Boolean(jdDraft) || saving || jdDraftCreating || jdDraftApproving}>
+              <option value="">Select the role matching this job</option>
+              {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <p className="text-xs text-slate">Choose the same role and level as the selected job. This controls which approved JD version is used for screening.</p>
+          </div>
+
+          {!jdRole && (
+            <div className="ats-jd-approval__notice is-warning" role="status">
+              Select the matching JD role above to load its approved version or create a job-specific draft.
+            </div>
+          )}
 
           {jdLoading && (
             <div className="ats-jd-approval__notice" role="status">
@@ -1023,20 +1040,6 @@ export default function ATSConfig() {
             <p className="text-xs text-slate mb-12">
               This is not a second weight setting. It defines the evidence Python looks for in each resume. The job form supplies the basic skills, experience, education and location defaults; review them against the approved JD below.
             </p>
-            <div className="field">
-              <label htmlFor="approved-jd-role">Approved JD template (role and level) *</label>
-              <select id="approved-jd-role" value={jdRole}
-                onChange={(event) => { setJdRole(event.target.value); setJdDraft(null); }}
-                disabled={Boolean(jdDraft) || saving || jdDraftCreating || jdDraftApproving}>
-                <option value="">Select an approved JD role</option>
-                {JD_ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              <div className="text-xs text-slate">
-                Choose a versioned JD template for the same role and seniority. The job description, JD version and scoring criteria must describe the same opening.
-              </div>
-              {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
-
-            </div>
             <div className="ats-criteria-grid">
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
