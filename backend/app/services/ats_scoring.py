@@ -5,10 +5,10 @@ import json
 import re
 from typing import Any
 
-from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence
+from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences
 
 
-SCORING_VERSION = "2.2.0"
+SCORING_VERSION = "2.3.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -206,6 +206,11 @@ def validate_criteria_against_jd(
         if not re.search(pattern, jd_text, flags=re.IGNORECASE):
             issues.append("Configured minimum experience is not supported by a years requirement in the approved JD.")
 
+    if active("experience") and criteria.minimum_relevant_experience_months is not None:
+        practical_terms = r"\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\b"
+        if not re.search(practical_terms, jd_text, flags=re.IGNORECASE):
+            issues.append("Practical-experience scoring requires the approved JD to mention internships, trainee roles, apprenticeships or relevant practical experience.")
+
     if criteria.remote_allowed and not _phrase_in(jd_text, "remote"):
         issues.append("Remote eligibility is not explicitly stated in the approved JD.")
     if issues:
@@ -229,7 +234,12 @@ def validate_weighted_criteria_defined(
 
     checks = (
         ("skills", bool(criteria.required_skills), "at least one required skill"),
-        ("experience", criteria.minimum_experience_years is not None, "a minimum experience in years"),
+        (
+            "experience",
+            criteria.minimum_experience_years is not None
+            or criteria.minimum_relevant_experience_months is not None,
+            "a minimum professional experience in years or a relevant practical-experience target in months",
+        ),
         (
             "education",
             bool(criteria.minimum_education_level or criteria.relevant_education_fields),
@@ -311,10 +321,154 @@ def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight:
         "evidence": citations,
     }, matched, missing
 
+def _explicit_duration_months(quotes: list[Any] | None) -> float | None:
+    """Read only durations explicitly written in a cited resume excerpt.
+
+    For a range such as 4–6 months, use the lower bound so the scorer never
+    inflates a candidate's duration. Dates alone are not converted to duration.
+    """
+    for quote in quotes or []:
+        text = str(getattr(quote, "text", "") or "").replace("–", "-").replace("—", "-")
+        composite = re.search(
+            r"(?<!\d)(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\s*(?:and\s*)?(\d+(?:\.\d+)?)\s*(?:months?|mos?)\b",
+            text, flags=re.IGNORECASE,
+        )
+        if composite:
+            return float(composite.group(1)) * 12 + float(composite.group(2))
+        ranged = re.search(
+            r"(?<!\d)(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(months?|mos?|years?|yrs?)\b",
+            text, flags=re.IGNORECASE,
+        )
+        if ranged:
+            lower = float(ranged.group(1))
+            unit = ranged.group(3).casefold()
+            return lower * (12 if unit.startswith(("year", "yr")) else 1)
+        single = re.search(
+            r"(?<![\w.])(\d+(?:\.\d+)?)\s*(months?|mos?|years?|yrs?)\b",
+            text, flags=re.IGNORECASE,
+        )
+        if single:
+            value = float(single.group(1))
+            unit = single.group(2).casefold()
+            return value * (12 if unit.startswith(("year", "yr")) else 1)
+    return None
+
+
+def _classify_experience_type(position: Any) -> str:
+    """Classify a role only from terms present in its verified source excerpts."""
+    source = " ".join(quote.text for quote in (position.evidence or []))
+    patterns = (
+        ("internship", r"\bintern(?:ship)?\b"),
+        ("apprenticeship", r"\bapprentice(?:ship)?\b"),
+        ("trainee", r"\btrainee\b"),
+        ("freelance", r"\bfreelanc(?:e|er|ing)\b"),
+        ("contract", r"\bcontract(?:or|ual)?\b"),
+        ("volunteer", r"\bvolunteer(?:ing)?\b"),
+        ("employment", r"\b(?:full[- ]time|permanent|employee|employment)\b"),
+    )
+    for kind, pattern in patterns:
+        if re.search(pattern, source, flags=re.IGNORECASE):
+            return kind
+    return "unknown"
+
+
+def _experience_record_is_relevant(criteria: ATSJobCriteria, position: Any) -> bool:
+    source = " ".join(quote.text for quote in (position.evidence or []))
+    if not source.strip():
+        return False
+    terms = [
+        term
+        for requirement in criteria.required_skills
+        for term in [requirement.name, *requirement.aliases]
+    ]
+    if not terms:
+        role = (criteria.jd_role or "").casefold()
+        if "java" in role:
+            terms = ["Java"]
+        elif "devops" in role:
+            terms = ["DevOps", "cloud", "CI/CD"]
+        elif "testing" in role or "tester" in role:
+            terms = ["testing", "automation", "QA"]
+        elif "ui_ux" in role:
+            terms = ["UI", "UX", "design"]
+    return any(_phrase_in(source, term) for term in terms)
+
+
 def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
-    target, item = criteria.minimum_experience_years, evidence.experience
+    item = evidence.experience
+
+    # Early-career profiles score practical work records separately from
+    # professional-years totals. Internships, apprenticeships and trainee
+    # roles are eligible when HR includes their type in the approved policy.
+    target_months = criteria.minimum_relevant_experience_months
+    if target_months is not None:
+        if item is None:
+            return _empty_category(weight, "PENDING_EVIDENCE", "Experience extraction is not available; HR review is required.")
+        positions = item.positions or []
+        if not positions:
+            if criteria.experience_required:
+                return {
+                    "score": 0.0, "weight": weight, "weighted_points": None,
+                    "evidence_status": "SCORED",
+                    "explanation": "No relevant practical experience record was found; this category is required for this job.",
+                    "evidence": _quote_dicts(item.evidence),
+                }
+            return _empty_category(weight, "NOT_APPLICABLE", "No internship, trainee, apprenticeship or other qualifying practical experience was listed. Experience is optional for this profile, so its weight is excluded rather than scored as zero.")
+
+        allowed_types = set(criteria.counted_experience_types)
+        eligible = [
+            position for position in positions
+            if _has_evidence(position.evidence)
+            and _classify_experience_type(position) in allowed_types
+        ]
+        if not eligible:
+            if criteria.experience_required:
+                return {
+                    "score": 0.0, "weight": weight, "weighted_points": None,
+                    "evidence_status": "SCORED",
+                    "explanation": "Resume entries were found, but none are in the experience types HR configured for this role.",
+                    "evidence": _quote_dicts(item.evidence),
+                }
+            return _empty_category(weight, "NOT_APPLICABLE", "No qualifying practical experience type was evidenced. This optional category is excluded from the score.")
+
+        relevant = [position for position in eligible if _experience_record_is_relevant(criteria, position)]
+        if not relevant:
+            return {
+                "score": 0.0, "weight": weight, "weighted_points": None,
+                "evidence_status": "SCORED",
+                "explanation": "Qualifying work records were found, but their cited excerpts did not show the configured role skills; no unrelated experience was credited.",
+                "evidence": [quote.model_dump() for position in eligible for quote in position.evidence],
+            }
+
+        durations = [
+            duration for position in relevant
+            if (duration := _explicit_duration_months(position.evidence)) is not None
+        ]
+        if not durations:
+            return _empty_category(
+                weight, "PENDING_EVIDENCE",
+                "Relevant internships or practical roles were found, but no explicit duration is cited. HR must verify duration; date ranges are not guessed.",
+            )
+        # Use the longest individually evidenced relevant role rather than
+        # adding potentially overlapping employment/internship periods.
+        months = max(durations)
+        score = min(100.0, months / target_months * 100.0) if target_months > 0 else 100.0
+        relevant_quotes = [quote for position in relevant for quote in position.evidence]
+        types = sorted({_classify_experience_type(position) for position in relevant})
+        return {
+            "score": round(score, 2), "weight": weight, "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": (
+                f"Verified relevant practical experience: at least {months:g} months "
+                f"({', '.join(types)}); HR target: {target_months:g} months. "
+                "Only explicit duration excerpts are counted; overlapping roles are not added together."
+            ),
+            "evidence": _quote_dicts(relevant_quotes),
+        }
+
+    target = criteria.minimum_experience_years
     if target is None:
-        return _empty_category(weight, "NOT_APPLICABLE", "No minimum experience requirement is configured.")
+        return _empty_category(weight, "NOT_APPLICABLE", "No experience scoring target is configured.")
     if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Experience evidence is not available.")
     if item.years is None:
@@ -480,31 +634,68 @@ def _score_certifications(criteria: ATSJobCriteria, evidence: CandidateEvidence,
         "evidence": citations,
     }, matched, missing
 
-def _score_location(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
+def _score_location(
+    criteria: ATSJobCriteria,
+    evidence: CandidateEvidence,
+    weight: float,
+    candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
+):
     if criteria.remote_allowed:
         return _empty_category(weight, "NOT_APPLICABLE", "The role is remote; candidate location is not scored.")
     allowed = criteria.allowed_locations or ([criteria.location] if criteria.location else [])
     if not allowed:
         return _empty_category(weight, "NOT_APPLICABLE", "No location requirement is configured.")
-    item = evidence.location
-    if item is None or not _has_evidence(item.evidence):
-        return _empty_category(weight, "PENDING_EVIDENCE", "Candidate location evidence is not available.")
-    if not _quotes_contain(item.evidence, item.location):
-        return _empty_category(weight, "INVALID_EVIDENCE", "The candidate location is not present in its cited source.")
 
-    candidate_parts = _location_components(item.location)
+    preferences = (
+        CandidateWorkPreferences.model_validate(candidate_work_preferences)
+        if candidate_work_preferences is not None
+        else CandidateWorkPreferences()
+    )
+    resume_location = evidence.location.location if evidence.location and _quotes_contain(evidence.location.evidence, evidence.location.location) else None
+    candidate_location = preferences.current_location or resume_location
+    preferred_locations = preferences.preferred_locations or []
     allowed_parts = set().union(*(_location_components(value) for value in allowed))
-    match = bool(candidate_parts.intersection(allowed_parts))
+    candidate_parts = _location_components(candidate_location or "")
+    preferred_parts = set().union(*(_location_components(value) for value in preferred_locations)) if preferred_locations else set()
+
+    if candidate_parts.intersection(allowed_parts) or preferred_parts.intersection(allowed_parts):
+        return {
+            "score": 100.0, "weight": weight, "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": "The candidate's current or preferred location matches an allowed work location based on the application preferences.",
+            "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
+        }
+
+    if candidate_location and preferences.willing_to_relocate is True:
+        return {
+            "score": 100.0, "weight": weight, "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": (
+                f"The candidate's current location is {candidate_location!r}, outside the listed locations, "
+                "but the application confirms willingness to relocate."
+            ),
+            "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
+        }
+
+    if not candidate_location and not preferred_locations:
+        return _empty_category(weight, "PENDING_EVIDENCE", "Candidate work-location preferences are unavailable; HR must confirm location suitability.")
+
+    if preferences.willing_to_relocate is None:
+        return _empty_category(
+            weight, "PENDING_EVIDENCE",
+            f"Candidate location does not currently match {', '.join(allowed)} and relocation preference was not provided. This must be confirmed by HR; it is not scored as a zero.",
+        )
+
     return {
-        "score": 100.0 if match else 0.0, "weight": weight, "weighted_points": None,
+        "score": 0.0, "weight": weight, "weighted_points": None,
         "evidence_status": "SCORED",
         "explanation": (
-            f"Candidate location {item.location!r} matches an allowed location."
-            if match
-            else f"Candidate location {item.location!r} does not match the configured allowed locations: {', '.join(allowed)}."
+            f"Candidate location and preferred locations do not match {', '.join(allowed)}, "
+            "and the application states that the candidate is not willing to relocate."
         ),
-        "evidence": _quote_dicts(item.evidence),
+        "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
     }
+
 
 def calculate_ats_score(
     criteria: ATSJobCriteria,
@@ -512,6 +703,7 @@ def calculate_ats_score(
     weights: ATSWeights | None = None,
     thresholds: ATSThresholds | None = None,
     invalid_categories: list[str] | tuple[str, ...] | set[str] | None = None,
+    candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Calculate a deterministic, evidence-backed score using HR-configured weights."""
     weights, thresholds = weights or ATSWeights(), thresholds or ATSThresholds()
@@ -524,7 +716,7 @@ def calculate_ats_score(
         "education": _score_education(criteria, evidence, weights.education),
         "projects": projects,
         "certifications": certs,
-        "location": _score_location(criteria, evidence, weights.location),
+        "location": _score_location(criteria, evidence, weights.location, candidate_work_preferences),
     }
     # Gemini still extracts all six categories. A zero-weight category is
     # deliberately inactive for scoring and must not create a false pending
