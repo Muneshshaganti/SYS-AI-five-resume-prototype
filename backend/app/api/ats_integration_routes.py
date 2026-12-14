@@ -107,6 +107,11 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
         "job_id": application.job_id,
         "resume_s3_key": application.resume_s3_key,
         "resume_fingerprint": application.resume_sha256,
+        "candidate_work_preferences": application.work_preferences or {
+            "current_location": application.candidate.location if application.candidate else None,
+            "willing_to_relocate": None,
+            "preferred_locations": [],
+        },
         "scoring_version": SCORING_VERSION,
         "ats_config": {
             "version": config["version"],
