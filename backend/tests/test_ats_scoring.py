@@ -534,13 +534,19 @@ class DeterministicATSScoringTests(unittest.TestCase):
         criteria = ATSJobCriteria(
             required_skills=[
                 SkillRequirement(name="Java"),
+                SkillRequirement(name="Spring Boot"),
                 SkillRequirement(name="React.js"),
             ],
             minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
         )
-        evidence = CandidateEvidence(skills=[
-            SkillEvidence(name="Core Java", evidence=[quote("Core Java")]),
-        ])
+        evidence = CandidateEvidence(
+            skills=[
+                SkillEvidence(name="Core Java", evidence=[quote("Core Java")]),
+                SkillEvidence(name="Spring Boot", evidence=[quote("Spring Boot")]),
+            ],
+            location=LocationEvidence(location="Pune, Maharashtra", evidence=[quote("Pune, Maharashtra")]),
+        )
         weights = ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10)
         result = calculate_ats_score(criteria, evidence, weights, ATSThresholds())
         self.assertEqual(result["screening_status"], "REVIEW_REQUIRED")
