@@ -389,6 +389,13 @@ export default function ATSConfig() {
         gaps.push('Experience: ' + minimumExperience + ' years (or an equivalent month-based/entry-level requirement)');
       }
     }
+    if (weights.experience > 0 && minimumPracticalExperienceMonths.trim()) {
+      const months = Number(minimumPracticalExperienceMonths);
+      const monthPattern = new RegExp('(^|[^0-9])' + months + '\\s*\\+?\\s*(months?|mos?)(?=$|[^A-Za-z])', 'i');
+      const practicalTerms = /\\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\\b/i;
+      if (!monthPattern.test(approvedJD.content)) gaps.push('Experience: ' + months + ' months of relevant practical experience');
+      if (!practicalTerms.test(approvedJD.content)) gaps.push('Experience: internships, apprenticeships, trainee roles or practical experience');
+    }
     if (weights.education > 0) {
       if (minimumEducation.trim() && !phraseInJd(approvedJD.content, minimumEducation.trim())) gaps.push('Qualification: ' + minimumEducation.trim());
       splitList(educationFields).forEach((item) => {
@@ -684,7 +691,7 @@ export default function ATSConfig() {
 
   const categories: Array<{ key: WeightKey; label: string; description: string }> = [
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
-    { key: 'experience', label: 'Relevant Experience', description: 'Evidence-backed employment, internships, apprenticeships and trainee work; dates alone are not converted into duration' },
+    { key: 'experience', label: 'Relevant Experience', description: 'Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts' },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
     { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
     { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
@@ -1133,7 +1140,7 @@ export default function ATSConfig() {
                 <input type="checkbox" checked={experienceRequired} onChange={(event) => setExperienceRequired(event.target.checked)} />
                 Practical experience is mandatory for this job
               </label>
-              <div className="text-xs text-slate">Choose which evidence-backed role types qualify. Role type, relevance and duration must be supported by resume excerpts. Date ranges alone are not converted into duration.</div>
+              <div className="text-xs text-slate">Choose which role types qualify. Role type, relevance and duration must be supported by cited resume excerpts. Month-level dates are counted only when those dates appear in the same role's cited excerpts; year-only dates require HR review.</div>
               <div className="grid-2 mt-8">
                 {EXPERIENCE_TYPE_OPTIONS.map(([value, label]) => (
                   <label key={value} className="text-sm" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
