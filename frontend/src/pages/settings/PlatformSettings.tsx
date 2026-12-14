@@ -72,7 +72,7 @@ export default function PlatformSettings() {
   const serviceGroups = useMemo(() => {
     const services = data?.services || {};
     const known = new Set(SERVICE_GROUPS.flatMap((group) => group.keys));
-    const groups = SERVICE_GROUPS.map((group) => ({
+    const groups: Array<{ title: string; description: string; rows: ReadonlyArray<readonly [string, Capability]> }> = SERVICE_GROUPS.map((group) => ({
       ...group,
       rows: group.keys.filter((key) => services[key]).map((key) => [key, services[key]] as const),
     })).filter((group) => group.rows.length > 0);
