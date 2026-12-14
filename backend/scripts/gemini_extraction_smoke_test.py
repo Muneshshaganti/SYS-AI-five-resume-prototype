@@ -107,6 +107,21 @@ def main() -> int:
             "certifications": bool(evidence.certifications),
             "location": bool(evidence.location),
         }
+        internship_positions = [
+            position for position in (evidence.experience.positions if evidence.experience else [])
+            if "intern" in position.role_title.lower()
+        ]
+        checks["internship_type"] = any(
+            position.experience_type == "internship" for position in internship_positions
+        )
+        checks["internship_dates"] = any(
+            position.start_date and position.end_date
+            and all(
+                token in " ".join(quote.text for quote in position.evidence)
+                for token in ("June 2021", "August 2021")
+            )
+            for position in internship_positions
+        )
         failed = [name for name, passed in checks.items() if not passed]
         for name, passed in checks.items():
             print(f"{name}: {'OK' if passed else 'MISSING'}")
@@ -117,7 +132,7 @@ def main() -> int:
         print("Gemini live extraction: OK")
         print(f"Scoring version: {SCORING_VERSION}")
         print("Citation validation: OK")
-        print("All six categories were extracted from the synthetic resume.")
+        print("All evidence categories, including internship type and source-backed dates, were extracted from the synthetic resume.")
         return 0
     except Exception as exc:
         print(f"Gemini live extraction: FAILED ({type(exc).__name__})", file=sys.stderr)
