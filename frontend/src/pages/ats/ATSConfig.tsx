@@ -267,7 +267,7 @@ export default function ATSConfig() {
         setEducationFields(listValue(criteria.relevant_education_fields));
         setProjectKeywords(listValue(criteria.project_keywords));
         setRequiredCertifications(listValue(criteria.required_certifications));
-        setAllowedLocations(listValue(criteria.allowed_locations || (criteria.location ? [criteria.location] : (selectedJob?.location ? [selectedJob.location] : []))));
+        setAllowedLocations(listValue(criteria.allowed_locations?.length ? criteria.allowed_locations : (criteria.location ? [criteria.location] : (selectedJob?.location ? [selectedJob.location] : []))));
         setRemoteAllowed(Boolean(criteria.remote_allowed));
       })
       .catch((error) => {
