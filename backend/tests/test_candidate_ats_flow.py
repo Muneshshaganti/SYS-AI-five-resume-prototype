@@ -417,15 +417,6 @@ class CandidateATSFlowTests(unittest.TestCase):
         candidate_id, application_id = self.add_application(job_id)
 
         context_path = f"/api/v1/internal/ats/applications/{application_id}/context"
-        with patch("jd_routes.get_approved_jd_version", return_value={
-            "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
-        }):
-            unauthorized = self.client.get(context_path)
-            self.assertEqual(unauthorized.status_code, 401)
-            context = self.client.get(context_path, headers=self.signed_headers("GET", context_path))
-        self.assertEqual(context.status_code, 200, context.text)
-        self.assertEqual(context.json()["application_id"], application_id)
-        self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
         with TestSessionLocal() as db:
             screening_application = db.query(Application).filter(Application.id == application_id).one()
             screening_application.work_preferences = {
@@ -437,7 +428,12 @@ class CandidateATSFlowTests(unittest.TestCase):
         with patch("jd_routes.get_approved_jd_version", return_value={
             "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
         }):
+            unauthorized = self.client.get(context_path)
+            self.assertEqual(unauthorized.status_code, 401)
             context = self.client.get(context_path, headers=self.signed_headers("GET", context_path))
+        self.assertEqual(context.status_code, 200, context.text)
+        self.assertEqual(context.json()["application_id"], application_id)
+        self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
         self.assertEqual(context.json()["candidate_work_preferences"], {
             "current_location": "Pune",
             "willing_to_relocate": True,
