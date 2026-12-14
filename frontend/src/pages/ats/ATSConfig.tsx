@@ -626,7 +626,7 @@ export default function ATSConfig() {
         <div className="flex gap-8">
           <button className="btn btn-outline" onClick={handleReset} disabled={saving || loadingConfig}>Reset default weights</button>
           <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
-            {saving ? 'Saving…' : 'Save Configuration'}
+            {saving ? 'Saving…' : 'Save & approve'}
           </button>
         </div>
       </div>
@@ -641,7 +641,13 @@ export default function ATSConfig() {
           </ul>
         </div>
       )}
-      <div className="card card-pad mb-16">
+      <nav className="ats-config-steps" aria-label="ATS configuration steps">
+        <a href="#ats-job-profile"><span>01</span><strong>Job & profile</strong></a>
+        <a href="#ats-jd-approval-title"><span>02</span><strong>JD approval</strong></a>
+        <a href="#ats-scoring-rules"><span>03</span><strong>Scoring rules</strong></a>
+        <a href="#ats-readiness-title"><span>04</span><strong>Final validation</strong></a>
+      </nav>
+      <section id="ats-job-profile" className="card card-pad mb-16">
         <div className="field" style={{ marginBottom: 0 }}>
           <label htmlFor="ats-job-select">Job opening</label>
           <select id="ats-job-select" value={selectedJobId} onChange={(event) => setSelectedJobId(event.target.value)} disabled={jobsLoading || jobs.length === 0}>
@@ -692,12 +698,12 @@ export default function ATSConfig() {
             </div>
           </div>
         )}
-      </div>
+      </section>
 
       {selectedJob && (
-        <section className="card card-pad mb-16">
-          <div className="section-title">How this ATS setup is connected</div>
-          <div className="grid-3">
+        <details className="card card-pad ats-architecture-note mb-16">
+          <summary>How this ATS setup is connected</summary>
+          <div className="grid-3 mt-12">
             <div>
               <b className="text-sm">1. Job opening</b>
               <p className="text-xs text-slate mt-6">The posting created in Manage Jobs. Its description and structured fields are stored with the job record.</p>
@@ -710,11 +716,11 @@ export default function ATSConfig() {
               <b className="text-sm">3. Scoring criteria</b>
               <p className="text-xs text-slate mt-6">Concrete requirements Python checks against cited resume evidence. The weights above determine each category’s contribution.</p>
             </div>
+            <p className="text-xs text-slate mt-12">
+              For a new configuration, required skills, minimum experience, education and location are prefilled from the job record. Project keywords and certifications are configured separately. Confirm that every criterion belongs to the approved JD before saving.
+            </p>
           </div>
-          <p className="text-xs text-slate mt-12">
-            For a new configuration, required skills, minimum experience, education and location are prefilled from the job record. Project keywords and certifications are configured separately. Confirm that every criterion belongs to the approved JD before saving.
-          </p>
-        </section>
+        </details>
       )}
 
 
@@ -850,7 +856,7 @@ export default function ATSConfig() {
               <p>Every category with positive weight must have a real requirement that is present in the matching approved JD.</p>
             </div>
             <span className={valid ? 'ats-status-pill is-ready' : 'ats-status-pill is-blocked'}>
-              {valid ? 'Ready for approval' : readinessIssueCount + ' item' + (readinessIssueCount === 1 ? '' : 's') + ' to fix'}
+              {valid ? 'Ready to save and approve' : readinessIssueCount + ' item' + (readinessIssueCount === 1 ? '' : 's') + ' to fix'}
             </span>
           </div>
 
@@ -878,29 +884,21 @@ export default function ATSConfig() {
             </div>
           )}
 
-          <div className="ats-readiness__table-wrap">
-            <table className="ats-readiness__table">
-              <thead>
-                <tr>
-                  <th scope="col">Scoring category</th>
-                  <th scope="col">Weight</th>
-                  <th scope="col">Configured requirements</th>
-                  <th scope="col">JD validation</th>
-                  <th scope="col">Status and next action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {readinessRows.map((item) => (
-                  <tr key={item.key}>
-                    <td><strong>{item.label}</strong></td>
-                    <td className="mono">{item.weight}%</td>
-                    <td>{item.requirementSummary}</td>
-                    <td><span className={'ats-status-pill is-' + item.tone}>{item.status}</span></td>
-                    <td>{item.detail}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="ats-readiness__grid">
+            {readinessRows.map((item) => (
+              <article className="ats-readiness__item" key={item.key}>
+                <div className="ats-readiness__item-head">
+                  <strong>{item.label}</strong>
+                  <b className="mono">{item.weight}%</b>
+                </div>
+                <span className={'ats-status-pill is-' + item.tone}>{item.status}</span>
+                <div className="ats-readiness__item-field">
+                  <span>Configured requirement</span>
+                  <p>{item.requirementSummary}</p>
+                </div>
+                <p className="ats-readiness__item-detail">{item.detail}</p>
+              </article>
+            ))}
           </div>
 
           {unusedWeightCategories.length > 0 && (
@@ -917,7 +915,7 @@ export default function ATSConfig() {
           )}
 
           {jdRequirementGaps.length > 0 && approvedJD && (
-            <details className="ats-readiness__details" open>
+            <details className="ats-readiness__details">
               <summary>Requirements not found in approved JD v{approvedJD.version_number} ({jdRequirementGaps.length})</summary>
               <ul>{jdRequirementGaps.map((item) => <li key={item}>{item}</li>)}</ul>
               <p>Validation uses explicit phrase checks. Add these requirements to the job-specific JD draft and approve the corrected version, or edit/remove a criterion that is not part of this role.</p>
@@ -946,7 +944,7 @@ export default function ATSConfig() {
           )}
         </section>
       )}
-      <div className="grid-2">
+      <div id="ats-scoring-rules" className="ats-config-top-grid">
         <section className="card card-pad">
           <div className="section-title">Weighted scoring criteria</div>
           <p className="text-xs text-slate mb-12">
@@ -1002,7 +1000,6 @@ export default function ATSConfig() {
           <p className="text-xs text-slate mt-8">Python calculates the score. Gemini supplies structured evidence; it does not decide the candidate’s score.</p>
         </section>
 
-        <div className="space-y-16">
           <section className="card card-pad">
             <div className="section-title">Screening thresholds</div>
             <div className="field">
@@ -1019,8 +1016,9 @@ export default function ATSConfig() {
             </div>
             <p className="text-xs text-slate">A score remains Pending until enough configured scoring weight has supporting evidence.</p>
           </section>
+      </div>
 
-          <section className="card card-pad">
+      <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
             <div className="section-title">Structured scoring requirements</div>
             <p className="text-xs text-slate mb-12">
               This is not a second weight setting. It defines the evidence Python looks for in each resume. The job form supplies the basic skills, experience, education and location defaults; review them against the approved JD below.
@@ -1039,6 +1037,7 @@ export default function ATSConfig() {
               {jdLoading && <div className="text-xs text-slate mt-8">Loading latest approved JD…</div>}
 
             </div>
+            <div className="ats-criteria-grid">
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
               <textarea id="required-skills" rows={4} value={requiredSkills} onChange={(event) => setRequiredSkills(event.target.value)} placeholder={'Python | py, python3 | 5\nFastAPI | fast api | 3'} />
@@ -1068,6 +1067,7 @@ export default function ATSConfig() {
               <label htmlFor="allowed-locations">Allowed work locations</label>
               <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
             </div>
+            </div>
             <label className="flex items-center gap-8 text-sm">
               <input
                 type="checkbox"
@@ -1085,14 +1085,12 @@ export default function ATSConfig() {
                 Location must be 0% for a remote role. Reallocate the weight to another configured category before saving.
               </p>
             )}
-          </section>
-        </div>
-      </div>
+      </section>
 
-      <div className="flex gap-8 justify-end mt-20">
+      <div className="ats-config-footer flex gap-8 justify-end mt-20">
         <button className="btn btn-outline" onClick={() => navigate('/jobs')}>Back to Jobs</button>
         <button className="btn btn-primary" onClick={handleSave} disabled={!canAttemptSave}>
-          {saving ? 'Saving…' : 'Save ATS Configuration'}
+          {saving ? 'Saving…' : 'Save & approve configuration'}
         </button>
       </div>
       {!selectedJobId && !jobsLoading && <div className="alert alert-amber mt-16">Create a job first. <Link to="/jobs/new" className="underline font-semibold">Create job</Link></div>}
