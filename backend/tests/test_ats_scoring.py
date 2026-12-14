@@ -959,5 +959,32 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIsNone(result["category_scores"]["experience"]["score"])
 
 
+
+    def test_practical_experience_relevance_uses_project_and_role_family_terms(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            project_keywords=["REST API"],
+            minimum_relevant_experience_months=3,
+            counted_experience_types=["internship"],
+            experience_required=True,
+        )
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None, evidence=[],
+            positions=[ExperienceRecord(
+                role_title="Java Developer Intern",
+                experience_type="internship",
+                company="Example Labs",
+                start_date="May 2025",
+                end_date="Aug 2025",
+                summary="Built Java REST APIs.",
+                evidence=[quote("Java Developer Intern at Example Labs from May 2025 to Aug 2025; built Java REST APIs.")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence, weights)
+        experience = result["category_scores"]["experience"]
+        self.assertEqual(experience["evidence_status"], "SCORED")
+        self.assertEqual(experience["score"], 100.0)
+
 if __name__ == "__main":
     unittest.main()
