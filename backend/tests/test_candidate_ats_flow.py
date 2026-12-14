@@ -428,6 +428,23 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
         with TestSessionLocal() as db:
             screening_application = db.query(Application).filter(Application.id == application_id).one()
+            screening_application.work_preferences = {
+                "current_location": "Pune",
+                "willing_to_relocate": True,
+                "preferred_locations": ["Hyderabad"],
+            }
+            db.commit()
+        with patch("jd_routes.get_approved_jd_version", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
+        }):
+            context = self.client.get(context_path, headers=self.signed_headers("GET", context_path))
+        self.assertEqual(context.json()["candidate_work_preferences"], {
+            "current_location": "Pune",
+            "willing_to_relocate": True,
+            "preferred_locations": ["Hyderabad"],
+        })
+        with TestSessionLocal() as db:
+            screening_application = db.query(Application).filter(Application.id == application_id).one()
             started_events = db.query(ApplicationEvent).filter(
                 ApplicationEvent.application_id == application_id,
                 ApplicationEvent.event_type == "ATS_PROCESSING_STARTED",
