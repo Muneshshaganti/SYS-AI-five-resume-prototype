@@ -29,6 +29,7 @@ class LocalATSWorkerSupervisorTests(unittest.TestCase):
             "LOCAL_ATS_WORKER_ENABLED": "true",
             "LOCAL_ATS_WORKER_INTERVAL_SECONDS": "3",
             "LOCAL_ATS_WORKER_BATCH_SIZE": "7",
+            "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
         },
         clear=True,
     )
@@ -50,7 +51,11 @@ class LocalATSWorkerSupervisorTests(unittest.TestCase):
 
     @patch.dict(
         os.environ,
-        {"APP_ENV": "development", "LOCAL_ATS_WORKER_ENABLED": "true"},
+        {
+            "APP_ENV": "development",
+            "LOCAL_ATS_WORKER_ENABLED": "true",
+            "DATABASE_URL": "postgresql+psycopg://test:test@localhost:5432/test",
+        },
         clear=True,
     )
     @patch("app.services.local_ats_worker.subprocess.Popen")
