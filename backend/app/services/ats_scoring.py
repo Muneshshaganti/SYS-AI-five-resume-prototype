@@ -3,12 +3,13 @@
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence
 
 
-SCORING_VERSION = "2.1.0"
+SCORING_VERSION = "2.2.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -144,11 +145,10 @@ def validate_criteria_against_jd(
             issues.append(f"Configured {label} is not present in the selected approved JD: {phrase}.")
 
     if active("experience") and criteria.minimum_experience_years is not None:
-        years = criteria.minimum_experience_years
-        number = re.escape(f"{years:g}")
-        pattern = rf"(?<!\d){number}\s*\+?\s*(?:years?|yrs?)\b"
-        if not re.search(pattern, jd_text, flags=re.IGNORECASE):
-            issues.append("Configured minimum experience is not supported by a years requirement in the approved JD.")
+        if not _jd_supports_experience_target(jd_text, criteria.minimum_experience_years):
+            issues.append(
+                "Configured experience target is not supported by a years/months requirement or an entry-level statement in the approved JD."
+            )
 
     if criteria.remote_allowed and not _phrase_in(jd_text, "remote"):
         issues.append("Remote eligibility is not explicitly stated in the approved JD.")
@@ -245,34 +245,230 @@ def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight:
     }, matched, missing
 
 
+
+EXPERIENCE_MONTH_NAMES = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+EXPERIENCE_MONTH_PATTERN = (
+    r"January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+)
+ROLE_FAMILY_TERMS = {
+    "java_developer": ("java", "software developer", "software engineer", "backend", "application developer", "programmer"),
+    "java_developer_intern": ("java", "software developer", "software engineer", "backend", "application developer", "programmer"),
+    "devops_engineer_intern": ("devops", "site reliability", "cloud engineer", "infrastructure", "platform engineer", "deployment"),
+    "manual_automation_testing_intern": ("quality assurance", "qa tester", "software tester", "test engineer", "automation testing", "manual testing"),
+    "ui_ux_designer_intern": ("ui/ux", "ui ux", "user experience", "user interface", "product designer", "visual designer"),
+    "ai_tester_intern": ("ai testing", "ai tester", "artificial intelligence", "machine learning", "quality assurance", "qa tester"),
+}
+
+
+def _month_ordinal(year: int, month: int) -> int:
+    return year * 12 + month - 1
+
+
+def _parse_experience_month(value: str | None, *, is_end: bool = False) -> int | None:
+    """Parse month-precision dates; year-only dates stay unscored to avoid guessed duration."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if is_end and re.search(r"\b(?:present|current|currently|ongoing|to\s+date)\b", text, re.I):
+        now = datetime.now(timezone.utc)
+        return _month_ordinal(now.year, now.month)
+    month_year = re.search(
+        rf"\b({EXPERIENCE_MONTH_PATTERN})\.?\s+((?:19|20)\d{{2}})\b",
+        text, flags=re.IGNORECASE,
+    )
+    if month_year:
+        month = EXPERIENCE_MONTH_NAMES[month_year.group(1)[:3].lower()]
+        return _month_ordinal(int(month_year.group(2)), month)
+    numeric = re.search(r"\b((?:19|20)\d{2})[-/.](0?[1-9]|1[0-2])(?:[-/.]\d{1,2})?\b", text)
+    if numeric:
+        return _month_ordinal(int(numeric.group(1)), int(numeric.group(2)))
+    reverse_numeric = re.search(r"\b(0?[1-9]|1[0-2])[-/.]((?:19|20)\d{2})\b", text)
+    if reverse_numeric:
+        return _month_ordinal(int(reverse_numeric.group(2)), int(reverse_numeric.group(1)))
+    return None
+
+
+def _date_tokens_in_text(value: str) -> set[int]:
+    tokens: set[int] = set()
+    for match in re.finditer(
+        rf"\b({EXPERIENCE_MONTH_PATTERN})\.?\s+((?:19|20)\d{{2}})\b",
+        value, flags=re.IGNORECASE,
+    ):
+        tokens.add(_month_ordinal(int(match.group(2)), EXPERIENCE_MONTH_NAMES[match.group(1)[:3].lower()]))
+    patterns = (
+        (r"\b((?:19|20)\d{2})[-/.](0?[1-9]|1[0-2])(?:[-/.]\d{1,2})?\b", 1, 2),
+        (r"\b(0?[1-9]|1[0-2])[-/.]((?:19|20)\d{2})\b", 2, 1),
+    )
+    for pattern, year_index, month_index in patterns:
+        for match in re.finditer(pattern, value):
+            tokens.add(_month_ordinal(int(match.group(year_index)), int(match.group(month_index))))
+    if re.search(r"\b(?:present|current|currently|ongoing|to\s+date)\b", value, re.I):
+        now = datetime.now(timezone.utc)
+        tokens.add(_month_ordinal(now.year, now.month))
+    return tokens
+
+
+def experience_position_dates_are_evidence_backed(position: Any) -> bool:
+    """Confirm parsed month-level dates appear in the cited excerpts for that role."""
+    source = " ".join(getattr(quote, "text", "") for quote in (getattr(position, "evidence", None) or []))
+    tokens = _date_tokens_in_text(source)
+    for field, is_end in (("start_date", False), ("end_date", True)):
+        value = getattr(position, field, None)
+        parsed = _parse_experience_month(value, is_end=is_end)
+        if value and parsed is not None and parsed not in tokens:
+            return False
+    return True
+
+
+def _jd_supports_experience_target(jd_text: str, years: float) -> bool:
+    year_pattern = rf"(?<!\d){re.escape(f'{years:g}')}\s*\+?\s*(?:years?|yrs?)\b"
+    if re.search(year_pattern, jd_text, re.I):
+        return True
+    month_value = years * 12
+    month_pattern = rf"(?<!\d){re.escape(f'{month_value:g}')}\s*\+?\s*(?:months?|mos?)\b"
+    if re.search(month_pattern, jd_text, re.I):
+        return True
+    if years == 0:
+        return bool(
+            re.search(r"(?<!\d)0\s*(?:-|–|—|to)\s*\d+(?:\.\d+)?\s*(?:months?|mos?)\b", jd_text, re.I)
+            or re.search(r"\b(?:fresher|intern|internship|entry[- ]level|no prior experience)\b", jd_text, re.I)
+        )
+    return False
+
+
+def _experience_relevance_terms(criteria: ATSJobCriteria) -> list[str]:
+    terms: list[str] = []
+    for requirement in criteria.required_skills:
+        terms.extend([requirement.name, *requirement.aliases])
+    terms.extend(criteria.project_keywords)
+    terms.extend(ROLE_FAMILY_TERMS.get(criteria.jd_role or "", ()))
+    return [term.strip() for term in terms if isinstance(term, str) and term.strip()]
+
+
+def _experience_record_is_relevant(criteria: ATSJobCriteria, position: Any) -> bool:
+    source = " ".join(getattr(quote, "text", "") for quote in (position.evidence or []))
+    terms = _experience_relevance_terms(criteria)
+    return bool(source.strip()) and (not terms or any(_phrase_in(source, term) for term in terms))
+
+
+def _experience_kind(position: Any) -> str:
+    source = " ".join(
+        [getattr(position, "role_title", "") or ""]
+        + [getattr(quote, "text", "") for quote in (position.evidence or [])]
+    ).casefold()
+    patterns = (
+        (r"\b(intern|internship)\b", "internship"),
+        (r"\b(apprentice|apprenticeship)\b", "apprenticeship"),
+        (r"\bpart[\s-]?time\b", "part-time"),
+        (r"\b(freelance|self[\s-]?employed|independent consultant)\b", "freelance"),
+        (r"\b(contract|contractor)\b", "contract"),
+        (r"\b(volunteer|volunteering)\b", "volunteer"),
+        (r"\b(trainee|industrial training)\b", "trainee"),
+    )
+    for pattern, label in patterns:
+        if re.search(pattern, source):
+            return label
+    return "professional role"
+
+
+def _merged_experience_months(intervals: list[tuple[int, int]]) -> int:
+    """Count the union of experience months so overlapping roles are not double-counted."""
+    if not intervals:
+        return 0
+    ordered = sorted(intervals)
+    total = 0
+    current_start, current_end = ordered[0]
+    for start, end in ordered[1:]:
+        if start <= current_end + 1:
+            current_end = max(current_end, end)
+        else:
+            total += current_end - current_start + 1
+            current_start, current_end = start, end
+    return total + current_end - current_start + 1
+
+
 def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
     target, item = criteria.minimum_experience_years, evidence.experience
     if target is None:
-        return _empty_category(weight, "NOT_APPLICABLE", "No minimum experience requirement is configured.")
+        return _empty_category(weight, "NOT_APPLICABLE", "No minimum experience target is configured.")
     if item is None:
-        return _empty_category(weight, "PENDING_EVIDENCE", "Experience evidence is not available.")
-    if item.years is None:
-        return _empty_category(
-            weight,
-            "PENDING_EVIDENCE",
-            "Employment history was extracted, but the resume does not state a verifiable total-years figure for deterministic scoring.",
+        return _empty_category(weight, "PENDING_EVIDENCE", "Experience extraction is not available.")
+    if item.years is not None:
+        if not _has_evidence(item.evidence):
+            return _empty_category(weight, "PENDING_EVIDENCE", "A total-years figure was extracted without a supporting resume excerpt.")
+        numeric_evidence = any(
+            abs(float(number) - item.years) < 0.01
+            for quote in item.evidence
+            for number in re.findall(r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b", quote.text, re.I)
         )
-    if not _has_evidence(item.evidence):
-        return _empty_category(weight, "PENDING_EVIDENCE", "A total-years figure was extracted but no supporting resume excerpt was supplied.")
-    numeric_evidence = False
-    for quote in item.evidence:
-        numbers = re.findall(r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b", quote.text, flags=re.IGNORECASE)
-        if any(abs(float(number) - item.years) < 0.01 for number in numbers):
-            numeric_evidence = True
-            break
-    if not numeric_evidence:
-        return _empty_category(weight, "INVALID_EVIDENCE", "The extracted experience value is not supported by a matching years figure in the cited resume text.")
-    score = 100.0 if target == 0 else min(100.0, item.years / target * 100.0)
+        if not numeric_evidence:
+            return _empty_category(weight, "INVALID_EVIDENCE", "The extracted total experience is not supported by a matching years figure in the cited resume text.")
+
+    relevant_positions = [p for p in item.positions if _experience_record_is_relevant(criteria, p)]
+    intervals: list[tuple[int, int]] = []
+    incomplete = 0
+    position_quotes: list[Any] = []
+    kinds: dict[str, int] = {}
+    for position in relevant_positions:
+        if not experience_position_dates_are_evidence_backed(position):
+            return _empty_category(weight, "INVALID_EVIDENCE", "A role date is not supported by that role's cited resume excerpt.")
+        start = _parse_experience_month(position.start_date)
+        end = _parse_experience_month(position.end_date, is_end=True)
+        if start is None or end is None:
+            incomplete += 1
+            continue
+        if end < start:
+            return _empty_category(weight, "INVALID_EVIDENCE", "A role end date is earlier than its start date; HR verification is required.")
+        intervals.append((start, end))
+        position_quotes.extend(position.evidence)
+        kind = _experience_kind(position)
+        kinds[kind] = kinds.get(kind, 0) + 1
+
+    if intervals:
+        months = _merged_experience_months(intervals)
+        total_years = months / 12.0
+        kind_summary = ", ".join("{}: {}".format(kind, count) for kind, count in sorted(kinds.items()))
+        explanation = (
+            "Verified role-relevant experience: {} years across {} dated role(s) ({}). "
+            "Overlapping periods are counted once.".format(total_years, len(intervals), kind_summary)
+        )
+        if incomplete:
+            explanation += " {} additional relevant role(s) had incomplete or year-only dates and were not counted.".format(incomplete)
+        source_quotes = position_quotes
+    elif item.years is not None:
+        terms = _experience_relevance_terms(criteria)
+        aggregate_source = " ".join(q.text for q in item.evidence)
+        if terms and not any(_phrase_in(aggregate_source, term) for term in terms):
+            total_years = 0.0
+            source_quotes = []
+            explanation = "The stated total could not be linked to the target role requirements, so it was not treated as relevant experience."
+        else:
+            total_years = item.years
+            source_quotes = list(item.evidence)
+            explanation = "The resume explicitly states {} years of experience supported by a cited excerpt.".format(total_years)
+    elif not relevant_positions:
+        total_years = 0.0
+        source_quotes = []
+        if item.positions:
+            explanation = "Experience entries were found, but none matched the role requirements. They remain visible to HR and do not add role-relevant experience."
+        else:
+            explanation = "No employment, internship, apprenticeship, contract, freelance, or trainee history was found. Experience is scored as 0; this does not disqualify a fresher."
+    else:
+        return _empty_category(weight, "PENDING_EVIDENCE", "Relevant roles were found, but their dates are missing or only year-level. HR review is required before assigning duration points.")
+
+    score = (100.0 if total_years > 0 else 0.0) if target == 0 else min(100.0, total_years / target * 100.0)
+    target_text = "any relevant experience" if target == 0 else "{} years".format(target)
     return {
-        "score": round(score, 2), "weight": weight, "weighted_points": None,
+        "score": round(score, 2),
+        "weight": weight,
+        "weighted_points": None,
         "evidence_status": "SCORED",
-        "explanation": f"Extracted experience: {item.years:g} years; job minimum: {target:g} years.",
-        "evidence": _quote_dicts(item.evidence),
+        "explanation": "{} Experience target: {}.".format(explanation, target_text),
+        "evidence": _quote_dicts(source_quotes),
     }
 
 
