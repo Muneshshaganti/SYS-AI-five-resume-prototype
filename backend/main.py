@@ -1,6 +1,8 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, status
+
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -18,12 +20,26 @@ from app.api.interview_routes import router as interview_router
 from app.api.platform_routes import router as platform_router
 from jd_routes import router as jd_router
 from app.db.session import engine
+from app.services.local_ats_worker import LocalATSWorkerSupervisor
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    """Start the opt-in local ATS worker in development and stop it on shutdown."""
+    supervisor = LocalATSWorkerSupervisor()
+    supervisor.start()
+    application.state.local_ats_worker_supervisor = supervisor
+    try:
+        yield
+    finally:
+        supervisor.stop()
 
 
 app = FastAPI(
     title="SYS-AI Recruitment API",
     description="Backend API for the SYS-AI Recruitment Platform",
     version="1.1.0",
+    lifespan=lifespan,
 )
 
 app.include_router(admin_router)
