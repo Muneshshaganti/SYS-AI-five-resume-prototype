@@ -55,6 +55,11 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("internship", prompt.lower())
         self.assertIn("apprenticeship", prompt.lower())
         self.assertIn("Python calculates duration", prompt)
+        schema = lambda_function._result_schema()
+        position_schema = schema["properties"]["candidate_evidence"]["properties"]["experience"]["properties"]["positions"]["items"]
+        experience_type = position_schema["properties"]["experience_type"]
+        self.assertIn("internship", experience_type["enum"])
+        self.assertIn("experience_type", position_schema["required"])
         self.assertIn("Never infer", prompt)
 
     def test_gemini_client_stays_alive_during_generation_request(self):

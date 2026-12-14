@@ -36,6 +36,7 @@ type EvidenceQuote = {
 
 type ExtractedExperiencePosition = {
   role_title: string;
+  experience_type?: string;
   company?: string | null;
   start_date?: string | null;
   end_date?: string | null;
@@ -117,6 +118,11 @@ type Application = {
   resume_file_name?: string | null;
   resume_preview_available?: boolean;
   candidate_reported_experience?: string | null;
+  work_preferences?: {
+    current_location?: string | null;
+    willing_to_relocate?: boolean | null;
+    preferred_locations?: string[];
+  } | null;
   created_at: string;
   updated_at: string;
   ats_score: ATSResult | null;
@@ -517,7 +523,7 @@ export default function CandidateDetail() {
                   {evidence.experience.positions?.length ? evidence.experience.positions.map((position, index) => (
                     <div className="cp-resume-record" key={`${position.role_title}-${index}`}>
                       <strong>{position.role_title}{position.company ? ` · ${position.company}` : ''}</strong>
-                      <span>{[position.start_date, position.end_date].filter(Boolean).join(' – ') || 'Dates not stated'}</span>
+                      <span>{formatStatus(position.experience_type || 'unknown')} · {[position.start_date, position.end_date].filter(Boolean).join(' – ') || 'Dates not stated'}</span>
                       {position.summary && <p>{position.summary}</p>}
                       <EvidenceQuotes quotes={position.evidence} />
                     </div>
@@ -679,6 +685,12 @@ export default function CandidateDetail() {
             <div><span>Application status</span><StatusPill value={activeApplication?.status} /></div>
             <div><span>Processing</span><StatusPill value={activeApplication?.processing_status} /></div>
             <div><span>Reported experience</span><strong>{activeApplication?.candidate_reported_experience || 'Not provided'}</strong></div>
+            <div><span>Current work location</span><strong>{activeApplication?.work_preferences?.current_location || candidate.location || 'Not provided'}</strong></div>
+            <div><span>Willing to relocate</span><strong>
+              {activeApplication?.work_preferences?.willing_to_relocate === true ? 'Yes'
+                : activeApplication?.work_preferences?.willing_to_relocate === false ? 'No' : 'Not specified'}
+            </strong></div>
+            <div><span>Preferred locations</span><strong>{activeApplication?.work_preferences?.preferred_locations?.join(', ') || 'Not provided'}</strong></div>
             <div><span>Applied</span><strong>{dateText(activeApplication?.created_at)}</strong></div>
           </div>
         </section>
