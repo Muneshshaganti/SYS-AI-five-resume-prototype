@@ -288,7 +288,11 @@ export default function ATSConfig() {
         setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
         const criteria = config.criteria || {};
         setRequiredSkills(formatSkills(criteria.required_skills));
-        setMinimumExperience(criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years));
+        setMinimumExperience(
+          legacyFresherPreset || criteria.minimum_experience_years == null
+            ? ''
+            : String(criteria.minimum_experience_years),
+        );
         setMinimumPracticalExperienceMonths(
           criteria.minimum_relevant_experience_months == null
             ? (legacyFresherPreset ? '3' : '')
