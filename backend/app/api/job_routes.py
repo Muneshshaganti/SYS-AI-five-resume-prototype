@@ -183,6 +183,55 @@ def publish_job(
     }
 
 
+@router.post("/{job_id}/close")
+def close_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("HR Admin")),
+):
+    """Close an active job without deleting applications or candidate history."""
+    job = db.query(Job).filter(Job.id == job_id).with_for_update().first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if (job.status or "").casefold() not in {"open", "active", "published"}:
+        raise HTTPException(status_code=409, detail="Only an open job can be closed")
+    job.status = "closed"
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to close job") from exc
+    db.refresh(job)
+    return {"status": "success", "message": "Job closed successfully", "job": serialize_job(job, db.query(func.count(Application.id)).filter(Application.job_id == job.id).scalar() or 0)}
+
+
+@router.post("/{job_id}/reopen")
+def reopen_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("HR Admin")),
+):
+    """Reopen a closed job only while its ATS configuration remains approved."""
+    job = db.query(Job).filter(Job.id == job_id).with_for_update().first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if (job.status or "").casefold() != "closed":
+        raise HTTPException(status_code=409, detail="Only a closed job can be reopened")
+    if not is_hr_approved_config(job.ats_config):
+        raise HTTPException(
+            status_code=409,
+            detail="Approve a valid ATS configuration before reopening this job.",
+        )
+    job.status = "open"
+    try:
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to reopen job") from exc
+    db.refresh(job)
+    return {"status": "success", "message": "Job reopened successfully", "job": serialize_job(job, db.query(func.count(Application.id)).filter(Application.job_id == job.id).scalar() or 0)}
+
+
 @router.put("/{job_id}")
 def update_job(
     job_id: int,
