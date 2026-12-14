@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
+import './HRInterviews.css';
 
 type Application = {
   id: number;
