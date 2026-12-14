@@ -210,6 +210,10 @@ def validate_criteria_against_jd(
         practical_terms = r"\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\b"
         if not re.search(practical_terms, jd_text, flags=re.IGNORECASE):
             issues.append("Practical-experience scoring requires the approved JD to mention internships, trainee roles, apprenticeships or relevant practical experience.")
+        months = re.escape(f"{criteria.minimum_relevant_experience_months:g}")
+        duration_pattern = rf"(?<!\\d){months}\\s*\\+?\\s*(?:months?|mos?)\\b"
+        if not re.search(duration_pattern, jd_text, flags=re.IGNORECASE):
+            issues.append("The configured minimum practical-experience duration is not supported by a matching months requirement in the approved JD.")
 
     if criteria.remote_allowed and not _phrase_in(jd_text, "remote"):
         issues.append("Remote eligibility is not explicitly stated in the approved JD.")
