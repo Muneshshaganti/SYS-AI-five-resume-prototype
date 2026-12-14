@@ -52,6 +52,9 @@ class TestLambdaHandler(unittest.TestCase):
             self.assertIn(category, prompt.lower())
         self.assertIn("scoring weight is 0", prompt)
         self.assertIn("verbatim excerpt", prompt)
+        self.assertIn("internship", prompt.lower())
+        self.assertIn("apprenticeship", prompt.lower())
+        self.assertIn("Python calculates duration", prompt)
         self.assertIn("Never infer", prompt)
 
     def test_gemini_client_stays_alive_during_generation_request(self):
