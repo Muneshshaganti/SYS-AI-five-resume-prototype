@@ -370,6 +370,16 @@ def _classify_experience_type(position: Any) -> str:
     for kind, pattern in patterns:
         if re.search(pattern, source, flags=re.IGNORECASE):
             return kind
+
+    # A resume entry in the experience section can be treated as employment
+    # when both its role title and employer are independently supported by
+    # that record's verbatim citations and no more specific type was found.
+    if (
+        position.company
+        and _quotes_contain(position.evidence, position.role_title)
+        and _quotes_contain(position.evidence, position.company)
+    ):
+        return "employment"
     return "unknown"
 
 
