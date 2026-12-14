@@ -211,7 +211,7 @@ def validate_criteria_against_jd(
         if not re.search(practical_terms, jd_text, flags=re.IGNORECASE):
             issues.append("Practical-experience scoring requires the approved JD to mention internships, trainee roles, apprenticeships or relevant practical experience.")
         months = re.escape(f"{criteria.minimum_relevant_experience_months:g}")
-        duration_pattern = rf"(?<!\\d){months}\\s*\\+?\\s*(?:months?|mos?)\\b"
+        duration_pattern = rf"(?<!\d){months}\s*\+?\s*(?:months?|mos?)\b"
         if not re.search(duration_pattern, jd_text, flags=re.IGNORECASE):
             issues.append("The configured minimum practical-experience duration is not supported by a matching months requirement in the approved JD.")
 
