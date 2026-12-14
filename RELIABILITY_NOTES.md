@@ -7,7 +7,7 @@ This checklist describes the existing S3 → SQS → Lambda workflow and its int
 - Public application intake stores resume objects at `applications/{application_id}/resumes/{uuid}.{pdf|docx}`. Identity-reference photos use `applications/{application_id}/identity-photo/…` and must not be sent through ATS screening.
 - S3 event notifications should cover the private application documents bucket. Lambda ignores identity-photo events, generated screening-result objects, and unlinked legacy uploads.
 - Lambda calls the HTTPS `ATS_API_BASE_URL` internal context endpoint to load the PostgreSQL application, its HR-approved ATS config, and the pinned approved JD version. The API reads that exact approved version from the existing JD DynamoDB table.
-- Gemini returns candidate evidence only. The shared deterministic service validates only positively weighted criteria against the approved JD and computes scores in Python. A score is withheld when active-weight evidence is incomplete or ambiguous; all outcomes require human review. The current scorer version is `2.2.0`.
+- Gemini returns candidate evidence only. The shared deterministic service validates only positively weighted criteria against the approved JD and computes scores in Python. A score is withheld when active-weight evidence is incomplete or ambiguous; all outcomes require human review. The current scorer version is `2.3.0`.
 - Results are written to private S3 and the existing role-specific results table, then synchronized to PostgreSQL through a timestamped HMAC request. A result identity includes application ID, resume SHA-256, JD role/version/hash, scorer version, and ATS configuration version/fingerprint.
 - On retry, Lambda checks the S3 result for that exact identity, retries DynamoDB persistence and API synchronization, then acknowledges the message only after those writes succeed. SQS partial batch responses must be enabled so failed messages are retried individually.
 - S3, DynamoDB, and PostgreSQL writes are separate operations. S3 result storage and DynamoDB storage are replayable; monitor and reconcile a prolonged API/database outage.
@@ -62,13 +62,18 @@ Run `scripts/package_lambda.sh` from any directory to create a ZIP under a fresh
 
 Configure the Lambda handler as `lambda_function.lambda_handler`. For a ZIP above 50 MB, upload it to a private S3 bucket in the same Region and pass the bucket/key to `aws lambda update-function-code`; do not try to send a large package directly through the Lambda API.
 
-## Gemini evidence profile and ATS scorer 2.2.0
+## Gemini evidence profile and ATS scorer 2.3.0
+- Fresher / Internship scoring supports a separate relevant-practical-experience target in months. Verified internships, apprenticeships, trainee roles, employment, freelance and contract roles can count when the HR-approved policy includes their type and resume excerpts support role relevance and duration.
+- Duration is never inferred from date subtraction. For an explicit duration range such as 4–6 months, the scorer uses the lower bound. Overlapping roles are not added together; only the longest individually evidenced relevant record is credited.
+- Fresher experience can be optional. When no qualifying practical role is listed, the Experience category is marked `NOT_APPLICABLE` and excluded from the scoring denominator rather than automatically receiving zero. HR can mark practical experience mandatory.
+- Candidate application intake records current work location, preferred locations and an optional relocation answer. Location mismatches with no relocation answer remain pending HR confirmation; only an explicit no-relocation answer with no matching preferred location produces a zero. Remote jobs continue to exclude location scoring.
+- The default Fresher / Internship profile is 35% skills, 15% relevant experience, 15% education, 25% projects, 5% certifications and 5% location. HR must review and approve the role-specific criteria and work-mode policy before publishing a job.
 
 - Gemini is instructed to extract all six categories even when one or more ATS weights are 0%: technical skills, employment history, education records, projects, earned certifications, and explicitly stated location.
 - Experience positions and education records are persisted with verbatim excerpts. Total years of experience are scored only when an explicit total-years figure has supporting evidence; employment dates alone are not converted into an estimated score.
 - Zero-weight categories remain in the extracted candidate profile and appear as `NOT_APPLICABLE` in scoring. They do not block approved-JD validation, evidence coverage, or score publication.
 - Lambda sends `candidate_evidence` to the signed FastAPI result-sync endpoint. The PostgreSQL ATS result stores the extracted profile in its existing JSON evidence column, and Candidate Detail renders all six categories with source excerpts.
-- API and Lambda must run the same `SCORING_VERSION` (`2.2.0`). Deploy the matching FastAPI version and Lambda package as a coordinated release. A local API at `127.0.0.1` on a developer Mac is not reachable from AWS Lambda; `ATS_API_BASE_URL` must be the deployed HTTPS API endpoint.
+- API and Lambda must run the same `SCORING_VERSION` (`2.3.0`). Deploy the matching FastAPI version and Lambda package as a coordinated release. A local API at `127.0.0.1` on a developer Mac is not reachable from AWS Lambda; `ATS_API_BASE_URL` must be the deployed HTTPS API endpoint.
 
 ## Operational limitations
 
