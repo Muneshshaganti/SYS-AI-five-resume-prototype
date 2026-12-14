@@ -26,7 +26,7 @@ export default function Invitations() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [providerStatus, setProviderStatus] = useState<Record<string, string>>({});
-  const [channels, setChannels] = useState<string[]>(['EMAIL']);
+  const [channels, setChannels] = useState<string[]>([]);
   const [expiresInHours, setExpiresInHours] = useState(72);
   const [createdLinks, setCreatedLinks] = useState<{ application_id: number; candidate_invitation_url: string; deliveries: Delivery[] }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,23 +43,46 @@ export default function Invitations() {
     setInvitations(response.data?.invitations || []);
   };
 
-  useEffect(() => {
-    Promise.all([
+  const loadPageData = async () => {
+    setLoading(true);
+    setError('');
+    const results = await Promise.allSettled([
       api.get('/jobs/'),
       api.get('/candidates/applications'),
       api.get('/assessments/provider-status'),
       api.get('/assessments/invitations'),
-    ]).then(([jobResponse, applicationResponse, statusResponse, invitationResponse]) => {
-      const jobItems = jobResponse.data?.jobs || [];
+    ]);
+    const failures: string[] = [];
+
+    if (results[0].status === 'fulfilled') {
+      const jobItems = results[0].value.data?.jobs || [];
       setJobs(jobItems);
-      setJobId(jobItems[0] ? String(jobItems[0].id) : '');
-      setApplications(applicationResponse.data?.applications || []);
-      setProviderStatus(statusResponse.data || {});
-      setInvitations(invitationResponse.data?.invitations || []);
-    }).catch((requestError: any) => {
-      setError(requestError?.response?.data?.detail || 'Invitation data could not be loaded.');
-    }).finally(() => setLoading(false));
-  }, []);
+      setJobId((current) => current || (jobItems[0] ? String(jobItems[0].id) : ''));
+    } else failures.push('Jobs');
+
+    if (results[1].status === 'fulfilled') {
+      setApplications(results[1].value.data?.applications || []);
+    } else failures.push('Applications');
+
+    if (results[2].status === 'fulfilled') {
+      const status = results[2].value.data || {};
+      setProviderStatus(status);
+      setChannels(['EMAIL', 'WHATSAPP'].filter((channel) =>
+        status[channel.toLowerCase()] === 'CONFIGURED',
+      ));
+    } else failures.push('Provider status');
+
+    if (results[3].status === 'fulfilled') {
+      setInvitations(results[3].value.data?.invitations || []);
+    } else failures.push('Issued invitations');
+
+    if (failures.length) {
+      setError('Some invitation data could not be loaded: ' + failures.join(', ') + '. Use Refresh to retry.');
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => { void loadPageData(); }, []);
 
   useEffect(() => {
     if (!jobId) { setBlueprints([]); setBlueprintId(''); return; }
@@ -71,6 +94,15 @@ export default function Invitations() {
       })
       .catch((requestError: any) => setError(requestError?.response?.data?.detail || 'Published assessments could not be loaded.'));
   }, [jobId]);
+
+  const providerConfigured = (channel: string) =>
+    providerStatus[channel.toLowerCase()] === 'CONFIGURED';
+
+  const toggleChannel = (channel: string, enabled: boolean) => {
+    setChannels((current) => enabled
+      ? Array.from(new Set([...current, channel]))
+      : current.filter((item) => item !== channel));
+  };
 
   const issueInvitations = async () => {
     if (!blueprintId || selectedIds.length === 0) { toast.error('Select a published assessment and at least one candidate.'); return; }
@@ -120,16 +152,19 @@ export default function Invitations() {
   return <div className="w-full">
     <div className="page-header">
       <div><h1>Assessment Invitations</h1><div className="sub">Issue unique candidate links and inspect provider acceptance, expiry, attempts and review status.</div></div>
+      <button className="btn btn-outline" type="button" onClick={() => void loadPageData()} disabled={loading}>
+        {loading ? 'Refreshing…' : 'Refresh'}
+      </button>
     </div>
     {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
     <div className="card card-pad mb-16">
       <div className="section-title">Provider configuration</div>
       <div className="flex gap-16 flex-wrap text-sm">
-        <span>Email: <b>{providerStatus.email || 'UNKNOWN'}</b></span>
-        <span>WhatsApp: <b>{providerStatus.whatsapp || 'UNKNOWN'}</b></span>
+        <span>Email: <b className={providerConfigured('EMAIL') ? 'text-green-700' : 'text-amber-700'}>{providerStatus.email || 'UNKNOWN'}</b></span>
+        <span>WhatsApp: <b className={providerConfigured('WHATSAPP') ? 'text-green-700' : 'text-amber-700'}>{providerStatus.whatsapp || 'UNKNOWN'}</b></span>
         <span>Assessment AI: <b>{providerStatus.assessment_ai || 'UNKNOWN'}</b></span>
       </div>
-      <p className="text-xs text-slate mt-8">ACCEPTED means the provider accepted the request; it does not confirm recipient delivery. NOT_CONFIGURED means no message was sent.</p>
+      <p className="text-xs text-slate mt-8">ACCEPTED means the provider accepted the request; it does not confirm recipient delivery. NOT_CONFIGURED means no message was sent. When neither delivery provider is configured, you can still create an invitation and securely share its candidate link manually.</p>
     </div>
     <div className="card card-pad mb-16">
       <div className="section-title">Create candidate invitations</div>
@@ -142,8 +177,14 @@ export default function Invitations() {
         </select></div>
         <div className="field"><label>Invitation expiry (hours)</label><input type="number" min={1} max={720} value={expiresInHours} onChange={(event) => setExpiresInHours(Number(event.target.value))} /></div>
         <div className="field"><label>Delivery channels</label><div className="flex gap-16 mt-8">
-          {['EMAIL', 'WHATSAPP'].map((channel) => <label key={channel} className="flex items-center gap-8"><input type="checkbox" checked={channels.includes(channel)} onChange={(event) => setChannels((items) => event.target.checked ? [...items, channel] : items.filter((value) => value !== channel))} />{channel}</label>)}
-        </div></div>
+          {['EMAIL', 'WHATSAPP'].map((channel) => <label key={channel} className="flex items-center gap-8" title={providerConfigured(channel) ? 'Send through configured provider' : channel + ' provider is not configured'}>
+            <input type="checkbox" checked={channels.includes(channel)} disabled={!providerConfigured(channel)}
+              onChange={(event) => toggleChannel(channel, event.target.checked)} />
+            {channel} {!providerConfigured(channel) && <span className="text-xs text-slate">(not configured)</span>}
+          </label>)}
+        </div>
+        <p className="text-xs text-slate mt-8">{channels.length ? 'Selected delivery channels: ' + channels.join(', ') : 'No delivery channel selected. The invitation will still be created; HR can share the generated candidate link manually.'}</p>
+        </div>
       </div>
       <div className="section-title mt-16">Eligible applications for the selected job</div>
       <div className="text-xs text-slate mb-8">{eligibleApplications.length} eligible application(s)</div>
@@ -154,11 +195,11 @@ export default function Invitations() {
         </tr>)}
         {eligibleApplications.length === 0 && <tr><td colSpan={4}>No eligible applications for this job.</td></tr>}
       </tbody></table></div>
-      <button className="btn btn-primary mt-16" disabled={busy || !blueprintId || !selectedIds.length || !channels.length} onClick={() => void issueInvitations()}>{busy ? 'Processing…' : 'Issue ' + selectedIds.length + ' invitation(s)'}</button>
+      <button className="btn btn-primary mt-16" disabled={busy || !blueprintId || !selectedIds.length} onClick={() => void issueInvitations()}>{busy ? 'Processing…' : 'Issue ' + selectedIds.length + ' invitation(s)'}</button>
     </div>
     {createdLinks.length > 0 && <div className="card card-pad mb-16">
       <div className="section-title">Invitation link details</div>
-      <p className="text-xs text-slate mb-8">Copy a candidate link only when provider delivery is NOT_CONFIGURED or FAILED. These links contain one-time access tokens.</p>
+      <p className="text-xs text-slate mb-8">Candidate links contain one-time access tokens. Share them only with the intended candidate using an approved secure channel. Retrying delivery rotates the token and invalidates earlier links.</p>
       {createdLinks.map((item, index) => <div key={index} className="border-b py-8">
         <div className="text-sm">Application #{item.application_id} · {item.deliveries.map((delivery) => delivery.channel + ': ' + delivery.status).join(' · ')}</div>
         <div className="flex gap-8 mt-8 flex-wrap"><code className="text-xs break-all">{item.candidate_invitation_url}</code><button className="btn btn-outline btn-sm" onClick={() => { void navigator.clipboard.writeText(item.candidate_invitation_url); toast.success('Invitation link copied.'); }}>Copy link</button></div>
@@ -172,7 +213,10 @@ export default function Invitations() {
           <td>{item.assessment_title}</td><td>{item.status}</td><td>{new Date(item.expires_at).toLocaleString()}</td><td>{item.attempt_status || 'NOT_STARTED'}</td>
           <td>{item.deliveries.map((delivery) => <div key={delivery.id} className="text-xs">{delivery.channel}: {delivery.status} ({delivery.provider})</div>)}</td>
           <td><div className="flex gap-4 flex-wrap">
-            {['EMAIL', 'WHATSAPP'].map((channel) => <button key={channel} className="btn btn-ghost btn-sm" disabled={busy || ['SUBMITTED','REVOKED','EXPIRED'].includes(item.status)} onClick={() => void retryDelivery(item.id, channel)}>Retry {channel}</button>)}
+            {['EMAIL', 'WHATSAPP'].map((channel) => <button key={channel} className="btn btn-ghost btn-sm"
+              disabled={busy || !providerConfigured(channel) || ['SUBMITTED','REVOKED','EXPIRED','DECLINED'].includes(item.status)}
+              title={!providerConfigured(channel) ? channel + ' provider is not configured' : 'Retry delivery and rotate the invitation token'}
+              onClick={() => void retryDelivery(item.id, channel)}>Retry {channel}</button>)}
             <button className="btn btn-ghost btn-sm" disabled={busy || ['SUBMITTED','REVOKED'].includes(item.status)} onClick={() => void revokeInvitation(item.id)}>Revoke</button>
           </div></td>
         </tr>)}
