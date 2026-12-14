@@ -361,6 +361,7 @@ def _classify_experience_type(position: Any) -> str:
         ("internship", r"\bintern(?:ship)?\b"),
         ("apprenticeship", r"\bapprentice(?:ship)?\b"),
         ("trainee", r"\btrainee\b"),
+        ("training", r"\btraining\b"),
         ("freelance", r"\bfreelanc(?:e|er|ing)\b"),
         ("contract", r"\bcontract(?:or|ual)?\b"),
         ("volunteer", r"\bvolunteer(?:ing)?\b"),
