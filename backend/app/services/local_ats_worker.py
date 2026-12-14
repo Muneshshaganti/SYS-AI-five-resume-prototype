@@ -9,6 +9,8 @@ import logging
 import os
 import subprocess
 import sys
+
+from sqlalchemy.engine import make_url
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -59,6 +61,18 @@ class LocalATSWorkerSupervisor:
             raise RuntimeError("LOCAL_ATS_WORKER_INTERVAL_SECONDS must be at least 1.")
         if not 1 <= batch_size <= 200:
             raise RuntimeError("LOCAL_ATS_WORKER_BATCH_SIZE must be between 1 and 200.")
+
+        database_url = os.getenv("DATABASE_URL", "").strip()
+        if not database_url:
+            raise RuntimeError("DATABASE_URL must be configured before starting the local ATS worker.")
+        try:
+            database_host = make_url(database_url).host
+        except Exception as exc:
+            raise RuntimeError("DATABASE_URL is invalid; the local ATS worker was not started.") from exc
+        if database_host not in {"localhost", "127.0.0.1"}:
+            raise RuntimeError(
+                "The local ATS worker only writes to localhost/127.0.0.1 PostgreSQL."
+            )
 
         command = [
             sys.executable,
