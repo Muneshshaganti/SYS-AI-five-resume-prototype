@@ -261,15 +261,23 @@ export default function ATSConfig() {
         setJdRole(config.criteria?.jd_role || suggestJdRole(selectedJob));
         setJdDraft(null);
         const loadedWeights = { ...DEFAULT_WEIGHTS, ...(config.weights || {}) } as Record<WeightKey, number>;
-        setWeights(loadedWeights);
-        setRecruitmentProfile(inferRecruitmentProfile(config.recruitment_profile, loadedWeights));
+        const loadedProfile = inferRecruitmentProfile(config.recruitment_profile, loadedWeights);
+        const legacyFresherPreset = loadedProfile === 'fresher_internship'
+          && config.criteria?.minimum_relevant_experience_months == null
+          && Number(loadedWeights.experience) === 0;
+        setWeights(legacyFresherPreset ? { ...PROFILE_PRESETS.fresher_internship.weights } : loadedWeights);
+        setRecruitmentProfile(loadedProfile);
         setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
         setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
         setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
         const criteria = config.criteria || {};
         setRequiredSkills(formatSkills(criteria.required_skills));
         setMinimumExperience(criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years));
-        setMinimumPracticalExperienceMonths(criteria.minimum_relevant_experience_months == null ? '' : String(criteria.minimum_relevant_experience_months));
+        setMinimumPracticalExperienceMonths(
+          criteria.minimum_relevant_experience_months == null
+            ? (legacyFresherPreset ? '3' : '')
+            : String(criteria.minimum_relevant_experience_months),
+        );
         setExperienceRequired(Boolean(criteria.experience_required));
         setMinimumEducation(criteria.minimum_education_level || '');
         setEducationFields(listValue(criteria.relevant_education_fields));
@@ -649,7 +657,7 @@ export default function ATSConfig() {
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
     { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
     { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
-    { key: 'location', label: 'Location', description: 'Exact match against approved work locations' },
+    { key: 'location', label: 'Location', description: 'Current or preferred work location and confirmed relocation preference; unknown suitability goes to HR review' },
   ];
 
   return (
