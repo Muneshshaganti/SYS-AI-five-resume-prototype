@@ -422,7 +422,10 @@ def _experience_record_is_relevant(criteria: ATSJobCriteria, position: Any) -> b
     terms.extend(criteria.project_keywords)
     terms.extend(ROLE_FAMILY_TERMS.get(criteria.jd_role or "", ()))
     terms = [term.strip() for term in terms if isinstance(term, str) and term.strip()]
-    return bool(terms) and any(_phrase_in(source, term) for term in terms)
+    # If no role-family, skill or project terms were configured, do not
+    # silently discard every resume role as unrelated. The enclosing approved
+    # JD/configuration validator still requires a specific role before HR save.
+    return not terms or any(_phrase_in(source, term) for term in terms)
 
 
 EXPERIENCE_MONTH_NAMES = {
@@ -570,8 +573,16 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         # for undated roles use only the largest value to avoid double counting.
         months = max(float(date_months), duration_months)
         score = min(100.0, months / target_months * 100.0) if target_months > 0 else 100.0
-        source_kind = "month-level date ranges" if date_months else "explicit duration excerpts"
-        explanation = f"Verified role-relevant practical experience: {months:g} months from {source_kind}; HR target: {target_months:g} months. Only cited, role-relevant work is counted; overlapping date ranges are counted once."
+        if date_months:
+            explanation = (
+                f"Verified role-relevant practical experience: {months:g} months from month-level date ranges; "
+                f"HR target: {target_months:g} months. Only cited, role-relevant work is counted; overlapping date ranges are counted once."
+            )
+        else:
+            explanation = (
+                f"Verified role-relevant practical experience: at least {months:g} months from explicit duration excerpts; "
+                f"HR target: {target_months:g} months. Duration ranges use their lower bound to avoid inflating experience."
+            )
         if kinds:
             explanation += " Qualifying role types: " + ", ".join(sorted(kinds)) + "."
         if incomplete:
