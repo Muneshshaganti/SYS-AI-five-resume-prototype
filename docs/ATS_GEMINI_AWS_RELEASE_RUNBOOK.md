@@ -4,13 +4,17 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.2.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.3.0`.
 
 - Gemini extracts evidence only. It does not return candidate scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
 - Every reported item must include a verbatim resume excerpt. Unsupported citations invalidate that category and are not published as evidence.
 - A category at 0% weight is retained in the extracted candidate profile but marked `NOT_APPLICABLE` in scoring. It cannot make the candidate score pending or invalid.
 - Experience dates are retained as employment history. Total years are scored only when a total is explicitly stated and supported by a quoted excerpt; years are not invented by subtracting dates.
+- Fresher / Internship profiles can instead use a minimum relevant-practical-experience target in months. Internship, apprenticeship, trainee, employment, freelance and contract roles are classified only when their type is explicitly stated in cited resume text and included in the HR-approved experience policy. Duration ranges use the lower bound; dates alone are never converted into duration, and overlapping roles are not summed.
+- Practical experience can be optional. When a fresher has no qualifying experience entry, that category is excluded from the applicable scoring denominator rather than scored zero. When the role requires it, absence is scored according to the approved mandatory policy.
+- Candidate application intake stores work preferences per application: current location, preferred locations, and optional willingness to relocate. Location mismatches with no relocation answer remain pending HR confirmation, not an automatic zero. An explicit refusal to relocate with no preferred-location match is scored zero. Remote roles do not score location.
+- The current Fresher / Internship preset is Skills 35%, Relevant Experience 15%, Education 15%, Projects 25%, Certifications 5%, and Location 5%. HR must confirm onsite/hybrid/remote expectations and location requirements in the approved JD.
 - Python calculates the score from HR-approved weights. Gemini never scores or recommends hiring.
 - Scanned/image-only PDFs are not OCR-processed by this worker. They remain a processing failure until a separately tested OCR path is deployed.
 
@@ -20,7 +24,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.2.0`.
+- `SCORING_VERSION` is `2.3.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
