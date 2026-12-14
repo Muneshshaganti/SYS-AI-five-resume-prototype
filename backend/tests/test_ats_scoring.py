@@ -219,10 +219,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             positions=[ExperienceRecord(
                 role_title="Python Developer",
                 company="Example",
-                start_date="2021",
-                end_date="2024",
+                start_date=None,
+                end_date=None,
                 summary="Built Python services.",
-                evidence=[quote("Python Developer at Example, 2021 to 2024")],
+                evidence=[quote("Python Developer at Example")],
             )],
         ))
         result = calculate_ats_score(criteria, evidence)
@@ -427,11 +427,120 @@ class DeterministicATSScoringTests(unittest.TestCase):
     def test_result_identity_changes_when_scoring_inputs_change(self):
         config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
         fingerprint = configuration_fingerprint(config)
-        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.1.0", config_version=1, config_fingerprint=fingerprint)
+        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.2.0", config_version=1, config_fingerprint=fingerprint)
         identity = build_result_identity(**base)
         changed = build_result_identity(**{**base, "config_version": 2})
         self.assertNotEqual(identity, changed)
 
+
+
+
+    def test_relevant_internship_dates_count_as_experience_for_fresher_roles(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Java")],
+            minimum_experience_years=0,
+        )
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None, evidence=[],
+            positions=[ExperienceRecord(
+                role_title="Java Developer Intern", company="Example Labs",
+                start_date="Jan 2025", end_date="Jun 2025",
+                summary="Built Java REST APIs during the internship.",
+                evidence=[quote("Java Developer Intern at Example Labs from Jan 2025 to Jun 2025; built Java REST APIs.")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence, weights, thresholds=ATSThresholds(minimum_evidence_coverage=0))
+        experience = result["category_scores"]["experience"]
+        self.assertEqual(experience["evidence_status"], "SCORED")
+        self.assertEqual(experience["score"], 100.0)
+        self.assertIn("internship", experience["explanation"].lower())
+
+    def test_unrelated_internship_does_not_inflate_role_relevant_experience(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern", required_skills=[SkillRequirement(name="Java")],
+            minimum_experience_years=0,
+        )
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None, evidence=[],
+            positions=[ExperienceRecord(
+                role_title="Marketing Intern", company="MarketCo",
+                start_date="Jan 2025", end_date="Jun 2025",
+                summary="Supported marketing campaigns.",
+                evidence=[quote("Marketing Intern at MarketCo from Jan 2025 to Jun 2025.")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence, weights)
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 0.0)
+        self.assertIn("none matched", result["category_scores"]["experience"]["explanation"].lower())
+
+    def test_overlapping_relevant_internships_are_not_double_counted(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern", required_skills=[SkillRequirement(name="Java")],
+            minimum_experience_years=1,
+        )
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None, evidence=[],
+            positions=[
+                ExperienceRecord(
+                    role_title="Java Developer Intern", company="Example Labs",
+                    start_date="Jan 2025", end_date="Jun 2025", summary="Built Java APIs.",
+                    evidence=[quote("Java Developer Intern at Example Labs from Jan 2025 to Jun 2025; built Java APIs.")],
+                ),
+                ExperienceRecord(
+                    role_title="Backend Engineering Intern", company="Another Labs",
+                    start_date="May 2025", end_date="Aug 2025", summary="Built Java backend services.",
+                    evidence=[quote("Backend Engineering Intern at Another Labs from May 2025 to Aug 2025; built Java backend services.")],
+                ),
+            ],
+        ))
+        result = calculate_ats_score(criteria, evidence, weights)
+        self.assertEqual(result["category_scores"]["experience"]["score"], 66.67)
+        self.assertIn("counted once", result["category_scores"]["experience"]["explanation"])
+
+    def test_empty_experience_history_is_scored_zero_for_fresher_profiles(self):
+        criteria = ATSJobCriteria(minimum_experience_years=0)
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(experience=ExperienceEvidence(years=None, evidence=[], positions=[])),
+            weights,
+        )
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 0.0)
+
+    def test_experience_dates_must_be_supported_by_role_excerpts(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern", required_skills=[SkillRequirement(name="Java")],
+            minimum_experience_years=0,
+        )
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None, evidence=[],
+            positions=[ExperienceRecord(
+                role_title="Java Developer Intern", company="Example Labs",
+                start_date="Jan 2025", end_date="Jun 2025", summary="Built Java APIs.",
+                evidence=[quote("Java Developer Intern at Example Labs from Feb 2025 to Jun 2025; built Java APIs.")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "INVALID_EVIDENCE")
+        self.assertIsNone(result["category_scores"]["experience"]["score"])
+
+    def test_fresher_zero_year_target_accepts_month_based_approved_jd(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Java")],
+            minimum_experience_years=0,
+        )
+        validated = validate_criteria_against_jd(
+            criteria,
+            "Java Developer Intern. Experience: 0–6 Months. Required skill: Java.",
+        )
+        self.assertEqual(validated.minimum_experience_years, 0)
 
 if __name__ == "__main":
     unittest.main()
