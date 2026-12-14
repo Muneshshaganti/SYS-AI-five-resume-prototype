@@ -16,7 +16,7 @@ from app.db.session import get_db
 from app.models.assessment import (
     AssessmentAnswer, AssessmentAttempt, AssessmentBlueprint, AssessmentInvitation,
     AssessmentQuestion, AssessmentQuestionVersion, AssessmentResult, AssessmentSection,
-    NotificationDelivery,
+    NotificationDelivery, ProctoringEvent, ProctoringReviewAction,
 )
 from app.models.job import Job
 from app.models.recruitment import Application, ApplicationEvent, Candidate
@@ -24,14 +24,19 @@ from app.models.user import User
 from app.schemas.assessment import (
     AnswerSaveRequest, BlueprintCreate, BlueprintUpdate, ConsentRequest,
     HRReviewRequest, InvitationCreate, QuestionInput,
+    ProctoringEventRequest, ProctoringReviewRequest, CodeExecutionRequest,
 )
 from app.services import assessment_notifications
+from app.services.code_execution import (
+    CodeExecutionNotConfigured, CodeExecutionProviderError, execute_candidate_code,
+)
 
 
 router = APIRouter(prefix="/api/v1/assessments", tags=["Assessments"])
 candidate_router = APIRouter(prefix="/api/v1/candidate-assessments", tags=["Candidate Assessments"])
 HR = ("HR Admin", "Recruiter")
 REVIEWERS = ("HR Admin", "Recruiter", "Interviewer", "Reviewer")
+PROCTORING_CONSENT_VERSION = "browser-telemetry-v1"
 
 
 def _now() -> datetime:
@@ -235,6 +240,8 @@ def _invitation_summary(invitation: AssessmentInvitation) -> dict:
         "status": invitation.status,
         "expires_at": invitation.expires_at,
         "consented_at": invitation.consented_at,
+        "proctoring_enabled": invitation.proctoring_consented_at is not None,
+        "proctoring_consent_version": invitation.proctoring_consent_version,
         "candidate_name": invitation.application.candidate.full_name,
         "job_title": invitation.application.job.title,
         "assessment_title": invitation.blueprint.title,
@@ -260,21 +267,31 @@ def _record_delivery(
         .count()
     )
     attempt_number = previous_attempt + 1
-    idem = hashlib.sha256(f"assessment-invitation:{invitation.id}:{channel}:{attempt_number}".encode()).hexdigest()
+    idem = hashlib.sha256(
+        f"assessment-invitation:{invitation.id}:{channel}:{attempt_number}".encode()
+    ).hexdigest()
+    delivery_reference = secrets.token_urlsafe(24)
     if channel == "EMAIL":
         result = assessment_notifications.send_email(
             recipient,
             f"Assessment invitation: {invitation.blueprint.title}",
-            f"Hello {invitation.application.candidate.full_name},\n\nYou are invited to complete {invitation.blueprint.title} for {invitation.application.job.title}.\nOpen your secure assessment link: {invitation_url}\n\nThis link expires at {invitation.expires_at.isoformat()} UTC.",
+            f"Hello {invitation.application.candidate.full_name},\\n\\n"
+            f"You are invited to complete {invitation.blueprint.title} for {invitation.application.job.title}.\\n"
+            f"Open your secure assessment link: {invitation_url}\\n\\n"
+            f"This link expires at {invitation.expires_at.isoformat()} UTC.",
+            delivery_reference=delivery_reference,
         )
     else:
-        result = assessment_notifications.send_whatsapp(recipient, invitation_url)
+        result = assessment_notifications.send_whatsapp(
+            recipient, invitation_url, delivery_reference=delivery_reference
+        )
     delivery = NotificationDelivery(
         invitation_id=invitation.id,
         idempotency_key=idem,
         channel=channel,
         provider=result.get("provider", "UNKNOWN"),
         recipient=recipient,
+        delivery_reference=delivery_reference,
         status=result["status"],
         provider_message_id=result.get("message_id"),
         response_code=result.get("status"),
@@ -282,8 +299,12 @@ def _record_delivery(
         attempt_count=1,
     )
     db.add(delivery)
-    return {"channel": channel, "status": delivery.status, "provider": delivery.provider, "summary": delivery.response_summary}
-
+    return {
+        "channel": channel,
+        "status": delivery.status,
+        "provider": delivery.provider,
+        "summary": delivery.response_summary,
+    }
 
 def _create_invitation(
     db: Session,
@@ -672,6 +693,82 @@ def deactivate_question(
     return {"status": "deactivated", "question_id": question.id}
 
 
+
+@router.get("/proctoring/events")
+def list_proctoring_events(
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    rows = (
+        db.query(ProctoringEvent)
+        .order_by(ProctoringEvent.received_at.desc(), ProctoringEvent.id.desc())
+        .limit(500)
+        .all()
+    )
+    events = []
+    for event in rows:
+        invitation = event.invitation
+        application = invitation.application
+        actions = [
+            {
+                "id": action.id,
+                "action": action.action,
+                "reason": action.reason,
+                "reviewer": action.reviewer.full_name if action.reviewer else None,
+                "reviewed_at": action.created_at,
+            }
+            for action in event.review_actions
+        ]
+        events.append({
+            "id": event.id,
+            "attempt_id": event.attempt_id,
+            "application_id": application.id,
+            "candidate_name": application.candidate.full_name,
+            "job_title": application.job.title,
+            "assessment_title": invitation.blueprint.title,
+            "event_type": event.event_type,
+            "occurred_at": event.occurred_at,
+            "received_at": event.received_at,
+            "evidence_quality": "UNVERIFIED_CLIENT_REPORTED",
+            "event_data": event.event_data,
+            "review_actions": actions,
+            "latest_action": actions[-1]["action"] if actions else "UNREVIEWED",
+        })
+    return {
+        "total": len(events),
+        "events": events,
+        "evidence_note": "Browser events are client-reported indicators, not proof of misconduct. Webcam or microphone media is not collected.",
+    }
+
+
+@router.post("/proctoring/events/{event_id}/review")
+def review_proctoring_event(
+    event_id: int,
+    payload: ProctoringReviewRequest,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    event = db.query(ProctoringEvent).filter(ProctoringEvent.id == event_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Proctoring event not found.")
+    action = ProctoringReviewAction(
+        event_id=event.id,
+        reviewer_id=actor.id,
+        action=payload.action,
+        reason=payload.reason,
+    )
+    db.add(action)
+    db.commit()
+    db.refresh(action)
+    return {
+        "status": "review_recorded",
+        "event_id": event.id,
+        "action_id": action.id,
+        "action": action.action,
+        "reviewed_at": action.created_at,
+    }
+
+
 @router.get("/monitoring/sessions")
 def list_live_exam_sessions(
     db: Session = Depends(get_db),
@@ -1007,9 +1104,94 @@ def candidate_consent(
     if invitation.attempt and invitation.attempt.status == "SUBMITTED":
         raise HTTPException(status_code=409, detail="This assessment has already been submitted.")
     invitation.consented_at = _now()
+    if payload.proctoring_consent:
+        invitation.proctoring_consented_at = _now()
+        invitation.proctoring_consent_version = PROCTORING_CONSENT_VERSION
+    else:
+        invitation.proctoring_consented_at = None
+        invitation.proctoring_consent_version = None
     invitation.status = "CONSENTED"
     db.commit()
     return {"status": "consented", "invitation": _invitation_summary(invitation)}
+
+
+
+@candidate_router.post("/monitoring/events", status_code=201)
+def record_proctoring_event(
+    payload: ProctoringEventRequest,
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if invitation.proctoring_consented_at is None:
+        raise HTTPException(status_code=403, detail="Optional browser telemetry consent was not recorded.")
+    if not attempt or attempt.status != "IN_PROGRESS" or attempt.expires_at <= _now():
+        raise HTTPException(status_code=409, detail="An active assessment attempt is required.")
+    existing = db.query(ProctoringEvent).filter(
+        ProctoringEvent.attempt_id == attempt.id,
+        ProctoringEvent.client_event_id == payload.client_event_id,
+    ).first()
+    if existing:
+        return {"status": "duplicate", "event_id": existing.id}
+    if db.query(ProctoringEvent).filter(ProctoringEvent.attempt_id == attempt.id).count() >= 1000:
+        raise HTTPException(status_code=429, detail="The telemetry event limit for this attempt has been reached.")
+    occurred_at = payload.occurred_at
+    if occurred_at.tzinfo is not None:
+        from datetime import timezone
+        occurred_at = occurred_at.astimezone(timezone.utc).replace(tzinfo=None)
+    if abs((_now() - occurred_at).total_seconds()) > 86400:
+        raise HTTPException(status_code=422, detail="Client event timestamp is outside the accepted time window.")
+    event = ProctoringEvent(
+        attempt_id=attempt.id,
+        invitation_id=invitation.id,
+        client_event_id=payload.client_event_id,
+        event_type=payload.event_type,
+        occurred_at=occurred_at,
+        event_data={"source": "browser_client", "client_reported": True},
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    return {"status": "recorded", "event_id": event.id, "received_at": event.received_at}
+
+
+@candidate_router.post("/invitation/execute")
+def run_candidate_code(
+    payload: CodeExecutionRequest,
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if not attempt or attempt.status != "IN_PROGRESS" or attempt.expires_at <= _now():
+        raise HTTPException(status_code=409, detail="An active assessment attempt is required.")
+    question = (
+        db.query(AssessmentQuestion).join(AssessmentSection)
+        .filter(
+            AssessmentQuestion.id == payload.question_id,
+            AssessmentSection.blueprint_id == invitation.blueprint_id,
+            AssessmentQuestion.active.is_(True),
+        )
+        .first()
+    )
+    if question is None:
+        raise HTTPException(status_code=404, detail="Question does not belong to this assessment.")
+    if question.question_type != "CODING":
+        raise HTTPException(status_code=422, detail="Code execution is only available for CODING questions.")
+    try:
+        result = execute_candidate_code(
+            source_code=payload.source_code,
+            language=payload.language,
+            stdin=payload.stdin,
+        )
+    except CodeExecutionNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CodeExecutionProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"question_id": question.id, **result}
 
 
 @candidate_router.post("/invitation/start")
@@ -1029,7 +1211,7 @@ def start_attempt(
             _submit_attempt(db, invitation, invitation.attempt)
             db.commit()
             raise HTTPException(status_code=410, detail="The assessment time limit expired. The attempt was submitted automatically.")
-        return {"attempt_id": invitation.attempt.id, "status": invitation.attempt.status, "expires_at": invitation.attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
+        return {"attempt_id": invitation.attempt.id, "status": invitation.attempt.status, "expires_at": invitation.attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "proctoring_enabled": invitation.proctoring_consented_at is not None}
     attempt = AssessmentAttempt(
         invitation_id=invitation.id,
         status="IN_PROGRESS",
@@ -1039,7 +1221,7 @@ def start_attempt(
     invitation.status = "IN_PROGRESS"
     db.commit()
     db.refresh(attempt)
-    return {"attempt_id": attempt.id, "status": attempt.status, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
+    return {"attempt_id": attempt.id, "status": attempt.status, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "proctoring_enabled": invitation.proctoring_consented_at is not None}
 
 
 @candidate_router.get("/invitation/questions")

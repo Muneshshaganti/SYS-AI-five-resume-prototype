@@ -11,6 +11,8 @@ from app.models.interview import Interview
 from app.models.recruitment import Application
 from app.models.user import User
 from app.schemas.interview import InterviewCreate, InterviewScorecard, InterviewUpdate
+from app.services import calendar_sync
+from app.services.calendar_sync import CalendarProviderError
 
 
 router = APIRouter(prefix="/api/v1/interviews", tags=["Interviews"])
@@ -44,6 +46,10 @@ def _serialize(item: Interview) -> dict:
         "scheduled_at": _utc(item.scheduled_at),
         "duration_minutes": item.duration_minutes,
         "meeting_url": item.meeting_url,
+        "calendar_provider": item.calendar_provider,
+        "calendar_event_id": item.calendar_event_id,
+        "calendar_status": item.calendar_status or "NOT_CONFIGURED",
+        "calendar_last_error": item.calendar_last_error,
         "status": item.status,
         "overall_score": item.overall_score,
         "recommendation": item.recommendation,
@@ -73,6 +79,57 @@ def _load(db: Session, interview_id: int) -> Interview:
     if item is None:
         raise HTTPException(status_code=404, detail="Interview not found.")
     return item
+
+
+def _sync_calendar_create(db: Session, item: Interview) -> None:
+    application = item.application
+    try:
+        result = calendar_sync.create_event(
+            summary=f"{item.interview_type.title()} interview · {application.candidate.full_name} · {application.job.title}",
+            description=f"SYS-AI interview for application #{application.id}. Interviewer: {item.interviewer.full_name}.",
+            start_at=_utc(item.scheduled_at),
+            duration_minutes=item.duration_minutes,
+            attendees=[application.candidate.email, item.interviewer.email],
+        )
+        item.calendar_status = result.get("status", "FAILED")
+        item.calendar_provider = result.get("provider", "GOOGLE_CALENDAR")
+        item.calendar_event_id = result.get("event_id")
+        if result.get("meeting_url"):
+            item.meeting_url = result["meeting_url"]
+        if item.calendar_status == "FAILED":
+            item.calendar_last_error = result.get("summary", "Calendar event creation failed.")[:500]
+    except CalendarProviderError as exc:
+        item.calendar_status = "FAILED"
+        item.calendar_provider = "GOOGLE_CALENDAR"
+        item.calendar_last_error = str(exc)[:500]
+    db.commit()
+
+
+def _sync_calendar_update(db: Session, item: Interview, *, cancelled: bool = False) -> None:
+    if not item.calendar_event_id:
+        return
+    try:
+        if cancelled:
+            result = calendar_sync.delete_event(event_id=item.calendar_event_id)
+            item.calendar_status = result.get("status", "FAILED")
+        else:
+            application = item.application
+            result = calendar_sync.update_event(
+                event_id=item.calendar_event_id,
+                summary=f"{item.interview_type.title()} interview · {application.candidate.full_name} · {application.job.title}",
+                description=f"SYS-AI interview for application #{application.id}. Interviewer: {item.interviewer.full_name}.",
+                start_at=_utc(item.scheduled_at),
+                duration_minutes=item.duration_minutes,
+                attendees=[application.candidate.email, item.interviewer.email],
+            )
+            item.calendar_status = result.get("status", "FAILED")
+            if result.get("meeting_url"):
+                item.meeting_url = result["meeting_url"]
+        item.calendar_last_error = None
+    except CalendarProviderError as exc:
+        item.calendar_status = "FAILED"
+        item.calendar_last_error = str(exc)[:500]
+    db.commit()
 
 
 def _check_conflict(
@@ -169,6 +226,8 @@ def create_interview(
     )
     db.add(item)
     db.commit()
+    item = _load(db, item.id)
+    _sync_calendar_create(db, item)
     return _serialize(_load(db, item.id))
 
 
@@ -209,6 +268,11 @@ def update_interview(
         setattr(item, field, value)
     item.updated_at = datetime.now(timezone.utc)
     db.commit()
+    item = _load(db, item.id)
+    if item.status == "CANCELLED":
+        _sync_calendar_update(db, item, cancelled=True)
+    elif "scheduled_at" in updates or "duration_minutes" in updates:
+        _sync_calendar_update(db, item)
     return _serialize(_load(db, item.id))
 
 

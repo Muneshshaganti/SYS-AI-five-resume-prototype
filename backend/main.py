@@ -18,6 +18,8 @@ from app.api.dashboard_routes import router as dashboard_router
 from app.api.assessment_routes import router as assessment_router, candidate_router as candidate_assessment_router
 from app.api.interview_routes import router as interview_router
 from app.api.platform_routes import router as platform_router
+from app.api.final_scoring_routes import router as final_scoring_router
+from app.api.webhook_routes import router as webhook_router
 from jd_routes import router as jd_router
 from app.db.session import engine
 from app.services.local_ats_worker import LocalATSWorkerSupervisor
@@ -53,6 +55,8 @@ app.include_router(assessment_router)
 app.include_router(candidate_assessment_router)
 app.include_router(interview_router)
 app.include_router(platform_router)
+app.include_router(final_scoring_router)
+app.include_router(webhook_router)
 app.include_router(jd_router)
 
 app.add_middleware(

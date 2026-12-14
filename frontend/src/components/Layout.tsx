@@ -14,7 +14,7 @@ const PAGE_TITLES: Array<[string, string]> = [
   ['/ats-config', 'ATS Configuration'], ['/candidates', 'Candidates'],
   ['/assessment', 'Assessment Setup'], ['/invitations', 'Invitations'],
   ['/live-monitoring', 'Live Monitoring'], ['/proctoring-review', 'Proctoring Review'],
-  ['/final-review', 'Final Review & Scores'], ['/hr-interviews', 'HR Interviews'],
+  ['/final-review', 'Final Review & Scores'], ['/final-scoring', 'Combined Final Scoring'], ['/hr-interviews', 'HR Interviews'],
   ['/decisions', 'Final Decisions'], ['/analytics', 'Analytics'], ['/settings', 'Settings'],
 ];
 
@@ -36,6 +36,7 @@ const NAV_GROUPS = [
   ] },
   { label: 'Final Decision', items: [
     { to: '/final-review', label: 'Final Review & Scores', icon: ClipboardCheck },
+    { to: '/final-scoring', label: 'Combined Final Scoring', icon: SlidersHorizontal },
     { to: '/hr-interviews', label: 'HR Interviews', icon: CalendarDays },
     { to: '/decisions', label: 'Decisions', icon: CheckCircle2 },
   ] },
@@ -78,7 +79,7 @@ export const Layout = ({ children }: { children?: React.ReactNode }) => {
       candidates: '/candidates', candidateProfile: '/candidates',
       assessmentSetup: '/assessment', invitations: '/invitations',
       liveMonitoring: '/live-monitoring', proctoringReview: '/proctoring-review',
-      finalReview: '/final-review', hrInterview: '/hr-interviews',
+      finalReview: '/final-review', finalScoring: '/final-scoring', hrInterview: '/hr-interviews',
       decisions: '/decisions', analytics: '/analytics', settings: '/settings',
     };
     const candidateRoutes: Record<string, string> = {
