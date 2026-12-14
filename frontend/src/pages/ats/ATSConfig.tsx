@@ -51,6 +51,21 @@ const PROFILE_PRESETS: Record<PresetProfile, ProfilePreset> = {
 };
 
 const PRESET_ENTRIES = Object.entries(PROFILE_PRESETS) as [PresetProfile, ProfilePreset][];
+
+const EXPERIENCE_TYPE_OPTIONS = [
+  ['employment', 'Employment'],
+  ['internship', 'Internship'],
+  ['apprenticeship', 'Apprenticeship'],
+  ['trainee', 'Trainee role'],
+  ['freelance', 'Freelance'],
+  ['contract', 'Contract'],
+  ['training', 'Practical training'],
+  ['volunteer', 'Volunteer work'],
+] as const;
+
+const DEFAULT_COUNTED_EXPERIENCE_TYPES = [
+  'employment', 'internship', 'apprenticeship', 'trainee', 'freelance', 'contract',
+];
 const inferRecruitmentProfile = (
   savedProfile: unknown,
   weights: Record<WeightKey, number>,
@@ -203,6 +218,7 @@ export default function ATSConfig() {
   const [minimumExperience, setMinimumExperience] = useState('');
   const [minimumPracticalExperienceMonths, setMinimumPracticalExperienceMonths] = useState('');
   const [experienceRequired, setExperienceRequired] = useState(false);
+  const [countedExperienceTypes, setCountedExperienceTypes] = useState<string[]>([...DEFAULT_COUNTED_EXPERIENCE_TYPES]);
   const [minimumEducation, setMinimumEducation] = useState('');
   const [educationFields, setEducationFields] = useState('');
   const [projectKeywords, setProjectKeywords] = useState('');
@@ -279,6 +295,11 @@ export default function ATSConfig() {
             : String(criteria.minimum_relevant_experience_months),
         );
         setExperienceRequired(Boolean(criteria.experience_required));
+        setCountedExperienceTypes(
+          Array.isArray(criteria.counted_experience_types)
+            ? criteria.counted_experience_types
+            : [...DEFAULT_COUNTED_EXPERIENCE_TYPES],
+        );
         setMinimumEducation(criteria.minimum_education_level || '');
         setEducationFields(listValue(criteria.relevant_education_fields));
         setProjectKeywords(listValue(criteria.project_keywords));
@@ -404,6 +425,9 @@ export default function ATSConfig() {
     if (Math.abs(totalWeight - 100) >= 0.0001) errors.push('Category weights must total exactly 100%.');
     if (!minimumExperienceValid) errors.push('Minimum professional experience must be between 0 and 60 years.');
     if (!minimumPracticalExperienceValid) errors.push('Minimum practical experience must be between 0 and 720 months.');
+    if (minimumPracticalExperienceMonths.trim() && countedExperienceTypes.length === 0) {
+      errors.push('Select at least one practical experience type to include in scoring.');
+    }
     if (minimumExperience.trim() && minimumPracticalExperienceMonths.trim()) {
       errors.push('Use either professional experience in years or practical experience in months, not both.');
     }
@@ -487,6 +511,7 @@ export default function ATSConfig() {
         setMinimumExperience('');
         setMinimumPracticalExperienceMonths('3');
         setExperienceRequired(false);
+        setCountedExperienceTypes([...DEFAULT_COUNTED_EXPERIENCE_TYPES]);
       } else {
         setMinimumPracticalExperienceMonths('');
         setExperienceRequired(false);
@@ -626,7 +651,7 @@ export default function ATSConfig() {
           minimum_experience_years: minimumExperience.trim() === '' ? null : Number(minimumExperience),
           minimum_relevant_experience_months: minimumPracticalExperienceMonths.trim() === '' ? null : Number(minimumPracticalExperienceMonths),
           experience_required: experienceRequired,
-          counted_experience_types: ['employment', 'internship', 'apprenticeship', 'trainee', 'freelance', 'contract'],
+          counted_experience_types: countedExperienceTypes,
           minimum_education_level: minimumEducation.trim() || null,
           relevant_education_fields: splitList(educationFields),
           project_keywords: splitList(projectKeywords),
@@ -1102,7 +1127,24 @@ export default function ATSConfig() {
                 <input type="checkbox" checked={experienceRequired} onChange={(event) => setExperienceRequired(event.target.checked)} />
                 Practical experience is mandatory for this job
               </label>
-              <div className="text-xs text-slate">Internships, apprenticeships and trainee roles can count when the resume explicitly identifies the role type, relevant skills and duration. If optional and absent, this category is excluded rather than scored zero.</div>
+              <div className="text-xs text-slate">Choose which evidence-backed role types qualify. Role type, relevance and duration must be supported by resume excerpts. Date ranges alone are not converted into duration.</div>
+              <div className="grid-2 mt-8">
+                {EXPERIENCE_TYPE_OPTIONS.map(([value, label]) => (
+                  <label key={value} className="text-sm" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <input
+                      type="checkbox"
+                      checked={countedExperienceTypes.includes(value)}
+                      onChange={(event) => setCountedExperienceTypes((current) =>
+                        event.target.checked
+                          ? [...current, value]
+                          : current.filter((item) => item !== value),
+                      )}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+              <div className="text-xs text-slate mt-6">For a fresher, no qualifying record means Experience is excluded from the score when optional; it does not become zero.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-education">Minimum qualification</label>
