@@ -10,7 +10,6 @@ interface JobRecord {
   location?: string;
   status?: string;
   ats_config_approved?: boolean;
-  applicant_count?: number;
   applications_count?: number;
   created_at?: string;
 }
@@ -108,7 +107,7 @@ export default function Jobs() {
     ['OPEN', 'ACTIVE', 'PUBLISHED'].includes((job.status || '').toUpperCase())
   ).length;
   const applicantCount = jobs.reduce(
-    (total, job) => total + Number(job.applicant_count ?? job.applications_count ?? 0),
+    (total, job) => total + Number(job.applications_count ?? 0),
     0
   );
 
@@ -140,7 +139,7 @@ export default function Jobs() {
         </div>
         <div className="card card-pad stripe-amber">
           <div className="val mono" style={{fontSize: '22px'}}>{applicantCount}</div>
-          <div className="lbl">Applicants Across Jobs</div>
+          <div className="lbl">Applications Across Jobs</div>
         </div>
       </div>
 
@@ -194,7 +193,7 @@ export default function Jobs() {
                   <th>Job Title</th>
                   <th>Department</th>
                   <th>Location</th>
-                  <th>Applicants</th>
+                  <th>Applications</th>
                   <th>Status</th>
                   <th>ATS Approval</th>
                   <th>Created</th>
@@ -212,7 +211,7 @@ export default function Jobs() {
                       <td><b>{job.title || 'Untitled role'}</b></td>
                       <td>{job.department || '—'}</td>
                       <td>{job.location || '—'}</td>
-                      <td className="mono">{job.applicant_count ?? job.applications_count ?? 0}</td>
+                      <td className="mono">{job.applications_count ?? 0}</td>
                       <td><span className={`badge ${statusClass}`}>{job.status || 'Unknown'}</span></td>
                       <td>
                         <span className={`badge ${job.ats_config_approved ? 'badge-green' : 'badge-amber'}`}>
