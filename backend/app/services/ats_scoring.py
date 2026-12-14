@@ -397,9 +397,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         return _empty_category(weight, "NOT_APPLICABLE", "No minimum experience target is configured.")
     if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Experience extraction is not available.")
-    if item.years is not None:
-        if not _has_evidence(item.evidence):
-            return _empty_category(weight, "PENDING_EVIDENCE", "A total-years figure was extracted without a supporting resume excerpt.")
+    if item.years is not None and item.evidence:
         numeric_evidence = any(
             abs(float(number) - item.years) < 0.01
             for quote in item.evidence
@@ -407,6 +405,8 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         )
         if not numeric_evidence:
             return _empty_category(weight, "INVALID_EVIDENCE", "The extracted total experience is not supported by a matching years figure in the cited resume text.")
+    elif item.years is not None and not item.positions:
+        return _empty_category(weight, "PENDING_EVIDENCE", "A total-years figure was extracted without a supporting resume excerpt.")
 
     relevant_positions = [p for p in item.positions if _experience_record_is_relevant(criteria, p)]
     intervals: list[tuple[int, int]] = []
