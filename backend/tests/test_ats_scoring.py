@@ -542,5 +542,16 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(validated.minimum_experience_years, 0)
 
+
+
+    def test_location_city_matches_configured_city_and_state(self):
+        criteria = ATSJobCriteria(allowed_locations=["Hyderabad, Telangana"])
+        evidence = CandidateEvidence(location=LocationEvidence(
+            location="Hyderabad",
+            evidence=[quote("Current location: Hyderabad.")],
+        ))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
+
 if __name__ == "__main":
     unittest.main()
