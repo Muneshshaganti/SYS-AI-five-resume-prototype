@@ -379,9 +379,14 @@ export default function ATSConfig() {
       const pattern = new RegExp('(^|[^0-9])' + number + '\\s*\\+?\\s*(years?|yrs?)(?=$|[^A-Za-z])', 'i');
       if (!pattern.test(approvedJD.content)) gaps.push('Experience: ' + minimumExperience + ' years');
     }
-    if (weights.experience > 0 && minimumPracticalExperienceMonths.trim()
-      && !/\\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\\b/i.test(approvedJD.content)) {
-      gaps.push('Experience: internships, trainee roles, apprenticeships or practical experience');
+    if (weights.experience > 0 && minimumPracticalExperienceMonths.trim()) {
+      if (!/\\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\\b/i.test(approvedJD.content)) {
+        gaps.push('Experience: internships, trainee roles, apprenticeships or practical experience');
+      }
+      const monthPattern = new RegExp('(^|[^0-9])' + Number(minimumPracticalExperienceMonths) + '\\s*\\+?\\s*(months?|mos?)(?=$|[^A-Za-z])', 'i');
+      if (!monthPattern.test(approvedJD.content)) {
+        gaps.push('Experience: ' + minimumPracticalExperienceMonths + ' months of practical experience');
+      }
     }
     if (weights.education > 0) {
       if (minimumEducation.trim() && !phraseInJd(approvedJD.content, minimumEducation.trim())) gaps.push('Qualification: ' + minimumEducation.trim());
