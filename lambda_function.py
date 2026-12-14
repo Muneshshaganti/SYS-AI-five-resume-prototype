@@ -365,7 +365,7 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
         "Return only the exact JSON schema. Extract evidence only. Never score, rank, recommend, hire, reject, or infer a missing fact.",
         "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
         "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
-        "For experience, extract each employment/role entry with its title, employer, start/end dates when stated, and a short factual summary. Set total years only when the resume explicitly states a verifiable total. If it only lists dates, set years to null rather than estimating a score.",
+        "For experience, extract each employment, internship, apprenticeship, trainee, freelance, contract or volunteer role as a separate record. Record experience_type only when the resume explicitly identifies the type; otherwise use unknown. Include title, employer, dates when stated, factual summary, and verbatim evidence excerpts for role type, skills and any explicit duration. Set total years only when the resume explicitly states a verifiable total. Do not calculate duration by subtracting dates.",
         "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available.",
         "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
         "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
@@ -397,13 +397,14 @@ def _result_schema():
         "type": "object",
         "properties": {
             "role_title": {"type": "string"},
+            "experience_type": {"type": "string", "enum": ["employment", "internship", "apprenticeship", "trainee", "freelance", "contract", "volunteer", "training", "unknown"]},
             "company": {"type": "string", "nullable": True},
             "start_date": {"type": "string", "nullable": True},
             "end_date": {"type": "string", "nullable": True},
             "summary": {"type": "string"},
             "evidence": evidence_list(),
         },
-        "required": ["role_title", "company", "start_date", "end_date", "summary", "evidence"],
+        "required": ["role_title", "experience_type", "company", "start_date", "end_date", "summary", "evidence"],
         "additionalProperties": False,
     }
     experience = nullable({"type": "object", "properties": {
@@ -519,6 +520,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         config["weights"],
         config["thresholds"],
         invalid_categories=extracted["invalid_categories"],
+        candidate_work_preferences=context_data.get("candidate_work_preferences"),
     )
     usage = getattr(model_response, "usage_metadata", None)
     now = datetime.now(timezone.utc).isoformat()
