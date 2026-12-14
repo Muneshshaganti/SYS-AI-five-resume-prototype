@@ -235,6 +235,43 @@ class DeterministicATSScoringTests(unittest.TestCase):
         jd = "Java internship role requiring Java skills and at least 3 months of practical experience."
         validate_criteria_against_jd(criteria, jd, weights)
 
+    def test_cited_role_title_and_employer_count_as_employment(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Java")],
+            minimum_relevant_experience_months=12,
+            counted_experience_types=["employment"],
+        )
+        evidence = CandidateEvidence(experience=ExperienceEvidence(positions=[
+            ExperienceRecord(
+                role_title="Java Developer",
+                experience_type="employment",
+                company="Acme Systems",
+                summary="Developed backend Java services.",
+                evidence=[
+                    quote("Java Developer at Acme Systems"),
+                    quote("Duration: 12 months"),
+                    quote("Developed backend Java services"),
+                ],
+            )
+        ]))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 100.0)
+
+    def test_mandatory_practical_experience_without_records_scores_zero(self):
+        criteria = ATSJobCriteria(
+            minimum_relevant_experience_months=3,
+            experience_required=True,
+        )
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(experience=ExperienceEvidence(positions=[])),
+            weights,
+        )
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 0.0)
+
     def test_unknown_education_mapping_requires_manual_review(self):
         criteria = ATSJobCriteria(minimum_education_level="specialist credential")
         evidence = CandidateEvidence(education=EducationEvidence(
