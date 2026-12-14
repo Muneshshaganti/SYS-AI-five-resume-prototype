@@ -24,6 +24,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
+- Apply the new application-preferences migration in the non-production database first: from `backend/`, run `alembic upgrade head`; confirm `alembic current` reports `f3a9c6d12e80`. Back up the production database and use the normal migration approval process before production.
 - `SCORING_VERSION` is `2.3.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
