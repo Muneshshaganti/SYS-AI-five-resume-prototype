@@ -35,8 +35,8 @@ const PROFILE_PRESETS: Record<PresetProfile, ProfilePreset> = {
   },
   fresher_internship: {
     label: 'Fresher / Internship',
-    description: 'Prioritizes skills and practical projects. Full-time experience and location are not scored.',
-    weights: { skills: 40, experience: 0, education: 20, projects: 35, certifications: 5, location: 0 },
+    description: 'Prioritizes skills and projects while counting relevant internships, apprenticeships, and trainee roles. Location is scored for on-site or hybrid jobs; no full-time history is required.',
+    weights: { skills: 35, experience: 10, education: 15, projects: 25, certifications: 5, location: 10 },
   },
   junior_developer: {
     label: 'Junior developer',
@@ -159,7 +159,7 @@ const makeJdDraftContent = (job: JobOption, values: {
     '',
     'Structured screening criteria for HR review:',
     skillNames.length ? 'Required skills: ' + skillNames.join(', ') : '',
-    values.minimumExperience.trim() ? 'Minimum relevant experience: ' + values.minimumExperience.trim() + '+ years' : '',
+    values.minimumExperience.trim() ? (Number(values.minimumExperience) === 0 ? 'Minimum relevant experience: 0 years; relevant internships, apprenticeships, and trainee roles are accepted.' : 'Minimum relevant experience: ' + values.minimumExperience.trim() + '+ years; related internships and contract roles count where relevant.') : '',
     values.minimumEducation.trim() ? 'Minimum qualification: ' + values.minimumEducation.trim() : '',
     splitList(values.educationFields).length ? 'Relevant education fields: ' + splitList(values.educationFields).join(', ') : '',
     splitList(values.projectKeywords).length ? 'Relevant project requirements: ' + splitList(values.projectKeywords).join(', ') : '',
@@ -267,7 +267,7 @@ export default function ATSConfig() {
         setEducationFields(listValue(criteria.relevant_education_fields));
         setProjectKeywords(listValue(criteria.project_keywords));
         setRequiredCertifications(listValue(criteria.required_certifications));
-        setAllowedLocations(listValue(criteria.allowed_locations || (criteria.location ? [criteria.location] : [])));
+        setAllowedLocations(listValue(criteria.allowed_locations || (criteria.location ? [criteria.location] : (selectedJob?.location ? [selectedJob.location] : []))));
         setRemoteAllowed(Boolean(criteria.remote_allowed));
       })
       .catch((error) => {
@@ -339,8 +339,14 @@ export default function ATSConfig() {
     }
     if (weights.experience > 0 && minimumExperience.trim()) {
       const number = Number(minimumExperience);
-      const pattern = new RegExp('(^|[^0-9])' + number + '\\s*\\+?\\s*(years?|yrs?)(?=$|[^A-Za-z])', 'i');
-      if (!pattern.test(approvedJD.content)) gaps.push('Experience: ' + minimumExperience + ' years');
+      const yearPattern = new RegExp('(^|[^0-9])' + number + '\\s*\\+?\\s*(years?|yrs?)(?=$|[^A-Za-z])', 'i');
+      const months = number * 12;
+      const monthPattern = new RegExp('(^|[^0-9])' + months + '\\s*\\+?\\s*(months?|mos?)(?=$|[^A-Za-z])', 'i');
+      const zeroMonthRange = number === 0 && /(^|[^0-9])0\\s*(?:-|–|—|to)\\s*\\d+(?:\\.\\d+)?\\s*(months?|mos?)(?=$|[^A-Za-z])/i.test(approvedJD.content);
+      const entryLevel = number === 0 && /\\b(fresher|intern|internship|entry[- ]level|no prior experience)\\b/i.test(approvedJD.content);
+      if (!yearPattern.test(approvedJD.content) && !monthPattern.test(approvedJD.content) && !zeroMonthRange && !entryLevel) {
+        gaps.push('Experience: ' + minimumExperience + ' years (or an equivalent month-based/entry-level requirement)');
+      }
     }
     if (weights.education > 0) {
       if (minimumEducation.trim() && !phraseInJd(approvedJD.content, minimumEducation.trim())) gaps.push('Qualification: ' + minimumEducation.trim());
