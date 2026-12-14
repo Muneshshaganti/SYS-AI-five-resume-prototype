@@ -79,8 +79,10 @@ jobs:
           schema = lambda_function._result_schema()
           evidence = schema["properties"]["candidate_evidence"]["properties"]
           assert "positions" in evidence["experience"]["properties"]
-          assert "experience_type" in evidence["experience"]["properties"]
-          assert "unknown" in evidence["experience"]["properties"]["experience_type"]["enum"]
+          position_schema = evidence["experience"]["properties"]["positions"]["items"]
+          assert "experience_type" in position_schema["properties"]
+          assert "experience_type" in position_schema["required"]
+          assert "unknown" in position_schema["properties"]["experience_type"]["enum"]
           assert "records" in evidence["education"]["properties"]
           print(f"Lambda package import smoke test passed; uncompressed size={total} bytes")
           PY
