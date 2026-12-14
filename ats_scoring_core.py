@@ -23,6 +23,7 @@ from app.schemas.ats import (  # noqa: E402
     ATSThresholds,
     ATSWeights,
     CandidateEvidence,
+    CandidateWorkPreferences,
 )
 from app.services.ats_scoring import (  # noqa: E402
     SCORING_VERSION,
@@ -98,6 +99,7 @@ def calculate_ats_score(
     weights: ATSWeights | dict[str, Any] | None = None,
     thresholds: ATSThresholds | dict[str, Any] | None = None,
     invalid_categories: list[str] | tuple[str, ...] | set[str] | None = None,
+    candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Use the API's canonical scoring function for Lambda and backend results."""
     return _calculate_ats_score(
@@ -106,6 +108,11 @@ def calculate_ats_score(
         ATSWeights.model_validate(weights) if weights is not None else None,
         ATSThresholds.model_validate(thresholds) if thresholds is not None else None,
         invalid_categories=invalid_categories,
+        candidate_work_preferences=(
+            CandidateWorkPreferences.model_validate(candidate_work_preferences)
+            if candidate_work_preferences is not None
+            else None
+        ),
     )
 
 
