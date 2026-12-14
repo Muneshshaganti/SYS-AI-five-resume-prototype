@@ -1,3 +1,7 @@
+import os
+import unittest
+from unittest.mock import patch
+
 from app.schemas.final_scoring import FinalScoringPolicyCreate
 from app.services.code_execution import CodeExecutionNotConfigured, execute_candidate_code
 from scripts.production_integration_preflight import event_source_is_ready, valid_https_url
