@@ -35,8 +35,8 @@ const PROFILE_PRESETS: Record<PresetProfile, ProfilePreset> = {
   },
   fresher_internship: {
     label: 'Fresher / Internship',
-    description: 'Prioritizes skills and practical projects. Full-time experience and location are not scored.',
-    weights: { skills: 40, experience: 0, education: 20, projects: 35, certifications: 5, location: 0 },
+    description: 'Balances skills and projects with optional, role-relevant internships or trainee work. Location is considered for onsite or hybrid roles.',
+    weights: { skills: 35, experience: 15, education: 15, projects: 25, certifications: 5, location: 5 },
   },
   junior_developer: {
     label: 'Junior developer',
@@ -138,6 +138,7 @@ const phraseInJd = (text: string, phrase: string) => {
 const makeJdDraftContent = (job: JobOption, values: {
   requiredSkills: string;
   minimumExperience: string;
+  minimumPracticalExperienceMonths: string;
   minimumEducation: string;
   educationFields: string;
   projectKeywords: string;
@@ -159,7 +160,10 @@ const makeJdDraftContent = (job: JobOption, values: {
     '',
     'Structured screening criteria for HR review:',
     skillNames.length ? 'Required skills: ' + skillNames.join(', ') : '',
-    values.minimumExperience.trim() ? 'Minimum relevant experience: ' + values.minimumExperience.trim() + '+ years' : '',
+    values.minimumExperience.trim() ? 'Minimum relevant professional experience: ' + values.minimumExperience.trim() + '+ years' : '',
+    values.minimumPracticalExperienceMonths.trim()
+      ? 'Relevant practical experience: internships, apprenticeships, trainee roles or other approved hands-on work; target ' + values.minimumPracticalExperienceMonths.trim() + ' months.'
+      : '',
     values.minimumEducation.trim() ? 'Minimum qualification: ' + values.minimumEducation.trim() : '',
     splitList(values.educationFields).length ? 'Relevant education fields: ' + splitList(values.educationFields).join(', ') : '',
     splitList(values.projectKeywords).length ? 'Relevant project requirements: ' + splitList(values.projectKeywords).join(', ') : '',
@@ -197,6 +201,8 @@ export default function ATSConfig() {
   const [minimumCoverage, setMinimumCoverage] = useState(80);
   const [requiredSkills, setRequiredSkills] = useState('');
   const [minimumExperience, setMinimumExperience] = useState('');
+  const [minimumPracticalExperienceMonths, setMinimumPracticalExperienceMonths] = useState('');
+  const [experienceRequired, setExperienceRequired] = useState(false);
   const [minimumEducation, setMinimumEducation] = useState('');
   const [educationFields, setEducationFields] = useState('');
   const [projectKeywords, setProjectKeywords] = useState('');
@@ -263,6 +269,8 @@ export default function ATSConfig() {
         const criteria = config.criteria || {};
         setRequiredSkills(formatSkills(criteria.required_skills));
         setMinimumExperience(criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years));
+        setMinimumPracticalExperienceMonths(criteria.minimum_relevant_experience_months == null ? '' : String(criteria.minimum_relevant_experience_months));
+        setExperienceRequired(Boolean(criteria.experience_required));
         setMinimumEducation(criteria.minimum_education_level || '');
         setEducationFields(listValue(criteria.relevant_education_fields));
         setProjectKeywords(listValue(criteria.project_keywords));
@@ -320,7 +328,7 @@ export default function ATSConfig() {
   );
   const criterionCategories: Array<{ key: WeightKey; configured: boolean; weight: number; label: string }> = [
     { key: 'skills', configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
-    { key: 'experience', configured: minimumExperience.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
+    { key: 'experience', configured: minimumExperience.trim() !== '' || minimumPracticalExperienceMonths.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
     { key: 'projects', configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
     { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
@@ -342,6 +350,10 @@ export default function ATSConfig() {
       const pattern = new RegExp('(^|[^0-9])' + number + '\\s*\\+?\\s*(years?|yrs?)(?=$|[^A-Za-z])', 'i');
       if (!pattern.test(approvedJD.content)) gaps.push('Experience: ' + minimumExperience + ' years');
     }
+    if (weights.experience > 0 && minimumPracticalExperienceMonths.trim()
+      && !/\\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\\b/i.test(approvedJD.content)) {
+      gaps.push('Experience: internships, trainee roles, apprenticeships or practical experience');
+    }
     if (weights.education > 0) {
       if (minimumEducation.trim() && !phraseInJd(approvedJD.content, minimumEducation.trim())) gaps.push('Qualification: ' + minimumEducation.trim());
       splitList(educationFields).forEach((item) => {
@@ -362,6 +374,10 @@ export default function ATSConfig() {
   })();
   const minimumExperienceValid = minimumExperience.trim() === ''
     || (Number.isFinite(Number(minimumExperience)) && Number(minimumExperience) >= 0 && Number(minimumExperience) <= 60);
+  const minimumPracticalExperienceValid = minimumPracticalExperienceMonths.trim() === ''
+    || (Number.isFinite(Number(minimumPracticalExperienceMonths))
+      && Number(minimumPracticalExperienceMonths) >= 0
+      && Number(minimumPracticalExperienceMonths) <= 720);
   const validationErrors = (() => {
     const errors: string[] = [];
     if (loadError) errors.push(loadError);
@@ -378,7 +394,11 @@ export default function ATSConfig() {
       errors.push('Every category weight must be between 0 and 100.');
     }
     if (Math.abs(totalWeight - 100) >= 0.0001) errors.push('Category weights must total exactly 100%.');
-    if (!minimumExperienceValid) errors.push('Minimum experience must be between 0 and 60 years.');
+    if (!minimumExperienceValid) errors.push('Minimum professional experience must be between 0 and 60 years.');
+    if (!minimumPracticalExperienceValid) errors.push('Minimum practical experience must be between 0 and 720 months.');
+    if (minimumExperience.trim() && minimumPracticalExperienceMonths.trim()) {
+      errors.push('Use either professional experience in years or practical experience in months, not both.');
+    }
     if (minimumScore < 0 || minimumScore > 100) errors.push('Minimum screening score must be between 0 and 100.');
     if (strongMatchScore < minimumScore || strongMatchScore > 100) errors.push('Strong match score must be at least the minimum screening score and no more than 100.');
     if (minimumCoverage < 0 || minimumCoverage > 100) errors.push('Minimum evidence coverage must be between 0 and 100.');
@@ -408,7 +428,11 @@ export default function ATSConfig() {
     const gaps = jdRequirementGaps.filter((gap) => prefixes[item.key].some((prefix) => gap.startsWith(prefix)));
     const configuredRequirements: Record<WeightKey, string> = {
       skills: parseSkills(requiredSkills).map((skill) => skill.name + ' (importance ' + skill.importance + ')').join(', '),
-      experience: minimumExperience.trim() ? minimumExperience.trim() + ' years minimum' : '',
+      experience: minimumExperience.trim()
+        ? minimumExperience.trim() + ' professional years minimum'
+        : minimumPracticalExperienceMonths.trim()
+          ? minimumPracticalExperienceMonths.trim() + ' months of relevant practical experience; optional unless marked required'
+          : '',
       education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
       projects: splitList(projectKeywords).join(', '),
       certifications: splitList(requiredCertifications).join(', '),
@@ -451,6 +475,14 @@ export default function ATSConfig() {
     setRecruitmentProfile(profile);
     if (profile !== 'custom') {
       setWeights({ ...PROFILE_PRESETS[profile].weights });
+      if (profile === 'fresher_internship') {
+        setMinimumExperience('');
+        setMinimumPracticalExperienceMonths('3');
+        setExperienceRequired(false);
+      } else {
+        setMinimumPracticalExperienceMonths('');
+        setExperienceRequired(false);
+      }
     }
   };
 
@@ -503,6 +535,7 @@ export default function ATSConfig() {
     const content = makeJdDraftContent(selectedJob, {
       requiredSkills,
       minimumExperience,
+      minimumPracticalExperienceMonths,
       minimumEducation,
       educationFields,
       projectKeywords,
@@ -583,6 +616,9 @@ export default function ATSConfig() {
           jd_role: jdRole,
           required_skills: skills,
           minimum_experience_years: minimumExperience.trim() === '' ? null : Number(minimumExperience),
+          minimum_relevant_experience_months: minimumPracticalExperienceMonths.trim() === '' ? null : Number(minimumPracticalExperienceMonths),
+          experience_required: experienceRequired,
+          counted_experience_types: ['employment', 'internship', 'apprenticeship', 'trainee', 'freelance', 'contract'],
           minimum_education_level: minimumEducation.trim() || null,
           relevant_education_fields: splitList(educationFields),
           project_keywords: splitList(projectKeywords),
@@ -609,7 +645,7 @@ export default function ATSConfig() {
 
   const categories: Array<{ key: WeightKey; label: string; description: string }> = [
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
-    { key: 'experience', label: 'Relevant Experience', description: 'Verified years compared with the job minimum' },
+    { key: 'experience', label: 'Relevant Experience', description: 'Evidence-backed employment, internships, apprenticeships and trainee work; dates alone are not converted into duration' },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
     { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
     { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
@@ -1048,7 +1084,17 @@ export default function ATSConfig() {
             </div>
             <div className="field">
               <label htmlFor="minimum-experience">Minimum relevant experience (years)</label>
-              <input id="minimum-experience" type="number" min="0" max="60" step="0.5" value={minimumExperience} onChange={(event) => setMinimumExperience(event.target.value)} placeholder="Leave blank if not required" />
+              <input id="minimum-experience" type="number" min="0" max="60" step="0.5" value={minimumExperience} onChange={(event) => setMinimumExperience(event.target.value)} placeholder="Use for professional employment requirements" />
+              <div className="text-xs text-slate">For fresher roles, use the practical-experience target below instead of full-time years.</div>
+            </div>
+            <div className="field">
+              <label htmlFor="minimum-practical-experience">Minimum relevant practical experience (months)</label>
+              <input id="minimum-practical-experience" type="number" min="0" max="720" step="1" value={minimumPracticalExperienceMonths} onChange={(event) => setMinimumPracticalExperienceMonths(event.target.value)} placeholder="e.g. 3 months; leave blank if not scored" />
+              <label className="mt-8" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 500 }}>
+                <input type="checkbox" checked={experienceRequired} onChange={(event) => setExperienceRequired(event.target.checked)} />
+                Practical experience is mandatory for this job
+              </label>
+              <div className="text-xs text-slate">Internships, apprenticeships and trainee roles can count when the resume explicitly identifies the role type, relevant skills and duration. If optional and absent, this category is excluded rather than scored zero.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-education">Minimum qualification</label>
