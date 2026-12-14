@@ -247,6 +247,7 @@ def process_application(application_id: int) -> int:
             weights,
             thresholds,
             invalid_categories=extracted["invalid_categories"],
+            candidate_work_preferences=application.work_preferences,
         )
         created_at = datetime.now(timezone.utc)
         candidate_evidence = extracted["candidate_evidence"].model_dump()
