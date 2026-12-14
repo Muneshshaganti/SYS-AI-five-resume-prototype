@@ -44,6 +44,10 @@ Python Developer at Example Systems from January 2022 to December 2024.
 Three years of full-time experience building Python REST APIs and backend services.
 Responsibilities included API development, PostgreSQL integration, and Docker deployments.
 
+Internship Experience
+Java Developer Intern at Example Labs from June 2021 to August 2021.
+Built Java REST endpoints and integrated PostgreSQL during the internship.
+
 Education
 B.Tech in Computer Science and Engineering from Example Institute of Technology.
 Graduation year: 2021.
@@ -91,6 +95,13 @@ def main() -> int:
         checks = {
             "technical_skills": bool(evidence.skills),
             "experience": bool(evidence.experience and evidence.experience.positions),
+            "internship_experience": bool(
+                evidence.experience
+                and any(
+                    "intern" in (position.role_title + " " + " ".join(q.text for q in position.evidence)).lower()
+                    for position in evidence.experience.positions
+                )
+            ),
             "education": bool(evidence.education and evidence.education.records),
             "projects": bool(evidence.projects),
             "certifications": bool(evidence.certifications),
