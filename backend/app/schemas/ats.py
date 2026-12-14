@@ -181,6 +181,10 @@ class ATSConfigUpdate(StrictSchema):
         ))
         if not has_criteria:
             raise ValueError("Configure at least one applicable ATS criterion before approval.")
+        if criteria.minimum_relevant_experience_months is not None and not criteria.counted_experience_types:
+            raise ValueError("Select at least one experience type when practical-experience scoring is configured.")
+        if criteria.experience_required and criteria.minimum_relevant_experience_months is None:
+            raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
 
         weighted_criteria = (
             (bool(criteria.required_skills), self.weights.skills),
