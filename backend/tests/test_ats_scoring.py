@@ -986,5 +986,66 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(experience["evidence_status"], "SCORED")
         self.assertEqual(experience["score"], 100.0)
 
+
+    def test_practical_experience_relevance_uses_project_and_role_family_terms(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            project_keywords=["REST API"],
+            minimum_relevant_experience_months=3,
+            counted_experience_types=["internship"],
+            experience_required=True,
+        )
+        weights = ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0)
+        evidence = CandidateEvidence(experience=ExperienceEvidence(
+            years=None, evidence=[],
+            positions=[ExperienceRecord(
+                role_title="Java Developer Intern",
+                experience_type="internship",
+                company="Example Labs",
+                start_date="May 2025",
+                end_date="Aug 2025",
+                summary="Built Java REST APIs.",
+                evidence=[quote("Java Developer Intern at Example Labs from May 2025 to Aug 2025; built Java REST APIs.")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence, weights)
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 100.0)
+
+    def test_result_identity_changes_when_candidate_work_preferences_change(self):
+        config = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": ATSJobCriteria(
+                required_skills=[SkillRequirement(name="Python")],
+                jd_role="java_developer",
+            ).model_dump(),
+        }
+        base = dict(
+            application_id=22,
+            resume_fingerprint="c" * 64,
+            jd_role="java_developer",
+            jd_version_number=2,
+            jd_content_sha256="d" * 64,
+            scoring_version="2.3.0",
+            config_version=4,
+            config_fingerprint=configuration_fingerprint(config),
+            candidate_work_preferences=CandidateWorkPreferences(
+                current_location="Pune, Maharashtra",
+                willing_to_relocate=False,
+                preferred_locations=[],
+            ),
+        )
+        original = build_result_identity(**base)
+        changed = build_result_identity(**{
+            **base,
+            "candidate_work_preferences": CandidateWorkPreferences(
+                current_location="Pune, Maharashtra",
+                willing_to_relocate=True,
+                preferred_locations=["Hyderabad"],
+            ),
+        })
+        self.assertNotEqual(original, changed)
+
 if __name__ == "__main":
     unittest.main()
