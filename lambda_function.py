@@ -370,6 +370,7 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
         "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
         "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
         "For location, use only an explicitly stated current/residential location. Never infer location from phone numbers, schools, employers, or country codes.",
+        "For a candidate with no work or internship history, return experience as an object with years=null, evidence=[], and positions=[]; do not return experience=null when the resume has been checked and no roles were found. Use experience=null only when the resume text is missing or unreadable for that category.",
         "Use null when a single-object category is unavailable. Use an empty array when a list category was checked but no relevant items were found. Preserve unknown values as null or empty; never guess.",
         "Do not infer age, gender, race, religion, health, nationality, or any other protected/unrelated personal characteristic.",
         "APPROVED JOB DESCRIPTION:", jd_text, "CONFIGURED CRITERIA:", criteria_summary, "RESUME TEXT:", resume_text,
