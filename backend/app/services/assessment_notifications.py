@@ -9,7 +9,7 @@ import urllib.request
 from email.message import EmailMessage
 
 
-def send_email(recipient: str, subject: str, body: str) -> dict:
+def send_email(recipient: str, subject: str, body: str, delivery_reference: str | None = None) -> dict:
     host = os.getenv("SMTP_HOST", "").strip()
     sender = os.getenv("SMTP_FROM", "").strip()
     if not host or not sender:
@@ -21,6 +21,9 @@ def send_email(recipient: str, subject: str, body: str) -> dict:
     message["From"] = sender
     message["To"] = recipient
     message["Subject"] = subject
+    if delivery_reference:
+        message["X-SysAI-Delivery-Reference"] = delivery_reference
+        message["Message-ID"] = f"<{delivery_reference}@sysai.local>"
     message.set_content(body)
     try:
         with smtplib.SMTP(host, port, timeout=15) as smtp:
@@ -28,12 +31,12 @@ def send_email(recipient: str, subject: str, body: str) -> dict:
             if username:
                 smtp.login(username, password)
             smtp.send_message(message)
-        return {"status": "ACCEPTED", "provider": "SMTP", "summary": "Accepted by the configured SMTP relay."}
+        return {"status": "ACCEPTED", "provider": "SMTP", "message_id": str(message.get("Message-ID") or "").strip("<>") or None, "summary": "Accepted by the configured SMTP relay; final delivery requires a provider callback."}
     except Exception:
         return {"status": "FAILED", "provider": "SMTP", "summary": "SMTP provider rejected or could not accept the message."}
 
 
-def send_whatsapp(recipient: str, invitation_url: str) -> dict:
+def send_whatsapp(recipient: str, invitation_url: str, delivery_reference: str | None = None) -> dict:
     token = os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
     phone_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
     template = os.getenv("WHATSAPP_TEMPLATE_NAME", "").strip()

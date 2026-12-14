@@ -23,6 +23,9 @@ type Interview = {
   scheduled_at: string;
   duration_minutes: number;
   meeting_url?: string | null;
+  calendar_status?: string | null;
+  calendar_provider?: string | null;
+  calendar_last_error?: string | null;
   status: string;
   overall_score?: number | null;
   recommendation?: string | null;
@@ -257,7 +260,7 @@ export default function HRInterviews() {
           <tbody>{visibleInterviews.map((item) => <tr key={item.id}>
             <td><b>{item.candidate_name}</b><div className="text-xs text-slate">{item.job_title} · {item.interview_type}</div><div className="text-xs text-slate">Application #{item.application_id}</div></td>
             <td>{item.interviewer_name}</td>
-            <td>{new Date(item.scheduled_at).toLocaleString('en-IN')}<div className="text-xs text-slate">{item.duration_minutes} min</div>{item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}</td>
+            <td>{new Date(item.scheduled_at).toLocaleString('en-IN')}<div className="text-xs text-slate">{item.duration_minutes} min</div>{item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}<div className="text-xs text-slate">Calendar: {item.calendar_status || "NOT_CONFIGURED"}</div>{item.calendar_last_error && <div className="text-xs text-amber-700">{item.calendar_last_error}</div>}</td>
             <td><span className="badge badge-indigo">{item.status}</span></td>
             <td>{item.overall_score == null ? 'Pending' : <><b>{item.overall_score}/100</b><div className="text-xs">{item.recommendation}</div></>}</td>
             <td>

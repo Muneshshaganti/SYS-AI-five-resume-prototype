@@ -99,6 +99,8 @@ class AssessmentInvitation(Base):
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="PENDING", index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     consented_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    proctoring_consented_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    proctoring_consent_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -176,6 +178,8 @@ class NotificationDelivery(Base):
     recipient: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="PENDING", index=True)
     provider_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    delivery_reference: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    last_provider_status_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     response_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     response_summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -183,3 +187,56 @@ class NotificationDelivery(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     invitation = relationship("AssessmentInvitation", back_populates="notifications")
+
+
+class NotificationDeliveryEvent(Base):
+    __tablename__ = "notification_delivery_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_event_id", name="uq_notification_delivery_event_provider_id"),
+        Index("ix_notification_delivery_events_delivery_id", "delivery_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    delivery_id: Mapped[int] = mapped_column(ForeignKey("notification_deliveries.id", ondelete="CASCADE"), nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    provider_event_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    summary: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ProctoringEvent(Base):
+    __tablename__ = "proctoring_events"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "client_event_id", name="uq_proctoring_event_attempt_client_id"),
+        Index("ix_proctoring_events_invitation_id", "invitation_id"),
+        Index("ix_proctoring_events_event_type", "event_type"),
+        Index("ix_proctoring_events_occurred_at", "occurred_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("assessment_attempts.id", ondelete="CASCADE"), nullable=False, index=True)
+    invitation_id: Mapped[int] = mapped_column(ForeignKey("assessment_invitations.id", ondelete="CASCADE"), nullable=False)
+    client_event_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    event_data: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    attempt = relationship("AssessmentAttempt")
+    invitation = relationship("AssessmentInvitation")
+    review_actions = relationship("ProctoringReviewAction", back_populates="event", cascade="all, delete-orphan", order_by="ProctoringReviewAction.created_at")
+
+
+class ProctoringReviewAction(Base):
+    __tablename__ = "proctoring_review_actions"
+    __table_args__ = (Index("ix_proctoring_review_actions_event_id", "event_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_id: Mapped[int] = mapped_column(ForeignKey("proctoring_events.id", ondelete="CASCADE"), nullable=False)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
+    event = relationship("ProctoringEvent", back_populates="review_actions")
+    reviewer = relationship("User")
