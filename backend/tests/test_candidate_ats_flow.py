@@ -171,6 +171,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         form = {
             "job_id": str(job_id), "full_name": "Submitted Name", "email": "candidate@example.com",
             "phone": "5550111", "location": "Bengaluru", "experience": "3 years",
+            "willing_to_relocate": "true", "preferred_locations": "Hyderabad, Bengaluru",
             "identity_verification_consent": "true",
         }
         files = {
@@ -192,6 +193,11 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(candidate.full_name, "Existing Profile")
             self.assertEqual(candidate.location, "Hyderabad")
             self.assertEqual(application.candidate_reported_experience, "3 years")
+            self.assertEqual(application.work_preferences, {
+                "current_location": "Bengaluru",
+                "willing_to_relocate": True,
+                "preferred_locations": ["Hyderabad", "Bengaluru"],
+            })
             self.assertTrue(application.identity_verification_consented)
             self.assertEqual(application.resume_sha256, hashlib.sha256(b"%PDF-1.7\nvalid pdf bytes").hexdigest())
             self.assertEqual(event.event_type, "APPLICATION_SUBMITTED")
