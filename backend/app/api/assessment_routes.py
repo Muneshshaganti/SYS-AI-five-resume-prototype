@@ -672,6 +672,80 @@ def deactivate_question(
     return {"status": "deactivated", "question_id": question.id}
 
 
+@router.get("/monitoring/sessions")
+def list_live_exam_sessions(
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    """Return active exam-session metadata; never expose candidate answers or proctoring claims."""
+    attempts = (
+        db.query(AssessmentAttempt)
+        .options(
+            joinedload(AssessmentAttempt.invitation)
+                .joinedload(AssessmentInvitation.application)
+                .joinedload(Application.candidate),
+            joinedload(AssessmentAttempt.invitation)
+                .joinedload(AssessmentInvitation.application)
+                .joinedload(Application.job),
+            joinedload(AssessmentAttempt.invitation)
+                .joinedload(AssessmentInvitation.blueprint)
+                .joinedload(AssessmentBlueprint.sections)
+                .joinedload(AssessmentSection.questions),
+            joinedload(AssessmentAttempt.answers)
+                .joinedload(AssessmentAnswer.question),
+        )
+        .filter(AssessmentAttempt.status == "IN_PROGRESS")
+        .order_by(AssessmentAttempt.started_at.desc(), AssessmentAttempt.id.desc())
+        .all()
+    )
+    observed_at = _now()
+    sessions = []
+    for attempt in attempts:
+        invitation = attempt.invitation
+        application = invitation.application
+        candidate = application.candidate
+        job = application.job
+        blueprint = invitation.blueprint
+        total_questions = sum(
+            1
+            for section in blueprint.sections
+            for question in section.questions
+            if question.active
+        )
+        answered_ids = {
+            answer.question_id
+            for answer in attempt.answers
+            if answer.question is not None and answer.question.active
+        }
+        answered_count = min(len(answered_ids), total_questions)
+        expired = attempt.expires_at <= observed_at
+        sessions.append({
+            "attempt_id": attempt.id,
+            "invitation_id": invitation.id,
+            "application_id": application.id,
+            "candidate_name": candidate.full_name if candidate else "Unknown candidate",
+            "candidate_email": candidate.email if candidate else None,
+            "job_id": job.id if job else None,
+            "job_title": job.title if job else "Unknown job",
+            "assessment_title": blueprint.title,
+            "status": "TIME_EXPIRED" if expired else "IN_PROGRESS",
+            "started_at": attempt.started_at,
+            "expires_at": attempt.expires_at,
+            "last_saved_at": attempt.last_saved_at,
+            "last_activity_at": attempt.last_saved_at or attempt.started_at,
+            "answered_questions": answered_count,
+            "total_questions": total_questions,
+            "progress_pct": round(answered_count / total_questions * 100, 1) if total_questions else 0.0,
+        })
+    return {
+        "observed_at": observed_at,
+        "total": len(sessions),
+        "active_count": sum(item["status"] == "IN_PROGRESS" for item in sessions),
+        "expired_count": sum(item["status"] == "TIME_EXPIRED" for item in sessions),
+        "sessions": sessions,
+    }
+
+
 @router.get("/provider-status")
 def provider_status(_actor: User = Depends(require_roles(*REVIEWERS))):
     smtp_ready = bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_FROM", "").strip())
