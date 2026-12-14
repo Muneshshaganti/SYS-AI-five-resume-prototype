@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { api } from '../../lib/api';
 
@@ -96,6 +96,7 @@ function statusLabel(value: string) {
 
 export default function CandidatesList() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [rows, setRows] = useState<CandidateApplication[]>([]);
   const [jobs, setJobs] = useState<JobOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -103,7 +104,7 @@ export default function CandidatesList() {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [jobId, setJobId] = useState('');
+  const [jobId, setJobId] = useState(() => searchParams.get('jobId') || '');
   const [applicationStatus, setApplicationStatus] = useState('');
   const [screeningStatus, setScreeningStatus] = useState('');
   const [processingStatus, setProcessingStatus] = useState('');

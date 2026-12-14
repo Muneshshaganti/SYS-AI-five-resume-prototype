@@ -239,7 +239,7 @@ export default function Jobs() {
                               {publishingJobId === jobId ? 'Publishing…' : 'Publish Job'}
                             </button>
                           )}
-                          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates')}>View candidates →</button>
+                          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates?jobId=' + encodeURIComponent(jobId))}>View candidates →</button>
                         </div>
                       </td>
                     </tr>
