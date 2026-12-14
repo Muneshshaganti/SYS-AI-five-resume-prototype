@@ -90,26 +90,6 @@ function processingBadgeClass(processingStatus: string) {
   return 'badge badge-gray';
 }
 
-function screeningHint(result: ATSResult | null | undefined, processingStatus: string) {
-  const status = result?.screening_status;
-  if (status === 'STRONG_MATCH') return 'Meets the configured strong-match threshold. HR review is still required.';
-  if (status === 'REVIEW_REQUIRED') return 'Scored in the review band: at or above the minimum threshold, but below the strong-match threshold.';
-  if (status === 'BELOW_THRESHOLD') return 'Below the configured minimum score. This is not an automatic rejection; HR makes the decision.';
-  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'The required evidence coverage was not reached, so no score was published.';
-  if (status === 'MANUAL_REVIEW') {
-    const reasons = Object.values(result?.breakdown || {})
-      .filter((item) => ['INVALID_EVIDENCE', 'MANUAL_REVIEW'].includes((item.evidence_status || '').toUpperCase()))
-      .map((item) => item.explanation)
-      .filter(Boolean);
-    return reasons.length ? reasons.join(' ') : (result?.explanation || 'Evidence needs manual verification before a score can be published.');
-  }
-  if (processingStatus === 'PROCESSING') return 'Resume extraction and ATS evaluation are running.';
-  if (processingStatus === 'FAILED') return 'Screening failed. Open candidate details and check the Processing History for the failure stage.';
-  if (processingStatus === 'PENDING') return 'Resume uploaded; waiting for the screening worker to start.';
-  if (processingStatus === 'COMPLETED') return 'Processing is marked complete, but no ATS result is attached. Check the processing history.';
-  return 'No ATS screening result is available yet.';
-}
-
 function statusLabel(value: string) {
   return value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
