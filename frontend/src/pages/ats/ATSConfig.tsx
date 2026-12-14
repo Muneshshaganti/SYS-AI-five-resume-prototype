@@ -342,8 +342,8 @@ export default function ATSConfig() {
       const yearPattern = new RegExp('(^|[^0-9])' + number + '\\s*\\+?\\s*(years?|yrs?)(?=$|[^A-Za-z])', 'i');
       const months = number * 12;
       const monthPattern = new RegExp('(^|[^0-9])' + months + '\\s*\\+?\\s*(months?|mos?)(?=$|[^A-Za-z])', 'i');
-      const zeroMonthRange = number === 0 && /(^|[^0-9])0\\s*(?:-|–|—|to)\\s*\\d+(?:\\.\\d+)?\\s*(months?|mos?)(?=$|[^A-Za-z])/i.test(approvedJD.content);
-      const entryLevel = number === 0 && /\\b(fresher|intern|internship|entry[- ]level|no prior experience)\\b/i.test(approvedJD.content);
+      const zeroMonthRange = number === 0 && /(^|[^0-9])0\s*(?:-|–|—|to)\s*\d+(?:\.\d+)?\s*(months?|mos?)(?=$|[^A-Za-z])/i.test(approvedJD.content);
+      const entryLevel = number === 0 && /\b(fresher|intern|internship|entry[- ]level|no prior experience)\b/i.test(approvedJD.content);
       if (!yearPattern.test(approvedJD.content) && !monthPattern.test(approvedJD.content) && !zeroMonthRange && !entryLevel) {
         gaps.push('Experience: ' + minimumExperience + ' years (or an equivalent month-based/entry-level requirement)');
       }
