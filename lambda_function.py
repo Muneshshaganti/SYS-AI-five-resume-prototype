@@ -648,6 +648,7 @@ def screen_resume(bucket, key, event_time=None, etag=None):
         scoring_version=context_data["scoring_version"],
         config_version=int(config["version"]),
         config_fingerprint=config["fingerprint"],
+        candidate_work_preferences=context_data.get("candidate_work_preferences"),
     )
     result_key = f"{RESULT_PREFIX.rstrip('/')}/{identity}.json"
     owner = _claim(identity)
