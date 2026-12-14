@@ -43,6 +43,7 @@ export default function Jobs() {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [publishingJobId, setPublishingJobId] = useState<string | null>(null);
+  const [availabilityJobId, setAvailabilityJobId] = useState<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     setLoading(true);
@@ -85,6 +86,31 @@ export default function Jobs() {
     }
   };
 
+  const changeAvailability = async (jobId: string, action: 'close' | 'reopen') => {
+    const job = jobs.find((item) => String(item.id) === jobId);
+    if (!job) return;
+    if (action === 'close' && !window.confirm('Close this job? Existing applications and candidate history will be retained, but candidates will no longer be able to submit new applications.')) return;
+    if (action === 'reopen' && !window.confirm('Reopen this job? It will become visible to candidates again.')) return;
+
+    setAvailabilityJobId(jobId);
+    try {
+      const response = await api.post('/jobs/' + encodeURIComponent(jobId) + '/' + action);
+      const updatedJob = response.data?.job as JobRecord | undefined;
+      setJobs((current) => current.map((item) => (
+        String(item.id) === jobId
+          ? { ...item, ...(updatedJob || {}), status: updatedJob?.status || (action === 'close' ? 'closed' : 'open') }
+          : item
+      )));
+      toast.success(action === 'close' ? 'Job closed. Existing applications were retained.' : 'Job reopened successfully.');
+      await loadJobs();
+    } catch (requestError) {
+      console.error('Failed to change job availability', requestError);
+      toast.error(apiErrorMessage(requestError));
+    } finally {
+      setAvailabilityJobId(null);
+    }
+  };
+
   const filteredJobs = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
     return jobs.filter((job) => {
@@ -120,7 +146,7 @@ export default function Jobs() {
           <div className="sub">Create openings, track applicants and manage recruitment pipelines.</div>
         </div>
         <div className="flex gap-8">
-          <button className="btn btn-outline" onClick={() => void loadJobs()} disabled={loading}>
+          <button className="btn btn-outline" type="button" onClick={() => void loadJobs()} disabled={loading}>
             {loading ? 'Refreshing…' : 'Refresh'}
           </button>
           <button className="btn btn-primary" onClick={() => navigate('/jobs/new')}>
@@ -233,6 +259,7 @@ export default function Jobs() {
                           {status === 'DRAFT' && (
                             <button
                               className="btn btn-primary btn-sm"
+                              type="button"
                               onClick={() => void publishJob(jobId)}
                               disabled={publishingJobId === jobId || !job.ats_config_approved}
                               title={job.ats_config_approved ? 'Publish this HR-approved job' : 'Save and approve ATS configuration first'}
@@ -240,7 +267,29 @@ export default function Jobs() {
                               {publishingJobId === jobId ? 'Publishing…' : 'Publish Job'}
                             </button>
                           )}
-                          <button className="btn btn-ghost btn-sm" onClick={() => navigate('/candidates')}>View candidates →</button>
+                          {isOpen && (
+                            <button
+                              className="btn btn-outline btn-sm"
+                              type="button"
+                              onClick={() => void changeAvailability(jobId, 'close')}
+                              disabled={availabilityJobId === jobId}
+                              title="Close this opening while retaining all applications"
+                            >
+                              {availabilityJobId === jobId ? 'Updating…' : 'Close Job'}
+                            </button>
+                          )}
+                          {status === 'CLOSED' && (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              type="button"
+                              onClick={() => void changeAvailability(jobId, 'reopen')}
+                              disabled={availabilityJobId === jobId || !job.ats_config_approved}
+                              title={job.ats_config_approved ? 'Reopen this approved job' : 'Reapprove ATS configuration before reopening'}
+                            >
+                              {availabilityJobId === jobId ? 'Updating…' : 'Reopen Job'}
+                            </button>
+                          )}
+                          <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate('/candidates')}>View candidates →</button>
                         </div>
                       </td>
                     </tr>
