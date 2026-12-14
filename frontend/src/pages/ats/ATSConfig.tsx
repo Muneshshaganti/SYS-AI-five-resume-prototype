@@ -458,6 +458,9 @@ export default function ATSConfig() {
     if (profile !== 'custom') {
       setWeights({ ...PROFILE_PRESETS[profile].weights });
     }
+    if (profile === 'fresher_internship' && !minimumExperience.trim()) {
+      setMinimumExperience('0');
+    }
   };
 
   const updateWeight = (key: WeightKey, value: string) => {
