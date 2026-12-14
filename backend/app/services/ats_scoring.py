@@ -828,7 +828,12 @@ def calculate_ats_score(
             "location": "Location",
         }
         for name, category in categories.items():
-            if category["weight"] > 0 and category["score"] is not None and category["score"] < 100:
+            needs_explanation = (
+                category["score"] is not None and category["score"] < 100
+            ) or category["evidence_status"] in {
+                "PENDING_EVIDENCE", "INVALID_EVIDENCE", "MANUAL_REVIEW",
+            }
+            if category["weight"] > 0 and needs_explanation:
                 explanation_parts.append(f"{category_labels[name]}: {category['explanation']}")
 
         excluded = [
