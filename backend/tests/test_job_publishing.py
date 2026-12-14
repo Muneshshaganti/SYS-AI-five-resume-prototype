@@ -178,6 +178,64 @@ class JobPublishingTests(unittest.TestCase):
         self.assertEqual(jobs[first_job_id]["applications_count"], 2)
         self.assertEqual(jobs[second_job_id]["applications_count"], 1)
 
+    def set_job_status(self, job_id, status):
+        with TestSessionLocal() as db:
+            job = db.query(Job).filter(Job.id == job_id).one()
+            job.status = status
+            db.commit()
+
+    def test_hr_admin_can_close_open_job_and_public_listing_excludes_it(self):
+        job_id = self.add_job(ats_config=self.approved_config())
+        self.set_job_status(job_id, "open")
+
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/close",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["job"]["status"], "closed")
+
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Job).filter(Job.id == job_id).one().status, "closed")
+
+        public_jobs = self.client.get("/api/v1/jobs/open")
+        self.assertEqual(public_jobs.status_code, 200, public_jobs.text)
+        self.assertEqual(public_jobs.json()["jobs"], [])
+
+    def test_reopening_closed_job_requires_approved_ats_configuration(self):
+        job_id = self.add_job()
+        self.set_job_status(job_id, "closed")
+
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/reopen",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("ATS configuration", response.json()["detail"])
+
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Job).filter(Job.id == job_id).one().status, "closed")
+
+    def test_hr_admin_can_reopen_closed_job_with_approved_ats_configuration(self):
+        job_id = self.add_job(ats_config=self.approved_config())
+        self.set_job_status(job_id, "closed")
+
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/reopen",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["job"]["status"], "open")
+
+    def test_recruiter_cannot_close_job(self):
+        job_id = self.add_job(ats_config=self.approved_config())
+        self.set_job_status(job_id, "open")
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/close",
+            headers=self.login("recruiter@example.com"),
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
     def test_only_draft_jobs_can_be_published(self):
         job_id = self.add_job(ats_config=self.approved_config())
         headers = self.login("hr-admin@example.com")
