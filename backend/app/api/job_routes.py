@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_role, require_roles
 from app.db.session import get_db
 from app.models.job import Job
+from app.models.recruitment import Application
 from app.models.user import User
 from app.services.ats_scoring import is_hr_approved_config
 
@@ -38,7 +40,7 @@ class JobUpdateRequest(BaseModel):
     department: str | None = Field(default=None, min_length=2, max_length=100)
 
 
-def serialize_job(job: Job) -> dict:
+def serialize_job(job: Job, applications_count: int = 0) -> dict:
     return {
         "id": job.id,
         "job_id": job.id,
@@ -56,6 +58,7 @@ def serialize_job(job: Job) -> dict:
         "skills": job.skills or [],
         "status": job.status,
         "ats_config_approved": is_hr_approved_config(job.ats_config),
+        "applications_count": int(applications_count or 0),
         "created_by": job.created_by,
         "created_at": job.created_at,
     }
@@ -99,8 +102,21 @@ def get_all_jobs(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("HR Admin", "Recruiter", "Interviewer", "Reviewer")),
 ):
-    jobs = db.query(Job).order_by(Job.id.desc()).all()
-    return {"status": "success", "total_jobs": len(jobs), "jobs": [serialize_job(job) for job in jobs]}
+    rows = (
+        db.query(Job, func.count(Application.id).label("applications_count"))
+        .outerjoin(Application, Application.job_id == Job.id)
+        .group_by(Job.id)
+        .order_by(Job.id.desc())
+        .all()
+    )
+    return {
+        "status": "success",
+        "total_jobs": len(rows),
+        "jobs": [
+            serialize_job(job, applications_count)
+            for job, applications_count in rows
+        ],
+    }
 
 
 @router.get("/open")
@@ -186,7 +202,7 @@ def close_job(
         db.rollback()
         raise HTTPException(status_code=500, detail="Unable to close job") from exc
     db.refresh(job)
-    return {"status": "success", "message": "Job closed successfully", "job": serialize_job(job)}
+    return {"status": "success", "message": "Job closed successfully", "job": serialize_job(job, db.query(func.count(Application.id)).filter(Application.job_id == job.id).scalar() or 0)}
 
 
 @router.post("/{job_id}/reopen")
@@ -213,7 +229,7 @@ def reopen_job(
         db.rollback()
         raise HTTPException(status_code=500, detail="Unable to reopen job") from exc
     db.refresh(job)
-    return {"status": "success", "message": "Job reopened successfully", "job": serialize_job(job)}
+    return {"status": "success", "message": "Job reopened successfully", "job": serialize_job(job, db.query(func.count(Application.id)).filter(Application.job_id == job.id).scalar() or 0)}
 
 
 @router.put("/{job_id}")
