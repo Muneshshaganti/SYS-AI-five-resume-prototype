@@ -65,6 +65,7 @@ def build_result_identity(
     scoring_version: str,
     config_version: int,
     config_fingerprint: str,
+    candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
 ) -> str:
     """Use every input that can change an evaluation in its idempotency key."""
     identity = {
@@ -77,6 +78,10 @@ def build_result_identity(
         "config_version": config_version,
         "config_fingerprint": config_fingerprint,
     }
+    if candidate_work_preferences is not None:
+        identity["candidate_work_preferences"] = CandidateWorkPreferences.model_validate(
+            candidate_work_preferences
+        ).model_dump()
     encoded = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
