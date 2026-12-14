@@ -169,6 +169,11 @@ class ATSConfigUpdate(StrictSchema):
     @model_validator(mode="after")
     def require_scoring_criteria(self):
         criteria = self.criteria
+        if (
+            criteria.minimum_experience_years is not None
+            and criteria.minimum_relevant_experience_months is not None
+        ):
+            raise ValueError("Choose either professional experience in years or practical experience in months.")
         has_criteria = any((
             criteria.required_skills,
             criteria.minimum_experience_years is not None,
