@@ -706,7 +706,7 @@ export default function AssessmentSetup() {
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <select aria-label="Available section types" value={newSectionType} onChange={(event) => setNewSectionType(event.target.value)} disabled={!!blueprint} style={{ ...fieldStyle, flex: 1, minWidth: 150 }}>
+            <select aria-label="Available section types" value={newSectionType} onChange={(event) => setNewSectionType(event.target.value)} disabled={isPublished || busy} style={{ ...fieldStyle, flex: 1, minWidth: 150 }}>
               <option value="">Choose a section type to add</option>
               {AVAILABLE_SECTION_TYPES.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
@@ -729,7 +729,7 @@ export default function AssessmentSetup() {
                 <div style={{ display: 'flex', gap: 2, alignItems: 'center', flexShrink: 0 }}>
                   <button type="button" title="Move section up" aria-label="Move section up" onClick={() => { setSections((current) => current.map((item, i) => i === index ? current[index - 1] : i === index - 1 ? current[index] : item)); if (blueprint) setBlueprintDirty(true); }} disabled={isPublished || busy || index === 0} style={{ border: 0, background: 'transparent', color: blueprint || index === 0 ? '#c7ccd5' : '#303b4d', cursor: 'pointer', fontSize: 16 }}>▲</button>
                   <button type="button" title="Move section down" aria-label="Move section down" onClick={() => { setSections((current) => current.map((item, i) => i === index ? current[index + 1] : i === index + 1 ? current[index] : item)); if (blueprint) setBlueprintDirty(true); }} disabled={isPublished || busy || index === sections.length - 1} style={{ border: 0, background: 'transparent', color: blueprint || index === sections.length - 1 ? '#c7ccd5' : '#303b4d', cursor: 'pointer', fontSize: 16 }}>▼</button>
-                  <button type="button" title={section.isMandatory ? 'Make optional' : 'Make mandatory'} onClick={() => updateSection(section.localId, { isMandatory: !section.isMandatory })} disabled={!!blueprint} style={{ border: 0, background: 'transparent', color: blueprint ? '#c7ccd5' : '#667085', cursor: 'pointer', fontSize: 12 }}>◉</button>
+                  <button type="button" title={section.isMandatory ? 'Make optional' : 'Make mandatory'} onClick={() => updateSection(section.localId, { isMandatory: !section.isMandatory })} disabled={isPublished || busy} style={{ border: 0, background: 'transparent', color: isPublished || busy ? '#c7ccd5' : '#667085', cursor: 'pointer', fontSize: 12 }}>◉</button>
                   <button type="button" title="Remove section" aria-label="Remove section" onClick={() => setSections((current) => current.filter((item) => item.localId !== section.localId))} disabled={!!blueprint || sections.length === 1} style={{ border: 0, background: 'transparent', color: blueprint || sections.length === 1 ? '#c7ccd5' : '#c45c5c', cursor: 'pointer', fontSize: 16 }}>×</button>
                 </div>
               </div>
