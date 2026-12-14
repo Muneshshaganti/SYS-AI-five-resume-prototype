@@ -405,6 +405,7 @@ def _classify_experience_type(position: Any) -> str:
 
 
 def _experience_record_is_relevant(criteria: ATSJobCriteria, position: Any) -> bool:
+    """Match cited work to the approved role's skill, project, and role-family terms."""
     source = " ".join(quote.text for quote in (position.evidence or []))
     if not source.strip():
         return False
@@ -413,17 +414,10 @@ def _experience_record_is_relevant(criteria: ATSJobCriteria, position: Any) -> b
         for requirement in criteria.required_skills
         for term in [requirement.name, *requirement.aliases]
     ]
-    if not terms:
-        role = (criteria.jd_role or "").casefold()
-        if "java" in role:
-            terms = ["Java"]
-        elif "devops" in role:
-            terms = ["DevOps", "cloud", "CI/CD"]
-        elif "testing" in role or "tester" in role:
-            terms = ["testing", "automation", "QA"]
-        elif "ui_ux" in role:
-            terms = ["UI", "UX", "design"]
-    return any(_phrase_in(source, term) for term in terms)
+    terms.extend(criteria.project_keywords)
+    terms.extend(ROLE_FAMILY_TERMS.get(criteria.jd_role or "", ()))
+    terms = [term.strip() for term in terms if isinstance(term, str) and term.strip()]
+    return bool(terms) and any(_phrase_in(source, term) for term in terms)
 
 
 EXPERIENCE_MONTH_NAMES = {
