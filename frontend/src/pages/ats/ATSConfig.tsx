@@ -691,7 +691,7 @@ export default function ATSConfig() {
 
   const categories: Array<{ key: WeightKey; label: string; description: string }> = [
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
-    { key: 'experience', label: 'Relevant Experience', description: 'Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts' },
+    { key: 'experience', label: 'Relevant Experience', description: "Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts" },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
     { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
     { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
