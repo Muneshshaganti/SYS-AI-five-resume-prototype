@@ -75,10 +75,12 @@ jobs:
           os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")
           import lambda_function
 
-          assert lambda_function.SCORING_VERSION == "2.2.0"
+          assert lambda_function.SCORING_VERSION == "2.3.0"
           schema = lambda_function._result_schema()
           evidence = schema["properties"]["candidate_evidence"]["properties"]
           assert "positions" in evidence["experience"]["properties"]
+          assert "experience_type" in evidence["experience"]["properties"]
+          assert "unknown" in evidence["experience"]["properties"]["experience_type"]["enum"]
           assert "records" in evidence["education"]["properties"]
           print(f"Lambda package import smoke test passed; uncompressed size={total} bytes")
           PY
