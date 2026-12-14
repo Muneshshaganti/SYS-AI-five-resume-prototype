@@ -424,10 +424,135 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 ),
             )
 
+    def test_generic_database_requirement_matches_a_named_database_engine(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Database")])
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="MySQL", evidence=[quote("Database Technologies: MySQL")]),
+        ])
+        result = calculate_ats_score(
+            criteria, evidence,
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
+        self.assertEqual(result["matched_skills"], ["Database"])
+
+    def test_broad_web_development_requirement_needs_two_distinct_evidenced_skills(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="web development concepts")])
+        one_signal = CandidateEvidence(skills=[
+            SkillEvidence(name="HTML", evidence=[quote("Web Technologies: HTML")]),
+        ])
+        insufficient = calculate_ats_score(
+            criteria, one_signal,
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(insufficient["missing_skills"], ["web development concepts"])
+        two_signals = CandidateEvidence(skills=[
+            SkillEvidence(name="HTML", evidence=[quote("Web Technologies: HTML")]),
+            SkillEvidence(name="CSS", evidence=[quote("Web Technologies: CSS")]),
+            SkillEvidence(name="JavaScript", evidence=[quote("Web Technologies: JavaScript")]),
+        ])
+        sufficient = calculate_ats_score(
+            criteria, two_signals,
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(sufficient["category_scores"]["skills"]["score"], 100.0)
+        self.assertEqual(sufficient["matched_skills"], ["web development concepts"])
+
+    def test_react_remains_missing_when_resume_has_no_react_evidence(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="React.js")])
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="JavaScript", evidence=[quote("Web Technologies: HTML, CSS, JavaScript")]),
+        ])
+        result = calculate_ats_score(
+            criteria, evidence,
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["missing_skills"], ["React.js"])
+        self.assertEqual(result["category_scores"]["skills"]["score"], 0.0)
+
+    def test_nested_education_records_supply_evidence_when_summary_quotes_are_empty(self):
+        criteria = ATSJobCriteria(
+            minimum_education_level="Bachelor",
+            relevant_education_fields=["Computer Science"],
+        )
+        evidence = CandidateEvidence(education=EducationEvidence(
+            qualification="B.Tech",
+            field_of_study=None,
+            evidence=[],
+            records=[
+                EducationRecord(
+                    qualification="B.Tech",
+                    field_of_study="Computer Science",
+                    institution="Example University",
+                    graduation_year=2022,
+                    evidence=[quote("B.Tech in Computer Science at Example University, 2022")],
+                ),
+            ],
+        ))
+        result = calculate_ats_score(
+            criteria, evidence,
+            weights=ATSWeights(skills=0, experience=0, education=100, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["education"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["education"]["score"], 100.0)
+
+    def test_certification_title_is_matched_when_issuer_is_appended(self):
+        criteria = ATSJobCriteria(required_certifications=["Java Full Stack Development"])
+        evidence = CandidateEvidence(certifications=[
+            CertificationEvidence(
+                name="Java Full Stack Development – Codenera Training Institute, Pune",
+                evidence=[quote("Java Full Stack Development – Codenera Training Institute, Pune")],
+            ),
+        ])
+        result = calculate_ats_score(
+            criteria, evidence,
+            weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=100, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 100.0)
+        self.assertEqual(result["matched_certifications"], ["Java Full Stack Development"])
+
+    def test_location_city_matches_city_and_state_resume_format(self):
+        criteria = ATSJobCriteria(allowed_locations=["Pune"])
+        evidence = CandidateEvidence(location=LocationEvidence(
+            location="Pune, Maharashtra",
+            evidence=[quote("Pune, Maharashtra")],
+        ))
+        result = calculate_ats_score(
+            criteria, evidence,
+            weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
+
+    def test_review_required_explanation_reports_threshold_and_unscored_categories(self):
+        criteria = ATSJobCriteria(
+            required_skills=[
+                SkillRequirement(name="Java"),
+                SkillRequirement(name="React.js"),
+            ],
+            minimum_education_level="Bachelor",
+        )
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="Core Java", evidence=[quote("Core Java")]),
+        ])
+        weights = ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10)
+        result = calculate_ats_score(criteria, evidence, weights, ATSThresholds())
+        self.assertEqual(result["screening_status"], "REVIEW_REQUIRED")
+        self.assertIn("below the strong-match threshold", result["explanation"])
+        self.assertIn("React.js", result["explanation"])
+        self.assertIn("Education", result["explanation"])
+        self.assertIn("Location", result["explanation"])
+
     def test_result_identity_changes_when_scoring_inputs_change(self):
         config = {"weights": ATSWeights().model_dump(), "thresholds": ATSThresholds().model_dump(), "criteria": ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], jd_role="java_developer_intern").model_dump()}
         fingerprint = configuration_fingerprint(config)
-        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.1.0", config_version=1, config_fingerprint=fingerprint)
+        base = dict(application_id=1, resume_fingerprint="a" * 64, jd_role="java_developer_intern", jd_version_number=1, jd_content_sha256="b" * 64, scoring_version="2.2.0", config_version=1, config_fingerprint=fingerprint)
         identity = build_result_identity(**base)
         changed = build_result_identity(**{**base, "config_version": 2})
         self.assertNotEqual(identity, changed)
