@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import Mock, patch
 
-from app.services.local_ats_worker import LocalATSWorkerSupervisor
+from app.services.local_ats_worker import BACKEND_ROOT, LocalATSWorkerSupervisor
 
 
 class LocalATSWorkerSupervisorTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class LocalATSWorkerSupervisorTests(unittest.TestCase):
         self.assertEqual(command[command.index("--interval") + 1], "3.0")
         self.assertEqual(command[command.index("--batch-size") + 1], "7")
         self.assertEqual(popen.call_args.kwargs["env"]["APP_ENV"], "development")
-        self.assertEqual(popen.call_args.kwargs["cwd"], str(supervisor.process.args[2].parents[1]))
+        self.assertEqual(popen.call_args.kwargs["cwd"], str(BACKEND_ROOT))
 
     @patch.dict(
         os.environ,
