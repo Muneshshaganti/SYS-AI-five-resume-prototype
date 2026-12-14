@@ -39,33 +39,55 @@ const STATUS_OPTIONS = ['APPLIED', 'SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED'
 const SCREENING_OPTIONS = ['STRONG_MATCH', 'REVIEW_REQUIRED', 'BELOW_THRESHOLD', 'PENDING_EVIDENCE', 'MANUAL_REVIEW'];
 const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDENCE', 'MANUAL_REVIEW', 'FAILED'];
 
-function scoreLabel(result: ATSResult | null | undefined, processingStatus: string) {
-  if (result?.screening_status === 'MANUAL_REVIEW') return 'Manual Review';
-  if (result && result.total_score != null) return result.total_score.toFixed(1) + '/100';
-  if (processingStatus === 'FAILED') return 'Failed';
-  if (processingStatus === 'PROCESSING') return 'Processing';
-  if (processingStatus === 'PENDING_EVIDENCE') return 'Pending Evidence';
-  return 'Not scored';
+function scoreLabel(result: ATSResult | null | undefined) {
+  if (result && result.total_score != null && Number.isFinite(Number(result.total_score))) {
+    return Number(result.total_score).toFixed(1) + '/100';
+  }
+  return '—';
 }
 
-function screeningHint(result: ATSResult | null | undefined, processingStatus: string) {
-  const status = result?.screening_status;
-  if (status === 'STRONG_MATCH') return 'Meets the configured strong-match threshold. HR review is still required.';
-  if (status === 'REVIEW_REQUIRED') return 'Scored in the review band: at or above the minimum threshold, but below the strong-match threshold.';
-  if (status === 'BELOW_THRESHOLD') return 'Below the configured minimum score. This is not an automatic rejection; HR makes the decision.';
-  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'The required evidence coverage was not reached, so no score was published.';
-  if (status === 'MANUAL_REVIEW') {
-    const reasons = Object.values(result?.breakdown || {})
-      .filter((item) => ['INVALID_EVIDENCE', 'MANUAL_REVIEW'].includes((item.evidence_status || '').toUpperCase()))
-      .map((item) => item.explanation)
-      .filter(Boolean);
-    return reasons.length ? reasons.join(' ') : (result?.explanation || 'Evidence needs manual verification before a score can be published.');
+function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
+  if (result?.total_score != null) {
+    return 'Evidence coverage: ' + (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
   }
-  if (processingStatus === 'PROCESSING') return 'Resume extraction and ATS evaluation are running.';
-  if (processingStatus === 'FAILED') return 'Screening failed. Open candidate details and check the Processing History for the failure stage.';
-  if (processingStatus === 'PENDING') return 'Resume uploaded; waiting for the screening worker to start.';
-  if (processingStatus === 'COMPLETED') return 'Processing is marked complete, but no ATS result is attached. Check the processing history.';
+  const status = (result?.screening_status || processingStatus || '').toUpperCase();
+  if (status === 'PENDING') return 'Waiting for the resume-screening worker to claim this application.';
+  if (status === 'PROCESSING') return 'Resume extraction and ATS evaluation are in progress.';
+  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'Score withheld because verified evidence coverage is below the configured minimum.';
+  if (status === 'MANUAL_REVIEW') return result?.explanation || 'Score withheld until the cited resume evidence is verified.';
+  if (status === 'FAILED') return 'Screening failed. Open Processing History to see the failed stage and reason.';
+  if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result. Check Processing History.';
   return 'No ATS screening result is available yet.';
+}
+
+function screeningLabel(result: ATSResult | null | undefined, processingStatus: string) {
+  if (result?.screening_status) return statusLabel(result.screening_status);
+  const status = (processingStatus || '').toUpperCase();
+  if (status === 'PENDING') return 'Awaiting worker';
+  if (status === 'PROCESSING') return 'Processing';
+  if (status === 'FAILED') return 'Processing failed';
+  if (status === 'PENDING_EVIDENCE') return 'Pending evidence';
+  if (status === 'MANUAL_REVIEW') return 'Manual review';
+  if (status === 'COMPLETED') return 'Result missing';
+  return 'Not screened';
+}
+
+function screeningBadgeClass(result: ATSResult | null | undefined, processingStatus: string) {
+  const status = (result?.screening_status || processingStatus || '').toUpperCase();
+  if (status === 'STRONG_MATCH' || status === 'COMPLETED') return 'badge badge-green';
+  if (status === 'REVIEW_REQUIRED' || status === 'PENDING_EVIDENCE' || status === 'MANUAL_REVIEW') return 'badge badge-amber';
+  if (status === 'BELOW_THRESHOLD' || status === 'FAILED') return 'badge badge-red';
+  if (status === 'PROCESSING') return 'badge badge-blue';
+  return 'badge badge-gray';
+}
+
+function processingBadgeClass(processingStatus: string) {
+  const status = (processingStatus || '').toUpperCase();
+  if (status === 'COMPLETED') return 'badge badge-green';
+  if (status === 'PROCESSING') return 'badge badge-blue';
+  if (status === 'FAILED') return 'badge badge-red';
+  if (status === 'PENDING_EVIDENCE' || status === 'MANUAL_REVIEW') return 'badge badge-amber';
+  return 'badge badge-gray';
 }
 
 function statusLabel(value: string) {
@@ -134,6 +156,19 @@ export default function CandidatesList() {
 
   useEffect(() => { void loadJobs(); }, [loadJobs]);
   useEffect(() => { void loadCandidates(); }, [loadCandidates]);
+
+  // Keep pending and in-flight rows current without repeatedly polling completed applications.
+  useEffect(() => {
+    const hasActiveProcessing = rows.some((row) =>
+      ['PENDING', 'PROCESSING'].includes((row.processing_status || '').toUpperCase()),
+    );
+    if (!hasActiveProcessing) return undefined;
+
+    const timer = window.setInterval(() => {
+      if (!loading) void loadCandidates();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [rows, loading, loadCandidates]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const selectedOnPage = useMemo(
@@ -220,7 +255,10 @@ export default function CandidatesList() {
           <h1>Candidate Management</h1>
           <div className="sub">{total.toLocaleString()} application record(s) · Search, screen and review candidates by job</div>
         </div>
-        <div className="flex gap-8">
+        <div className="flex gap-8 flex-wrap">
+          <button className="btn btn-outline" onClick={() => void loadCandidates()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
           <button className="btn btn-outline" onClick={() => void exportCsv()} disabled={exporting || loading}>
             {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
@@ -229,7 +267,7 @@ export default function CandidatesList() {
       </div>
 
       <div className="alert alert-amber mb-16" role="note">
-        <b>How to read ATS results:</b> Review Required means a score was calculated but needs HR review. Pending Evidence means the evidence coverage rule was not met. Manual Review means one or more categories need evidence verification. Below Threshold is not an automatic rejection.
+        <b>How to read ATS results:</b> A numerical score appears only when verified evidence meets the configured coverage rule. Review Required and Below Threshold have valid scores. Pending Evidence and Manual Review intentionally withhold a score. Awaiting worker means screening has not started; Processing means the worker is evaluating the resume.
       </div>
 
       <div className="card card-pad mb-16">
@@ -317,9 +355,9 @@ export default function CandidatesList() {
               <th>Candidate</th>
               <th>Job</th>
               <th>ATS Score</th>
-              <th>Screening</th>
+              <th>ATS outcome</th>
               <th>Application Status</th>
-              <th>Processing</th>
+              <th>Worker state</th>
               <th>Applied</th>
               <th>Action</th>
             </tr>
@@ -354,17 +392,23 @@ export default function CandidatesList() {
                     <div className="text-xs text-slate">{row.job_code || 'Job ID ' + row.job_id}</div>
                   </td>
                   <td className="mono">
-                    <b>{scoreLabel(row.ats_score, row.processing_status)}</b>
-                    {row.ats_score?.total_score != null && <div className="text-xs text-slate mt-4">Evidence: {(row.ats_score.coverage_weight_pct ?? 0).toFixed(1)}%</div>}
-                  </td>
-                  <td>
-                    <span className="badge badge-indigo">{statusLabel(row.ats_score?.screening_status || row.processing_status)}</span>
-                    <div className="text-xs text-slate mt-4" style={{ maxWidth: 260, lineHeight: 1.4 }}>
-                      {screeningHint(row.ats_score, row.processing_status)}
+                    <b>{scoreLabel(row.ats_score)}</b>
+                    <div className="text-xs text-slate mt-4" style={{ maxWidth: 230, lineHeight: 1.4 }}>
+                      {scoreHint(row.ats_score, row.processing_status)}
                     </div>
                   </td>
+                  <td>
+                    <span className={screeningBadgeClass(row.ats_score, row.processing_status)}>
+                      {screeningLabel(row.ats_score, row.processing_status)}
+                    </span>
+                    {row.ats_score?.total_score != null && (
+                      <div className="text-xs text-slate mt-4">
+                        Human review required
+                      </div>
+                    )}
+                  </td>
                   <td>{statusLabel(row.status)}</td>
-                  <td>{statusLabel(row.processing_status)}</td>
+                  <td><span className={processingBadgeClass(row.processing_status)}>{statusLabel(row.processing_status)}</span></td>
                   <td>{new Date(row.created_at).toLocaleDateString('en-IN')}</td>
                   <td>
                     <button

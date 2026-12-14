@@ -165,9 +165,26 @@ npm run build
 
 Backend, from `backend`:
 
+For local automatic resume screening, add these settings to the ignored `backend/.env` file:
+
+```dotenv
+APP_ENV=development
+LOCAL_ATS_WORKER_ENABLED=true
+LOCAL_ATS_WORKER_INTERVAL_SECONDS=5
+LOCAL_ATS_WORKER_BATCH_SIZE=10
+```
+
+The API starts the existing local polling worker during FastAPI startup and stops it during shutdown. The worker is permitted only in `APP_ENV=development` and only when `DATABASE_URL` points to localhost/127.0.0.1 PostgreSQL. It reads private resumes from the configured S3 bucket, uses the same Gemini extraction and deterministic ATS scorer, and persists results to local PostgreSQL. It does not update production AWS resources, S3 result objects, DynamoDB result tables, or call the Lambda result-sync endpoint. Leave the flag disabled for production and test environments.
+
 ```bash
 source .venv/bin/activate
 uvicorn main:app --reload --host 127.0.0.1 --port 8001
+```
+
+The worker logs appear in the backend terminal. If it is disabled, it will not start automatically; the standalone command remains available:
+
+```bash
+python scripts/run_local_ats_worker.py --interval 5 --batch-size 10
 ```
 
 Frontend, from `frontend` in a second terminal:
