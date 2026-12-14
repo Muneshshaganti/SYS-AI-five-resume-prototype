@@ -59,6 +59,10 @@ class SkillEvidence(StrictSchema):
 
 class ExperienceRecord(StrictSchema):
     role_title: str = Field(min_length=1, max_length=160)
+    experience_type: Literal[
+        "employment", "internship", "apprenticeship", "trainee",
+        "freelance", "contract", "volunteer", "training", "unknown",
+    ] = "unknown"
     company: str | None = Field(default=None, max_length=160)
     start_date: str | None = Field(default=None, max_length=40)
     end_date: str | None = Field(default=None, max_length=40)
@@ -105,6 +109,12 @@ class LocationEvidence(StrictSchema):
     evidence: list[EvidenceQuote] = Field(default_factory=list)
 
 
+class CandidateWorkPreferences(StrictSchema):
+    current_location: str | None = Field(default=None, max_length=255)
+    willing_to_relocate: bool | None = None
+    preferred_locations: list[str] = Field(default_factory=list, max_length=20)
+
+
 class CandidateEvidence(StrictSchema):
     # None means extraction has not supplied the category. [] means extraction
     # completed but found no relevant evidence in the resume.
@@ -127,6 +137,14 @@ class ATSJobCriteria(StrictSchema):
     ] | None = None
     required_skills: list[SkillRequirement] = Field(default_factory=list)
     minimum_experience_years: float | None = Field(default=None, ge=0, le=60)
+    minimum_relevant_experience_months: float | None = Field(default=None, ge=0, le=720)
+    experience_required: bool = False
+    counted_experience_types: list[Literal[
+        "employment", "internship", "apprenticeship", "trainee",
+        "freelance", "contract", "volunteer", "training",
+    ]] = Field(default_factory=lambda: [
+        "employment", "internship", "apprenticeship", "trainee", "freelance", "contract",
+    ])
     minimum_education_level: str | None = Field(default=None, max_length=120)
     relevant_education_fields: list[str] = Field(default_factory=list)
     project_keywords: list[str] = Field(default_factory=list)
@@ -151,9 +169,15 @@ class ATSConfigUpdate(StrictSchema):
     @model_validator(mode="after")
     def require_scoring_criteria(self):
         criteria = self.criteria
+        if (
+            criteria.minimum_experience_years is not None
+            and criteria.minimum_relevant_experience_months is not None
+        ):
+            raise ValueError("Choose either professional experience in years or practical experience in months.")
         has_criteria = any((
             criteria.required_skills,
             criteria.minimum_experience_years is not None,
+            criteria.minimum_relevant_experience_months is not None,
             criteria.minimum_education_level,
             criteria.relevant_education_fields,
             criteria.project_keywords,
@@ -162,10 +186,18 @@ class ATSConfigUpdate(StrictSchema):
         ))
         if not has_criteria:
             raise ValueError("Configure at least one applicable ATS criterion before approval.")
+        if criteria.minimum_relevant_experience_months is not None and not criteria.counted_experience_types:
+            raise ValueError("Select at least one experience type when practical-experience scoring is configured.")
+        if criteria.experience_required and criteria.minimum_relevant_experience_months is None:
+            raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
 
         weighted_criteria = (
             (bool(criteria.required_skills), self.weights.skills),
-            (criteria.minimum_experience_years is not None, self.weights.experience),
+            (
+                criteria.minimum_experience_years is not None
+                or criteria.minimum_relevant_experience_months is not None,
+                self.weights.experience,
+            ),
             (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education),
             (bool(criteria.project_keywords), self.weights.projects),
             (bool(criteria.required_certifications), self.weights.certifications),
