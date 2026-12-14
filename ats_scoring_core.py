@@ -30,6 +30,7 @@ from app.services.ats_scoring import (  # noqa: E402
     calculate_ats_score as _calculate_ats_score,
     configuration_fingerprint,
     validate_criteria_against_jd,
+    experience_position_dates_are_evidence_backed,
 )
 
 
@@ -78,6 +79,13 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
                     quotes.extend(nested_item.evidence)
         if any(re.sub(r"\s+", " ", quote.text).strip().casefold() not in source for quote in quotes):
             invalid_categories.append(category)
+
+    if evidence.experience and "experience" not in invalid_categories:
+        if any(
+            not experience_position_dates_are_evidence_backed(position)
+            for position in evidence.experience.positions
+        ):
+            invalid_categories.append("experience")
 
     # Do not retain or score unsupported excerpts. The deterministic scorer
     # records these categories as INVALID_EVIDENCE and withholds the total.

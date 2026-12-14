@@ -4,13 +4,13 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.1.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.2.0`.
 
 - Gemini extracts evidence only. It does not return candidate scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
 - Every reported item must include a verbatim resume excerpt. Unsupported citations invalidate that category and are not published as evidence.
 - A category at 0% weight is retained in the extracted candidate profile but marked `NOT_APPLICABLE` in scoring. It cannot make the candidate score pending or invalid.
-- Experience dates are retained as employment history. Total years are scored only when a total is explicitly stated and supported by a quoted excerpt; years are not invented by subtracting dates.
+- Relevant employment, internships, apprenticeships, contracts, freelance roles, and trainee roles count toward experience when the role evidence matches the job. Python calculates duration only from month-level dates supported by that role's verbatim excerpt; overlapping periods count once. Unrelated roles remain visible to HR but do not inflate role-relevant experience. A fresher with no work history receives 0 experience points, not an automatic rejection. Year-only dates remain pending for HR review rather than guessing months.
 - Python calculates the score from HR-approved weights. Gemini never scores or recommends hiring.
 - Scanned/image-only PDFs are not OCR-processed by this worker. They remain a processing failure until a separately tested OCR path is deployed.
 
@@ -20,7 +20,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.1.0`.
+- `SCORING_VERSION` is `2.2.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
