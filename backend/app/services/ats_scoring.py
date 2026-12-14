@@ -575,7 +575,10 @@ def _score_location(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
         return _empty_category(weight, "PENDING_EVIDENCE", "Candidate location evidence is not available.")
     if not _quotes_contain(item.evidence, item.location):
         return _empty_category(weight, "INVALID_EVIDENCE", "The candidate location is not present in its cited source.")
-    match = normalize(item.location) in {normalize(x) for x in allowed}
+    match = any(
+        _phrase_in(item.location, allowed_location) or _phrase_in(allowed_location, item.location)
+        for allowed_location in allowed
+    )
     return {
         "score": 100.0 if match else 0.0, "weight": weight, "weighted_points": None,
         "evidence_status": "SCORED",
