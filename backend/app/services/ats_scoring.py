@@ -365,7 +365,6 @@ def _classify_experience_type(position: Any) -> str:
         ("internship", r"\bintern(?:ship)?\b"),
         ("apprenticeship", r"\bapprentice(?:ship)?\b"),
         ("trainee", r"\btrainee\b"),
-        ("training", r"\btraining\b"),
         ("freelance", r"\bfreelanc(?:e|er|ing)\b"),
         ("contract", r"\bcontract(?:or|ual)?\b"),
         ("volunteer", r"\bvolunteer(?:ing)?\b"),
@@ -374,6 +373,10 @@ def _classify_experience_type(position: Any) -> str:
     for kind, pattern in patterns:
         if re.search(pattern, source, flags=re.IGNORECASE):
             return kind
+
+    role_context = f"{position.role_title} {position.summary}"
+    if re.search(r"\btraining\b", role_context, flags=re.IGNORECASE) and _quotes_contain(position.evidence, "training"):
+        return "training"
 
     # A resume entry in the experience section can be treated as employment
     # when both its role title and employer are independently supported by
