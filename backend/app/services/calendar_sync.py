@@ -84,7 +84,7 @@ def _event_body(*, summary: str, description: str, start_at, duration_minutes: i
 
 
 def create_event(*, summary: str, description: str, start_at, duration_minutes: int, attendees: list[str]) -> dict:
-    if _credentials() is None:
+    if not os.getenv("GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON", "").strip():
         return {"status": "NOT_CONFIGURED", "summary": "Google Calendar service-account access is not configured."}
     body = _event_body(
         summary=summary, description=description, start_at=start_at,

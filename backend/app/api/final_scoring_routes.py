@@ -114,6 +114,7 @@ def _application_score(db: Session, application: Application, policy: FinalScori
         final_score = round(sum(
             float(components[key]["score"]) * float(weight) / 100
             for key, weight in policy.weights.items()
+            if float(weight) > 0
         ), 2)
     return {
         "application_id": application.id,

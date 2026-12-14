@@ -8,6 +8,7 @@ import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.db.session import SessionLocal
@@ -135,7 +136,7 @@ def verify_meta_whatsapp_webhook(
     verify_token = os.getenv("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")
     if not verify_token or mode != "subscribe" or not token or not hmac.compare_digest(token, verify_token):
         raise HTTPException(status_code=403, detail="Webhook verification failed.")
-    return int(challenge) if challenge and challenge.isdigit() else challenge or ""
+    return PlainTextResponse(challenge or "")
 
 
 @router.post("/meta/whatsapp")
