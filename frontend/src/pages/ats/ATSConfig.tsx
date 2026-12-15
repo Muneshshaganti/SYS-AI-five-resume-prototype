@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
@@ -150,6 +150,162 @@ const phraseInJd = (text: string, phrase: string) => {
   return Boolean(escaped) && new RegExp('(^|[^A-Za-z0-9])' + escaped + '($|[^A-Za-z0-9])', 'i').test(text);
 };
 
+const extractJdLabelValue = (content: string, labels: string[]): string => {
+  const labelPattern = new RegExp(
+    '^\\s*(?:[-*•]\\s*)?(?:' + labels.join('|') + ')\\s*[:：]\\s*(.*)$',
+    'i',
+  );
+  const lines = content.replace(/\r/g, '').split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(labelPattern);
+    if (!match) continue;
+    const values = match[1].trim() ? [match[1].trim()] : [];
+    for (let next = index + 1; next < lines.length; next += 1) {
+      const line = lines[next].trim();
+      if (!line) {
+        if (values.length) break;
+        continue;
+      }
+      if (
+        /^#{1,6}\s/.test(line)
+        || /^\s*(?:[-*•]\s*)?[A-Za-z][A-Za-z0-9 /&(),_-]{1,60}\s*[:：]/.test(line)
+      ) break;
+      values.push(line.replace(/^[-*•]\s*/, '').trim());
+    }
+    if (values.length) return values.join(', ');
+  }
+  return '';
+};
+
+const splitJdValues = (value: string): string[] => value
+  .split(/\r?\n|[,;•|]+/)
+  .map((item) => item.replace(/^[-*•]\s*/, '').trim().replace(/[.;]+$/, '').trim())
+  .filter(Boolean);
+
+const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
+  const skillText = extractJdLabelValue(content, [
+    'required technical skills',
+    'required skills',
+    'technical skills',
+    'core skills',
+    'key skills',
+    'skills required',
+  ]);
+  const jobSkills = (job?.skills || [])
+    .map((item) => typeof item === 'string' ? item : item?.name || '')
+    .map((item) => String(item).trim())
+    .filter((item) => item && phraseInJd(content, item));
+  const skillNames = skillText ? splitJdValues(skillText) : jobSkills;
+
+  const practicalText = extractJdLabelValue(content, [
+    'minimum relevant practical experience',
+    'relevant practical experience',
+    'practical experience requirement',
+    'practical experience',
+  ]);
+  const practicalMatch = practicalText.match(/(\d+(?:\.\d+)?)\s*(?:months?|mos?)\b/i)
+    || content.match(/(?:target|minimum of|at least)\s+(\d+(?:\.\d+)?)\s*(?:months?|mos?)\b/i);
+  const minimumPracticalExperienceMonths = practicalMatch ? practicalMatch[1] : '';
+  const professionalText = extractJdLabelValue(content, [
+    'minimum relevant experience',
+    'minimum professional experience',
+    'minimum experience',
+    'experience requirement',
+  ]);
+  const professionalMatch = professionalText.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b/i);
+  const jobExperience = job?.experience_min;
+  const minimumExperience = minimumPracticalExperienceMonths
+    ? ''
+    : professionalMatch
+      ? professionalMatch[1]
+      : jobExperience != null && phraseInJd(content, String(jobExperience) + ' years')
+        ? String(jobExperience)
+        : '';
+
+  const qualification = extractJdLabelValue(content, [
+    'minimum qualification',
+    'minimum education',
+    'required education',
+    'degree requirement',
+  ]) || (job?.education && phraseInJd(content, job.education) ? job.education : '');
+  const educationFields = extractJdLabelValue(content, [
+    'relevant education fields',
+    'preferred education fields',
+    'eligible education fields',
+  ]);
+  const projects = extractJdLabelValue(content, [
+    'relevant project requirements',
+    'project requirements',
+    'project keywords',
+    'required projects',
+  ]);
+  const certifications = extractJdLabelValue(content, [
+    'required certifications',
+    'certifications required',
+    'required certificates',
+    'certification requirements',
+  ]);
+  const locations = extractJdLabelValue(content, [
+    'allowed work locations',
+    'preferred work locations',
+    'work locations',
+    'job location',
+    'location',
+  ]) || (job?.location && phraseInJd(content, job.location) ? job.location : '');
+  const workArrangement = extractJdLabelValue(content, [
+    'work arrangement',
+    'work mode',
+    'work location type',
+  ]);
+  const remoteAllowed = /\bremote\b/i.test(workArrangement)
+    || /\bremote[- ]only\b/i.test(content);
+  const experienceRequired = Boolean(
+    practicalText
+    && /\b(required|mandatory|must have)\b/i.test(practicalText)
+    && !/\b(optional|not mandatory|not required)\b/i.test(practicalText),
+  );
+
+  return {
+    requiredSkills: skillNames.map((name) => name + ' | | 5').join('\n'),
+    minimumExperience,
+    minimumPracticalExperienceMonths,
+    experienceRequired,
+    countedExperienceTypes: [...DEFAULT_COUNTED_EXPERIENCE_TYPES],
+    minimumEducation: qualification,
+    educationFields: splitJdValues(educationFields).join(', '),
+    projectKeywords: splitJdValues(projects).join(', '),
+    requiredCertifications: splitJdValues(certifications).join(', '),
+    allowedLocations: remoteAllowed ? '' : splitJdValues(locations).join(', '),
+    remoteAllowed,
+  };
+};
+
+const redistributeWeightsForCriteria = (
+  source: Record<WeightKey, number>,
+  activeKeys: WeightKey[],
+): Record<WeightKey, number> => {
+  if (!activeKeys.length) return source;
+  const next = Object.fromEntries(
+    (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0]),
+  ) as Record<WeightKey, number>;
+  const sourceTotal = activeKeys.reduce((sum, key) => sum + Number(source[key] || 0), 0);
+  const basisTotal = sourceTotal > 0 ? sourceTotal : activeKeys.length;
+  const allocations = activeKeys.map((key, index) => {
+    const basis = sourceTotal > 0 ? Number(source[key] || 0) : 1;
+    const exact = basis / basisTotal * 100;
+    const whole = Math.floor(exact);
+    next[key] = whole;
+    return { key, remainder: exact - whole, index };
+  });
+  const remaining = 100 - Object.values(next).reduce((sum, value) => sum + value, 0);
+  allocations.sort((left, right) => right.remainder - left.remainder || left.index - right.index);
+  for (let index = 0; index < remaining; index += 1) {
+    next[allocations[index % allocations.length].key] += 1;
+  }
+  return next;
+};
+
+
 const makeJdDraftContent = (job: JobOption, values: {
   requiredSkills: string;
   minimumExperience: string;
@@ -208,6 +364,7 @@ export default function ATSConfig() {
   const [jdDraftCreating, setJdDraftCreating] = useState(false);
   const [jdDraftApproving, setJdDraftApproving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const autoAppliedJdRef = useRef('');
 
   const [weights, setWeights] = useState<Record<WeightKey, number>>({ ...DEFAULT_WEIGHTS });
   const [recruitmentProfile, setRecruitmentProfile] = useState<RecruitmentProfile>('general_technical');
@@ -266,6 +423,8 @@ export default function ATSConfig() {
     let active = true;
     setLoadingConfig(true);
     setLoadError('');
+    setConfigured(false);
+    autoAppliedJdRef.current = '';
     setJdRole('');
     setApprovedJD(null);
     setSaveError('');
@@ -354,6 +513,42 @@ export default function ATSConfig() {
       .finally(() => { if (active) setJdLoading(false); });
     return () => { active = false; };
   }, [jdRole]);
+
+  useEffect(() => {
+    if (loadingConfig || configured || !approvedJD?.content || !selectedJob) return;
+    const sourceKey = [selectedJobId, jdRole, approvedJD.version_number].join(':');
+    if (autoAppliedJdRef.current === sourceKey) return;
+
+    const extracted = parseApprovedJdCriteria(approvedJD.content, selectedJob);
+    setRequiredSkills(extracted.requiredSkills);
+    setMinimumExperience(extracted.minimumExperience);
+    setMinimumPracticalExperienceMonths(extracted.minimumPracticalExperienceMonths);
+    setExperienceRequired(extracted.experienceRequired);
+    setCountedExperienceTypes(extracted.countedExperienceTypes);
+    setMinimumEducation(extracted.minimumEducation);
+    setEducationFields(extracted.educationFields);
+    setProjectKeywords(extracted.projectKeywords);
+    setRequiredCertifications(extracted.requiredCertifications);
+    setAllowedLocations(extracted.allowedLocations);
+    setRemoteAllowed(extracted.remoteAllowed);
+
+    const activeKeys: WeightKey[] = [];
+    if (parseSkills(extracted.requiredSkills).length) activeKeys.push('skills');
+    if (extracted.minimumExperience || extracted.minimumPracticalExperienceMonths) activeKeys.push('experience');
+    if (extracted.minimumEducation || extracted.educationFields) activeKeys.push('education');
+    if (extracted.projectKeywords) activeKeys.push('projects');
+    if (extracted.requiredCertifications) activeKeys.push('certifications');
+    if (extracted.allowedLocations && !extracted.remoteAllowed) activeKeys.push('location');
+
+    const redistributed = redistributeWeightsForCriteria(weights, activeKeys);
+    const removedWeightedCategories = (Object.keys(DEFAULT_WEIGHTS) as WeightKey[])
+      .some((key) => !activeKeys.includes(key) && Number(weights[key]) > 0);
+    if (activeKeys.length && removedWeightedCategories) {
+      setWeights(redistributed);
+      setRecruitmentProfile('custom');
+    }
+    autoAppliedJdRef.current = sourceKey;
+  }, [approvedJD, configured, loadingConfig, selectedJob, selectedJobId, jdRole, weights]);
 
   const totalWeight = useMemo(
     () => Object.values(weights).reduce((total, value) => total + Number(value || 0), 0),
@@ -800,7 +995,7 @@ export default function ATSConfig() {
             </div>
           </div>
           <p className="text-xs text-slate mt-12">
-            For a new configuration, required skills, minimum experience, education and location are prefilled from the job record. Project keywords and certifications are configured separately. Confirm that every criterion belongs to the approved JD before saving.
+            The approved JD is the source of screening requirements. Its explicit skills, experience, education, project, certification and location requirements are imported into ATS criteria automatically. Review scoring weights and thresholds; open Advanced overrides only when HR needs an intentional change.
           </p>
         </details>
       )}
@@ -893,10 +1088,10 @@ export default function ATSConfig() {
                       ? jdRequirementGaps.length + ' active requirement(s) still need alignment with this approved JD.'
                       : configured
                         ? 'This job has an HR-approved ATS configuration pinned to its saved JD version.'
-                        : 'The JD is approved. Review the six scoring criteria and save the ATS configuration to enable screening.'}
+                        : 'The approved JD is already in place. Its requirements are imported automatically; review the scoring weights and thresholds, then save the ATS configuration.'}
                 </p>
               </div>
-              {(jdRequirementGaps.length > 0 || jdRoleMismatch || !configured) && (
+              {(jdRequirementGaps.length > 0 || jdRoleMismatch) && (
                 <button className="btn btn-outline" type="button"
                   onClick={() => void createJdDraftFromJob()}
                   disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
@@ -1118,10 +1313,17 @@ export default function ATSConfig() {
       </div>
 
       <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
-            <div className="section-title">Structured scoring requirements</div>
-            <p className="text-xs text-slate mb-12">
-              This is not a second weight setting. It defines the evidence Python looks for in each resume. The job form supplies the basic skills, experience, education and location defaults; review them against the approved JD below.
-            </p>
+        <div className="section-title">Requirements imported from approved JD</div>
+        <p className="text-xs text-slate mb-12">
+          The approved JD is the source of truth for job requirements. Criteria are loaded automatically from its content; you do not need to copy them into this page again. Categories not specified in the JD are left unscored and their weight is redistributed across the requirements that are present.
+        </p>
+        <div className="ats-jd-approval__notice" role="status">
+          {approvedJD
+            ? <><strong>Source: approved JD v{approvedJD.version_number}</strong><p>Requirements are imported from this version. Scoring weights and screening thresholds are configured separately.</p></>
+            : <><strong>No approved JD is loaded yet.</strong><p>The editor remains available while preparing the first JD. Once approved, its requirements will be imported automatically.</p></>}
+        </div>
+        <details className="ats-criteria-overrides mt-12" open={!approvedJD && !jdLoading}>
+          <summary>{approvedJD ? 'Advanced: edit imported criteria (optional)' : 'Prepare structured requirements for the first JD (optional)'}</summary>
             <div className="ats-criteria-grid">
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
@@ -1197,6 +1399,8 @@ export default function ATSConfig() {
                 Location must be 0% for a remote role. Reallocate the weight to another configured category before saving.
               </p>
             )}
+
+        </details>
       </section>
 
       <div className="ats-config-footer flex gap-8 justify-end mt-20">
