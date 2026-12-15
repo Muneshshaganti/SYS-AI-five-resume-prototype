@@ -133,6 +133,9 @@ const roleLevel = (value: string) => {
   return 'unspecified';
 };
 
+const isInternshipOpening = (job?: JobOption) =>
+  /\\b(intern|internship)\\b/i.test([job?.title, job?.employment_type].filter(Boolean).join(' '));
+
 const suggestJdRole = (job?: JobOption): string => {
   const descriptor = [job?.title, job?.employment_type].filter(Boolean).join(' ').toLowerCase();
   if (/\bjava\b/.test(descriptor)) {
@@ -281,27 +284,35 @@ export default function ATSConfig() {
         const legacyFresherPreset = loadedProfile === 'fresher_internship'
           && config.criteria?.minimum_relevant_experience_months == null
           && Number(loadedWeights.experience) === 0;
-        setWeights(legacyFresherPreset ? { ...PROFILE_PRESETS.fresher_internship.weights } : loadedWeights);
-        setRecruitmentProfile(loadedProfile);
+        // New internship openings should start with the fresher preset. Existing
+        // HR-approved configurations are never silently changed on load.
+        const useInternshipDefaults = !config.configured && isInternshipOpening(selectedJob);
+        const effectiveProfile: RecruitmentProfile = useInternshipDefaults ? 'fresher_internship' : loadedProfile;
+        const useFresherDefaults = useInternshipDefaults || legacyFresherPreset;
+        setWeights(useFresherDefaults ? { ...PROFILE_PRESETS.fresher_internship.weights } : loadedWeights);
+        setRecruitmentProfile(effectiveProfile);
         setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
         setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
         setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
         const criteria = config.criteria || {};
         setRequiredSkills(formatSkills(criteria.required_skills));
         setMinimumExperience(
-          legacyFresherPreset || criteria.minimum_experience_years == null
+          useFresherDefaults || criteria.minimum_experience_years == null
             ? ''
             : String(criteria.minimum_experience_years),
         );
-        setMinimumPracticalExperienceMonths(
-          criteria.minimum_relevant_experience_months == null
-            ? (legacyFresherPreset ? '3' : '')
-            : String(criteria.minimum_relevant_experience_months),
-        );
-        setExperienceRequired(Boolean(criteria.experience_required));
+        const practicalMonths = criteria.minimum_relevant_experience_months
+          ?? (useFresherDefaults ? 3 : null);
+        setMinimumPracticalExperienceMonths(practicalMonths == null ? '' : String(practicalMonths));
+        setExperienceRequired(useFresherDefaults ? false : Boolean(criteria.experience_required));
+        const savedExperienceTypes = Array.isArray(criteria.counted_experience_types)
+          ? criteria.counted_experience_types
+          : [];
+        // An empty legacy list cannot satisfy a configured practical-experience
+        // target. Restore the documented default types rather than blocking HR.
         setCountedExperienceTypes(
-          Array.isArray(criteria.counted_experience_types)
-            ? criteria.counted_experience_types
+          savedExperienceTypes.length > 0 || practicalMonths == null
+            ? savedExperienceTypes
             : [...DEFAULT_COUNTED_EXPERIENCE_TYPES],
         );
         setMinimumEducation(criteria.minimum_education_level || '');
@@ -643,7 +654,7 @@ export default function ATSConfig() {
     }
     if (!valid) {
       const message = validationErrors[0] || 'Review the ATS configuration before saving.';
-      setSaveError(validationErrors.join(' '));
+      document.getElementById('ats-readiness-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       toast.error(message);
       return;
     }
@@ -715,14 +726,6 @@ export default function ATSConfig() {
 
       {loadError && <div className="alert alert-amber mb-20" role="alert">{loadError}</div>}
       {saveError && <div className="alert alert-amber mb-20" role="alert">{saveError}</div>}
-      {!valid && !jobsLoading && !loadingConfig && (
-        <div className="alert alert-amber mb-20" role="status">
-          <b>Save requirements:</b>
-          <ul className="list-disc pl-20 mt-6">
-            {validationErrors.map((message) => <li key={message}>{message}</li>)}
-          </ul>
-        </div>
-      )}
       <nav className="ats-config-steps" aria-label="ATS configuration steps">
         <a href="#ats-job-profile"><span>01</span><strong>Job & profile</strong></a>
         <a href="#ats-jd-approval-title"><span>02</span><strong>JD approval</strong></a>
@@ -811,8 +814,8 @@ export default function ATSConfig() {
           <div className="ats-jd-approval__header">
             <div>
               <div className="ats-readiness__eyebrow">Job description workflow</div>
-              <h2 id="ats-jd-approval-title">JD approval</h2>
-              <p>Create, review and approve the job description used by ATS screening. Approval stays on this page and is separate from saving the ATS weights.</p>
+              <h2 id="ats-jd-approval-title">Approved JD reference</h2>
+              <p>The selected approved JD is reused for screening. Create a new version only when the job description itself needs to change.</p>
             </div>
             <span className={
               jdDraft ? 'ats-status-pill is-pending'
