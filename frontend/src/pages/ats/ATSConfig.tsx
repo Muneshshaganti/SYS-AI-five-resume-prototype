@@ -134,7 +134,7 @@ const roleLevel = (value: string) => {
 };
 
 const isInternshipOpening = (job?: JobOption) =>
-  /\\b(intern|internship)\\b/i.test([job?.title, job?.employment_type].filter(Boolean).join(' '));
+  /\b(intern|internship)\b/i.test([job?.title, job?.employment_type].filter(Boolean).join(' '));
 
 const suggestJdRole = (job?: JobOption): string => {
   const descriptor = [job?.title, job?.employment_type].filter(Boolean).join(' ').toLowerCase();
@@ -403,7 +403,7 @@ export default function ATSConfig() {
     if (weights.experience > 0 && minimumPracticalExperienceMonths.trim()) {
       const months = Number(minimumPracticalExperienceMonths);
       const monthPattern = new RegExp('(^|[^0-9])' + months + '\\s*\\+?\\s*(months?|mos?)(?=$|[^A-Za-z])', 'i');
-      const practicalTerms = /\\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\\b/i;
+      const practicalTerms = /\b(intern(?:ship)?s?|trainees?|apprentice(?:ship)?s?|practical experience|relevant experience|hands[- ]on (?:work|experience)|work placement|industry experience|practical training)\b/i;
       if (!monthPattern.test(approvedJD.content)) gaps.push('Experience: ' + months + ' months of relevant practical experience');
       if (!practicalTerms.test(approvedJD.content)) gaps.push('Experience: internships, apprenticeships, trainee roles or practical experience');
     }
