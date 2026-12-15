@@ -297,11 +297,20 @@ def main() -> int:
         )
 
     jd_role = infer_java_jd_role(job["job_title"], job["employment_type"])
-    approved_jd = request_json(
-        base_url=base_url,
-        path=f"/jds/{jd_role}/latest-approved",
-        token=token,
-    )
+    try:
+        approved_jd = request_json(
+            base_url=base_url,
+            path=f"/jds/{jd_role}/latest-approved",
+            token=token,
+        )
+    except RuntimeError as exc:
+        if "(404)" in str(exc):
+            raise RuntimeError(
+                f"No approved JD exists for {jd_role}. Open ATS Configuration, "
+                "create a matching Java Developer JD draft, review it, and approve "
+                "that JD before running this repair command again."
+            ) from exc
+        raise
     payload = build_fresher_payload(
         job_title=job["job_title"],
         employment_type=job["employment_type"],
