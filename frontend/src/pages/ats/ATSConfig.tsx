@@ -819,13 +819,12 @@ export default function ATSConfig() {
             </div>
             <span className={
               jdDraft ? 'ats-status-pill is-pending'
-                : approvedJD && !jdRoleMismatch && jdRequirementGaps.length === 0 ? 'ats-status-pill is-ready'
+                : approvedJD && !jdRoleMismatch ? 'ats-status-pill is-ready'
                   : 'ats-status-pill is-blocked'
             }>
               {jdDraft ? 'Draft · Review required'
-                : approvedJD && !jdRoleMismatch && jdRequirementGaps.length === 0 ? 'JD Approved · v' + approvedJD.version_number
-                  : approvedJD ? 'Approved JD needs alignment'
-                    : jdLoading ? 'Checking approval' : 'Approval required'}
+                : approvedJD && !jdRoleMismatch ? 'Approved · v' + approvedJD.version_number
+                  : approvedJD ? 'Role mismatch' : jdLoading ? 'Checking' : 'Approval required'}
             </span>
           </div>
 
@@ -891,20 +890,24 @@ export default function ATSConfig() {
                 <strong>Approved reference: {selectedJdLabel || jdRole} · Version {approvedJD.version_number}</strong>
                 <p>
                   {jdRoleMismatch
-                    ? 'This approved JD belongs to a different role or seniority. It cannot be used for this job.'
+                    ? 'This approved JD belongs to a different role or seniority and cannot be used for this job.'
                     : jdRequirementGaps.length
-                      ? jdRequirementGaps.length + ' active requirement(s) still need alignment with this approved JD.'
+                      ? 'This approved JD is reused. Review the specific requirement mapping below; the JD does not need to be recreated unless its actual content must change.'
                       : configured
-                        ? 'This job has an HR-approved ATS configuration pinned to its saved JD version.'
-                        : 'The JD is approved. Review the six scoring criteria and save the ATS configuration to enable screening.'}
+                        ? 'This job has an HR-approved ATS configuration pinned to this JD version.'
+                        : 'This approved JD will be reused when you save the ATS configuration.'}
                 </p>
               </div>
-              {(jdRequirementGaps.length > 0 || jdRoleMismatch || !configured) && (
-                <button className="btn btn-outline" type="button"
-                  onClick={() => void createJdDraftFromJob()}
-                  disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
-                  {jdDraftCreating ? 'Creating draft…' : 'Create new JD version'}
-                </button>
+              {jdRequirementGaps.length > 0 && !jdRoleMismatch && (
+                <details className="ats-jd-amend">
+                  <summary>Does the job description itself need to change?</summary>
+                  <p>Only create a new JD version if the employer requirements are genuinely missing from the approved document. A scoring-field mismatch alone does not require recreating the JD.</p>
+                  <button className="btn btn-outline btn-sm" type="button"
+                    onClick={() => void createJdDraftFromJob()}
+                    disabled={jdDraftCreating || !selectedJob.description?.trim()}>
+                    {jdDraftCreating ? 'Creating draft…' : 'Create new JD version'}
+                  </button>
+                </details>
               )}
             </div>
           )}
