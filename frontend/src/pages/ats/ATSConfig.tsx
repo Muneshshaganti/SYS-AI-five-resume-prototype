@@ -464,7 +464,7 @@ export default function ATSConfig() {
       errors.push('Every positive weight must have an active requirement. Add requirements for ' + unusedWeightCategories.map((item) => item.label).join(', ') + ', or rebalance the weights across configured categories.');
     }
     if (jdRequirementGaps.length) {
-      errors.push('The approved JD does not contain these active scoring requirements: ' + jdRequirementGaps.join('; ') + '. Update the approved JD or remove these requirements before saving.');
+      errors.push('Some active scoring requirements are not explicitly stated in the approved JD: ' + jdRequirementGaps.join('; ') + '. Review the related category below and change the criterion or amend the JD only if the job requirement itself is missing.');
     }
     if (!parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)) {
       errors.push('Each skill importance must be a whole number from 1 to 5.');
@@ -1017,14 +1017,6 @@ export default function ATSConfig() {
                 Rebalance across configured categories
               </button>
             </div>
-          )}
-
-          {jdRequirementGaps.length > 0 && approvedJD && (
-            <details className="ats-readiness__details">
-              <summary>Requirements not found in approved JD v{approvedJD.version_number} ({jdRequirementGaps.length})</summary>
-              <ul>{jdRequirementGaps.map((item) => <li key={item}>{item}</li>)}</ul>
-              <p>Validation uses explicit phrase checks. Add these requirements to the job-specific JD draft and approve the corrected version, or edit/remove a criterion that is not part of this role.</p>
-            </details>
           )}
 
           {zeroWeightCriteria.length > 0 && (
