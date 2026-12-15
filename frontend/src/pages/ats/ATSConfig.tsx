@@ -133,6 +133,9 @@ const roleLevel = (value: string) => {
   return 'unspecified';
 };
 
+const isInternshipOpening = (job?: JobOption) =>
+  /\b(intern|internship)\b/i.test([job?.title, job?.employment_type].filter(Boolean).join(' '));
+
 const suggestJdRole = (job?: JobOption): string => {
   const descriptor = [job?.title, job?.employment_type].filter(Boolean).join(' ').toLowerCase();
   if (/\bjava\b/.test(descriptor)) {
@@ -281,27 +284,35 @@ export default function ATSConfig() {
         const legacyFresherPreset = loadedProfile === 'fresher_internship'
           && config.criteria?.minimum_relevant_experience_months == null
           && Number(loadedWeights.experience) === 0;
-        setWeights(legacyFresherPreset ? { ...PROFILE_PRESETS.fresher_internship.weights } : loadedWeights);
-        setRecruitmentProfile(loadedProfile);
+        // New internship openings should start with the fresher preset. Existing
+        // HR-approved configurations are never silently changed on load.
+        const useInternshipDefaults = !config.configured && isInternshipOpening(selectedJob);
+        const effectiveProfile: RecruitmentProfile = useInternshipDefaults ? 'fresher_internship' : loadedProfile;
+        const useFresherDefaults = useInternshipDefaults || legacyFresherPreset;
+        setWeights(useFresherDefaults ? { ...PROFILE_PRESETS.fresher_internship.weights } : loadedWeights);
+        setRecruitmentProfile(effectiveProfile);
         setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
         setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
         setMinimumCoverage(Number(config.thresholds?.minimum_evidence_coverage ?? 80));
         const criteria = config.criteria || {};
         setRequiredSkills(formatSkills(criteria.required_skills));
         setMinimumExperience(
-          legacyFresherPreset || criteria.minimum_experience_years == null
+          useFresherDefaults || criteria.minimum_experience_years == null
             ? ''
             : String(criteria.minimum_experience_years),
         );
-        setMinimumPracticalExperienceMonths(
-          criteria.minimum_relevant_experience_months == null
-            ? (legacyFresherPreset ? '3' : '')
-            : String(criteria.minimum_relevant_experience_months),
-        );
-        setExperienceRequired(Boolean(criteria.experience_required));
+        const practicalMonths = criteria.minimum_relevant_experience_months
+          ?? (useFresherDefaults ? 3 : null);
+        setMinimumPracticalExperienceMonths(practicalMonths == null ? '' : String(practicalMonths));
+        setExperienceRequired(useFresherDefaults ? false : Boolean(criteria.experience_required));
+        const savedExperienceTypes = Array.isArray(criteria.counted_experience_types)
+          ? criteria.counted_experience_types
+          : [];
+        // An empty legacy list cannot satisfy a configured practical-experience
+        // target. Restore the documented default types rather than blocking HR.
         setCountedExperienceTypes(
-          Array.isArray(criteria.counted_experience_types)
-            ? criteria.counted_experience_types
+          savedExperienceTypes.length > 0 || practicalMonths == null
+            ? savedExperienceTypes
             : [...DEFAULT_COUNTED_EXPERIENCE_TYPES],
         );
         setMinimumEducation(criteria.minimum_education_level || '');
@@ -392,7 +403,7 @@ export default function ATSConfig() {
     if (weights.experience > 0 && minimumPracticalExperienceMonths.trim()) {
       const months = Number(minimumPracticalExperienceMonths);
       const monthPattern = new RegExp('(^|[^0-9])' + months + '\\s*\\+?\\s*(months?|mos?)(?=$|[^A-Za-z])', 'i');
-      const practicalTerms = /\\b(intern(?:ship)?|trainee|apprentice(?:ship)?|practical experience|relevant experience)\\b/i;
+      const practicalTerms = /\b(intern(?:ship)?s?|trainees?|apprentice(?:ship)?s?|practical experience|relevant experience|hands[- ]on (?:work|experience)|work placement|industry experience|practical training)\b/i;
       if (!monthPattern.test(approvedJD.content)) gaps.push('Experience: ' + months + ' months of relevant practical experience');
       if (!practicalTerms.test(approvedJD.content)) gaps.push('Experience: internships, apprenticeships, trainee roles or practical experience');
     }
@@ -453,7 +464,7 @@ export default function ATSConfig() {
       errors.push('Every positive weight must have an active requirement. Add requirements for ' + unusedWeightCategories.map((item) => item.label).join(', ') + ', or rebalance the weights across configured categories.');
     }
     if (jdRequirementGaps.length) {
-      errors.push('The approved JD does not contain these active scoring requirements: ' + jdRequirementGaps.join('; ') + '. Update the approved JD or remove these requirements before saving.');
+      errors.push('Some active scoring requirements are not explicitly stated in the approved JD: ' + jdRequirementGaps.join('; ') + '. Review the related category below and change the criterion or amend the JD only if the job requirement itself is missing.');
     }
     if (!parseSkills(requiredSkills).every((item) => Number.isInteger(item.importance) && item.importance >= 1 && item.importance <= 5)) {
       errors.push('Each skill importance must be a whole number from 1 to 5.');
@@ -643,7 +654,7 @@ export default function ATSConfig() {
     }
     if (!valid) {
       const message = validationErrors[0] || 'Review the ATS configuration before saving.';
-      setSaveError(validationErrors.join(' '));
+      document.getElementById('ats-readiness-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       toast.error(message);
       return;
     }
@@ -715,14 +726,6 @@ export default function ATSConfig() {
 
       {loadError && <div className="alert alert-amber mb-20" role="alert">{loadError}</div>}
       {saveError && <div className="alert alert-amber mb-20" role="alert">{saveError}</div>}
-      {!valid && !jobsLoading && !loadingConfig && (
-        <div className="alert alert-amber mb-20" role="status">
-          <b>Save requirements:</b>
-          <ul className="list-disc pl-20 mt-6">
-            {validationErrors.map((message) => <li key={message}>{message}</li>)}
-          </ul>
-        </div>
-      )}
       <nav className="ats-config-steps" aria-label="ATS configuration steps">
         <a href="#ats-job-profile"><span>01</span><strong>Job & profile</strong></a>
         <a href="#ats-jd-approval-title"><span>02</span><strong>JD approval</strong></a>
@@ -811,18 +814,17 @@ export default function ATSConfig() {
           <div className="ats-jd-approval__header">
             <div>
               <div className="ats-readiness__eyebrow">Job description workflow</div>
-              <h2 id="ats-jd-approval-title">JD approval</h2>
-              <p>Create, review and approve the job description used by ATS screening. Approval stays on this page and is separate from saving the ATS weights.</p>
+              <h2 id="ats-jd-approval-title">Approved JD reference</h2>
+              <p>The selected approved JD is reused for screening. Create a new version only when the job description itself needs to change.</p>
             </div>
             <span className={
               jdDraft ? 'ats-status-pill is-pending'
-                : approvedJD && !jdRoleMismatch && jdRequirementGaps.length === 0 ? 'ats-status-pill is-ready'
+                : approvedJD && !jdRoleMismatch ? 'ats-status-pill is-ready'
                   : 'ats-status-pill is-blocked'
             }>
               {jdDraft ? 'Draft · Review required'
-                : approvedJD && !jdRoleMismatch && jdRequirementGaps.length === 0 ? 'JD Approved · v' + approvedJD.version_number
-                  : approvedJD ? 'Approved JD needs alignment'
-                    : jdLoading ? 'Checking approval' : 'Approval required'}
+                : approvedJD && !jdRoleMismatch ? 'Approved · v' + approvedJD.version_number
+                  : approvedJD ? 'Role mismatch' : jdLoading ? 'Checking' : 'Approval required'}
             </span>
           </div>
 
@@ -888,20 +890,24 @@ export default function ATSConfig() {
                 <strong>Approved reference: {selectedJdLabel || jdRole} · Version {approvedJD.version_number}</strong>
                 <p>
                   {jdRoleMismatch
-                    ? 'This approved JD belongs to a different role or seniority. It cannot be used for this job.'
+                    ? 'This approved JD belongs to a different role or seniority and cannot be used for this job.'
                     : jdRequirementGaps.length
-                      ? jdRequirementGaps.length + ' active requirement(s) still need alignment with this approved JD.'
+                      ? 'This approved JD is reused. Review the specific requirement mapping below; the JD does not need to be recreated unless its actual content must change.'
                       : configured
-                        ? 'This job has an HR-approved ATS configuration pinned to its saved JD version.'
-                        : 'The JD is approved. Review the six scoring criteria and save the ATS configuration to enable screening.'}
+                        ? 'This job has an HR-approved ATS configuration pinned to this JD version.'
+                        : 'This approved JD will be reused when you save the ATS configuration.'}
                 </p>
               </div>
-              {(jdRequirementGaps.length > 0 || jdRoleMismatch || !configured) && (
-                <button className="btn btn-outline" type="button"
-                  onClick={() => void createJdDraftFromJob()}
-                  disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
-                  {jdDraftCreating ? 'Creating draft…' : 'Create new JD version'}
-                </button>
+              {jdRequirementGaps.length > 0 && !jdRoleMismatch && (
+                <details className="ats-jd-amend">
+                  <summary>Does the job description itself need to change?</summary>
+                  <p>Only create a new JD version if the employer requirements are genuinely missing from the approved document. A scoring-field mismatch alone does not require recreating the JD.</p>
+                  <button className="btn btn-outline btn-sm" type="button"
+                    onClick={() => void createJdDraftFromJob()}
+                    disabled={jdDraftCreating || !selectedJob.description?.trim()}>
+                    {jdDraftCreating ? 'Creating draft…' : 'Create new JD version'}
+                  </button>
+                </details>
               )}
             </div>
           )}
@@ -1011,14 +1017,6 @@ export default function ATSConfig() {
                 Rebalance across configured categories
               </button>
             </div>
-          )}
-
-          {jdRequirementGaps.length > 0 && approvedJD && (
-            <details className="ats-readiness__details">
-              <summary>Requirements not found in approved JD v{approvedJD.version_number} ({jdRequirementGaps.length})</summary>
-              <ul>{jdRequirementGaps.map((item) => <li key={item}>{item}</li>)}</ul>
-              <p>Validation uses explicit phrase checks. Add these requirements to the job-specific JD draft and approve the corrected version, or edit/remove a criterion that is not part of this role.</p>
-            </details>
           )}
 
           {zeroWeightCriteria.length > 0 && (

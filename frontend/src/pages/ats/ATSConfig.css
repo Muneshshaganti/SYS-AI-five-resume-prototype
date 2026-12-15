@@ -623,3 +623,35 @@
     bottom: 6px;
   }
 }
+
+
+/* Make JD amendments an explicit secondary action, never the default workflow. */
+.ats-jd-amend {
+  flex: 0 1 320px;
+  min-width: 240px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #e1e8ef;
+  border-radius: 9px;
+}
+.ats-jd-amend summary {
+  color: #36536c;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ats-jd-amend p {
+  margin: 8px 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.ats-jd-amend .btn {
+  margin-top: 4px;
+}
+@media (max-width: 640px) {
+  .ats-jd-amend {
+    width: 100%;
+    min-width: 0;
+  }
+}
