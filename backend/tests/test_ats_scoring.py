@@ -931,7 +931,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
             "evidence_based_reasoning": "The candidate looks promising.",
         }
-        with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
+        with self.assertRaisesRegex(ValueError, "candidate_evidence and job_fit_assessment only"):
             parse_evidence_response(json.dumps(response), "A long enough resume source text.")
 
     def test_configured_requirements_must_be_in_approved_jd(self):
