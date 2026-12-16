@@ -22,6 +22,8 @@ from app.schemas.ats import (
     ProjectEvidence,
     SkillEvidence,
     SkillRequirement,
+    JobFitAssessment,
+    JobRequirementAssessment,
 )
 from app.services.ats_scoring import (
     build_result_identity,
@@ -129,7 +131,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.6.0")
+        self.assertEqual(result["scoring_version"], "2.7.0")
 
     def test_optional_fresher_experience_is_excluded_not_scored_zero(self):
         criteria = ATSJobCriteria(
@@ -168,6 +170,157 @@ class DeterministicATSScoringTests(unittest.TestCase):
         result = calculate_ats_score(criteria, evidence)
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertIsNone(result["category_scores"]["experience"]["score"])
+
+
+    def test_gemini_semantically_matches_project_even_without_literal_keyword(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Python", importance=2)],
+            project_keywords=["Recommendation engine"],
+        )
+        weights = ATSWeights(
+            skills=50, experience=0, education=0,
+            projects=50, certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Python", evidence=[quote("Implemented Python data pipelines")])],
+            projects=[ProjectEvidence(
+                title="Book discovery platform",
+                summary="Used user-item similarity to suggest relevant books.",
+                evidence=[quote("Built a book suggestion workflow using user-item similarity and Python embeddings")],
+            )],
+        )
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Python",
+                status="MATCH",
+                rationale="The resume describes Python data pipeline implementation.",
+                evidence=[quote("Implemented Python data pipelines")],
+            )],
+            projects=[JobRequirementAssessment(
+                requirement="Recommendation engine",
+                status="MATCH",
+                rationale="The project uses user-item similarity to suggest books, which is semantically relevant to a recommendation engine.",
+                evidence=[quote("Built a book suggestion workflow using user-item similarity and Python embeddings")],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
+        self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
+        self.assertEqual(result["matched_project_requirements"], ["Recommendation engine"])
+
+    def test_gemini_partial_skill_assessment_receives_half_credit(self):
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Kubernetes", importance=2),
+            SkillRequirement(name="Terraform", importance=2),
+        ])
+        weights = ATSWeights(
+            skills=100, experience=0, education=0,
+            projects=0, certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="Kubernetes", evidence=[quote("Deployed a small Kubernetes test cluster")]),
+        ])
+        fit = JobFitAssessment(
+            skills=[
+                JobRequirementAssessment(
+                    requirement="Kubernetes", status="MATCH",
+                    rationale="Clear hands-on use is described.",
+                    evidence=[quote("Deployed a small Kubernetes test cluster")],
+                ),
+                JobRequirementAssessment(
+                    requirement="Terraform", status="PARTIAL",
+                    rationale="Infrastructure automation concepts are mentioned, but Terraform itself is not demonstrated.",
+                    evidence=[quote("Worked with infrastructure automation concepts")],
+                ),
+            ],
+            projects=[],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["category_scores"]["skills"]["score"], 75.0)
+
+    def test_gemini_no_match_project_does_not_get_presence_points(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Python")],
+            project_keywords=["Cloud infrastructure automation"],
+        )
+        weights = ATSWeights(
+            skills=50, experience=0, education=0,
+            projects=50, certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Python", evidence=[quote("Used Python for data analysis")])],
+            projects=[ProjectEvidence(
+                title="Personal portfolio",
+                summary="Created a simple portfolio page.",
+                evidence=[quote("Created a personal portfolio page using HTML and CSS")],
+            )],
+        )
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Python", status="MATCH", rationale="Explicit Python use.",
+                evidence=[quote("Used Python for data analysis")],
+            )],
+            projects=[JobRequirementAssessment(
+                requirement="Cloud infrastructure automation", status="NO_MATCH",
+                rationale="The described portfolio project does not demonstrate cloud infrastructure automation.",
+                evidence=[],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
+        self.assertEqual(result["missing_project_requirements"], ["Cloud infrastructure automation"])
+
+    def test_incomplete_gemini_requirement_assessment_routes_to_manual_review(self):
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Python"),
+            SkillRequirement(name="PostgreSQL"),
+        ])
+        weights = ATSWeights(
+            skills=100, experience=0, education=0,
+            projects=0, certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="Python", evidence=[quote("Built Python APIs")]),
+        ])
+        fit = JobFitAssessment(skills=[
+            JobRequirementAssessment(
+                requirement="Python", status="MATCH",
+                rationale="Supported by the resume.",
+                evidence=[quote("Built Python APIs")],
+            ),
+        ])
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["category_scores"]["skills"]["evidence_status"], "MANUAL_REVIEW")
+        self.assertIsNone(result["category_scores"]["skills"]["score"])
+
+    def test_positive_certification_weight_requires_named_certification_criteria(self):
+        payload = {
+            "weights": ATSWeights(
+                skills=95, experience=0, education=0,
+                projects=0, certifications=5, location=0,
+            ),
+            "criteria": ATSJobCriteria(
+                jd_role="java_developer_intern",
+                required_skills=[SkillRequirement(name="Python")],
+            ),
+        }
+        with self.assertRaisesRegex(ValidationError, "Certifications has 5% weight"):
+            ATSConfigUpdate(**payload)
 
     def test_location_mismatch_without_relocation_answer_is_pending_not_zero(self):
         criteria = ATSJobCriteria(
