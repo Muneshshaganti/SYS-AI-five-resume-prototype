@@ -1054,7 +1054,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 minimum_education_level="Bachelor",
             ),
         )
-        self.assertEqual(config.weights.skills, 90)
+        self.assertEqual(config.weights.skills, 100)
         self.assertEqual(config.weights.education, 0)
 
     def test_config_rejects_any_positive_weight_without_an_active_requirement(self):
