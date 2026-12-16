@@ -101,9 +101,9 @@ def parse_evidence_response(
             if not experience_position_dates_are_evidence_backed(position):
                 invalid_categories.append("experience")
                 break
-            title = re.sub(r"\s+", " ", position.role_title).strip().casefold()
+            title = " ".join(re.findall(r"\w+", position.role_title.casefold()))
             if not title or not any(
-                title in re.sub(r"\s+", " ", quote.text).strip().casefold()
+                title in " ".join(re.findall(r"\w+", quote.text.casefold()))
                 for quote in position.evidence
             ):
                 invalid_categories.append("experience")
@@ -111,9 +111,9 @@ def parse_evidence_response(
 
     if evidence.projects is not None and "projects" not in invalid_categories:
         for project in evidence.projects:
-            title = re.sub(r"\s+", " ", project.title).strip().casefold()
+            title = " ".join(re.findall(r"\w+", project.title.casefold()))
             if not title or not any(
-                title in re.sub(r"\s+", " ", quote.text).strip().casefold()
+                title in " ".join(re.findall(r"\w+", quote.text.casefold()))
                 for quote in project.evidence
             ):
                 invalid_categories.append("projects")
