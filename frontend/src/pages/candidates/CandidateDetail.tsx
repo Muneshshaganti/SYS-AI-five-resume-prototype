@@ -591,7 +591,7 @@ export default function CandidateDetail() {
 
             {result && (
               <div>
-                <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Skills matched to this JD <b>{result.matched_skills?.length || 0}</b></div>
+                <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Skills matched or partly matched to this JD <b>{result.matched_skills?.length || 0}</b></div>
                 <div className="cp-chip-list">
                   {result.matched_skills?.length
                     ? result.matched_skills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>)
@@ -604,6 +604,18 @@ export default function CandidateDetail() {
                     : <span className="cp-muted cp-small">No required skill gaps were recorded.</span>}
                 </div>
                 <p className="cp-muted cp-small mt-8">“Not evidenced” means the uploaded resume did not provide enough supporting evidence. It does not prove the candidate cannot perform that skill.</p>
+                {semanticAssessments.filter((item) => item.category === 'skills').length > 0 && (
+                  <div className="cp-section-stack mt-12">
+                    <div className="cp-skill-group-heading">Why Gemini assessed these skills this way</div>
+                    {semanticAssessments.filter((item) => item.category === 'skills').map((item, index) => (
+                      <div className="cp-resume-record__assessment" key={index}>
+                        <span><b>{item.requirement}</b> · <StatusPill value={item.match_level} /></span>
+                        <p>{item.reason}</p>
+                        <EvidenceQuotes quotes={item.evidence} />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
