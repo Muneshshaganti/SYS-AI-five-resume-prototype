@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences
 
 
-SCORING_VERSION = "2.3.0"
+SCORING_VERSION = "2.4.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -974,76 +974,103 @@ def calculate_ats_score(
         if category["score"] is not None:
             category["weighted_points"] = round(category["score"] * category["weight"] / 100.0, 2)
 
-    if invalid:
-        overall, status = None, "MANUAL_REVIEW"
-        explanation = "One or more extracted values need review because the cited evidence does not support a deterministic match: " + ", ".join(invalid) + "."
-    elif applicable_weight == 0:
+    category_labels = {
+        "skills": "Technical skills",
+        "experience": "Relevant experience",
+        "education": "Education",
+        "projects": "Projects",
+        "certifications": "Certifications",
+        "location": "Location",
+    }
+    invalid_details = [
+        f"{category_labels[name]}: {categories[name]['explanation']}"
+        for name in invalid
+    ]
+
+    if applicable_weight == 0:
         overall, status = None, "MANUAL_REVIEW"
         explanation = "No job-specific ATS criteria are configured. HR must configure at least one scoring criterion before screening."
     elif coverage < thresholds.minimum_evidence_coverage or assessed_weight == 0:
-        overall, status = None, "PENDING_EVIDENCE"
-        explanation = (
-            f"Evidence is available for {coverage:g}% of the configured applicable criteria; "
-            f"{thresholds.minimum_evidence_coverage:g}% is required before a score is published."
-        )
+        overall = None
+        if invalid:
+            status = "MANUAL_REVIEW"
+            explanation = (
+                "Manual review is required because some resume evidence could not be verified: "
+                + "; ".join(invalid_details)
+                + f" A provisional score is withheld because only {coverage:g}% of the configured applicable weight "
+                + f"is supported by verified evidence; {thresholds.minimum_evidence_coverage:g}% is required."
+            )
+        else:
+            status = "PENDING_EVIDENCE"
+            explanation = (
+                f"Evidence is available for {coverage:g}% of the configured applicable criteria; "
+                f"{thresholds.minimum_evidence_coverage:g}% is required before a score is published."
+            )
     else:
         points = sum(category["weighted_points"] or 0 for category in categories.values())
         overall = round(points / (assessed_weight / 100.0), 2)
-        status = (
-            "STRONG_MATCH" if overall >= thresholds.strong_match_score
-            else "REVIEW_REQUIRED" if overall >= thresholds.minimum_score
-            else "BELOW_THRESHOLD"
-        )
-        if status == "REVIEW_REQUIRED":
+
+        if invalid:
+            # Keep a numeric, explicitly provisional score when the verified
+            # categories meet HR's evidence-coverage threshold. Invalid
+            # categories remain unscored and excluded from the numerator and
+            # denominator; the result still requires human review.
+            status = "MANUAL_REVIEW"
             explanation_parts = [
-                f"HR review required: score {overall:.2f} is at or above the minimum threshold "
-                f"({thresholds.minimum_score:g}) but below the strong-match threshold "
-                f"({thresholds.strong_match_score:g})."
-            ]
-        elif status == "BELOW_THRESHOLD":
-            explanation_parts = [
-                f"Score {overall:.2f} is below the minimum screening threshold "
-                f"({thresholds.minimum_score:g}); HR review is required."
+                f"Provisional ATS score: {overall:.2f}/100. It is calculated from {assessed_weight:g}% "
+                f"of {applicable_weight:g}% applicable scoring weight ({coverage:g}% evidence coverage).",
+                "Manual review is required for the following categories: " + "; ".join(invalid_details) + ".",
+                "Invalid categories are excluded from this provisional score. HR must verify them before making a hiring decision.",
             ]
         else:
-            explanation_parts = [
-                f"Score {overall:.2f} meets the strong-match threshold "
-                f"({thresholds.strong_match_score:g}); HR review is still required."
-            ]
-
-        if missing_skills:
-            explanation_parts.append("Unmatched configured skills: " + ", ".join(missing_skills) + ".")
-
-        category_labels = {
-            "skills": "Technical skills",
-            "experience": "Relevant experience",
-            "education": "Education",
-            "projects": "Projects",
-            "certifications": "Certifications",
-            "location": "Location",
-        }
-        for name, category in categories.items():
-            needs_explanation = (
-                category["score"] is not None and category["score"] < 100
-            ) or category["evidence_status"] in {
-                "PENDING_EVIDENCE", "INVALID_EVIDENCE", "MANUAL_REVIEW",
-            }
-            if category["weight"] > 0 and needs_explanation:
-                explanation_parts.append(f"{category_labels[name]}: {category['explanation']}")
-
-        excluded = [
-            category_labels[name]
-            for name, category in categories.items()
-            if category["weight"] == 0
-        ]
-        if excluded:
-            explanation_parts.append(
-                "Not included in this score because their HR-configured weights are 0%: "
-                + ", ".join(excluded) + "."
+            status = (
+                "STRONG_MATCH" if overall >= thresholds.strong_match_score
+                else "REVIEW_REQUIRED" if overall >= thresholds.minimum_score
+                else "BELOW_THRESHOLD"
             )
-        explanation_parts.append(
-            f"Evidence coverage is {coverage:g}%. ATS is advisory; the hiring decision remains with HR."
-        )
+            if status == "REVIEW_REQUIRED":
+                explanation_parts = [
+                    f"HR review required: score {overall:.2f} is at or above the minimum threshold "
+                    f"({thresholds.minimum_score:g}) but below the strong-match threshold "
+                    f"({thresholds.strong_match_score:g})."
+                ]
+            elif status == "BELOW_THRESHOLD":
+                explanation_parts = [
+                    f"Score {overall:.2f} is below the minimum screening threshold "
+                    f"({thresholds.minimum_score:g}); HR review is required."
+                ]
+            else:
+                explanation_parts = [
+                    f"Score {overall:.2f} meets the strong-match threshold "
+                    f"({thresholds.strong_match_score:g}); HR review is still required."
+                ]
+
+            if missing_skills:
+                explanation_parts.append("Unmatched configured skills: " + ", ".join(missing_skills) + ".")
+
+            for name, category in categories.items():
+                needs_explanation = (
+                    category["score"] is not None and category["score"] < 100
+                ) or category["evidence_status"] in {
+                    "PENDING_EVIDENCE", "INVALID_EVIDENCE", "MANUAL_REVIEW",
+                }
+                if category["weight"] > 0 and needs_explanation:
+                    explanation_parts.append(f"{category_labels[name]}: {category['explanation']}")
+
+            excluded = [
+                category_labels[name]
+                for name, category in categories.items()
+                if category["weight"] == 0
+            ]
+            if excluded:
+                explanation_parts.append(
+                    "Not included in this score because their HR-configured weights are 0%: "
+                    + ", ".join(excluded) + "."
+                )
+            explanation_parts.append(
+                f"Evidence coverage is {coverage:g}%. ATS is advisory; the hiring decision remains with HR."
+            )
+
         explanation = " ".join(explanation_parts)
 
     return {
