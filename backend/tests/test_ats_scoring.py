@@ -1065,7 +1065,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(config.weights.education, 0)
 
     def test_at_least_one_configured_category_must_have_positive_weight(self):
-        with self.assertRaisesRegex(ValidationError, "positive scoring weight"):
+        with self.assertRaisesRegex(ValidationError, "Location has 100% weight"):
             ATSConfigUpdate(
                 weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
                 criteria=ATSJobCriteria(
