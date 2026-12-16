@@ -609,6 +609,19 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
 
         allowed_types = set(criteria.counted_experience_types)
         eligible = [p for p in positions if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types]
+        if evidence.relevance_assessments:
+            unresolved = [
+                position.role_title for position in eligible
+                if len(_relevance_assessments(evidence, "experience", "role_relevance", position.role_title)) != 1
+            ]
+            if unresolved:
+                return _empty_category(
+                    weight,
+                    "PENDING_EVIDENCE",
+                    "Gemini did not return exactly one role-relevance assessment for each qualifying experience entry: "
+                    + ", ".join(unresolved)
+                    + ". HR must not treat an unassessed role as irrelevant.",
+                )
         relevant = [p for p in eligible if _experience_record_is_relevant(criteria, p, evidence)]
         if not relevant:
             if criteria.experience_required:
@@ -670,7 +683,27 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         return _empty_category(weight, "PENDING_EVIDENCE", "Experience evidence is not available.")
 
     allowed_types = set(criteria.counted_experience_types)
-    relevant_positions = [p for p in (item.positions or []) if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types and _experience_record_is_relevant(criteria, p)]
+    eligible_positions = [
+        p for p in (item.positions or [])
+        if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types
+    ]
+    if evidence.relevance_assessments:
+        unresolved = [
+            position.role_title for position in eligible_positions
+            if len(_relevance_assessments(evidence, "experience", "role_relevance", position.role_title)) != 1
+        ]
+        if unresolved:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Gemini did not return exactly one role-relevance assessment for each qualifying experience entry: "
+                + ", ".join(unresolved)
+                + ". HR must not treat an unassessed role as irrelevant.",
+            )
+    relevant_positions = [
+        p for p in eligible_positions
+        if _experience_record_is_relevant(criteria, p, evidence)
+    ]
     intervals: list[tuple[int, int]] = []
     incomplete = 0
     position_quotes = []
