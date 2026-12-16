@@ -1031,6 +1031,25 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
         self.assertEqual(result["matched_skills"], ["REST API design"])
 
+    def test_live_semantic_mode_requires_project_assessments_even_when_keywords_match(self):
+        criteria = ATSJobCriteria(project_keywords=["REST API"])
+        evidence = CandidateEvidence(
+            projects=[ProjectEvidence(
+                title="REST API Service",
+                evidence=[quote("REST API Service"), quote("Built a REST API service.")],
+            )],
+            semantic_assessments_required=True,
+            relevance_assessments=[],
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights=ATSWeights(skills=0, experience=0, education=0, projects=100, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(result["category_scores"]["projects"]["score"])
+
     def test_live_semantic_mode_never_falls_back_to_literal_skill_matching(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")])
         evidence = CandidateEvidence(
