@@ -359,6 +359,9 @@ export default function CandidateDetail() {
     .filter(({ category }) => category?.weight > 0 && category?.evidence_status === 'PENDING_EVIDENCE');
   const experienceProfiles = evidence?.experience?.positions || [];
   const projectProfiles = evidence?.projects || [];
+  const educationProfiles = evidence?.education?.records || [];
+  const certificationProfiles = evidence?.certifications || [];
+  const resumeLocation = evidence?.location?.location || '';
 
   const selectApplication = (nextId: number) => {
     setResumePreviewUrl('');
@@ -662,8 +665,34 @@ export default function CandidateDetail() {
               {!experienceProfiles.length && !projectProfiles.length && (
                 <p className="cp-muted cp-small">No experience records or projects were extracted.</p>
               )}
-              <p className="cp-fit-summary__hint">Open the Resume Profile tab to inspect the original excerpts for every item.</p>
             </div>
+
+            <div className="cp-fit-summary-panel">
+              <h3>Education, certifications and location</h3>
+              {educationProfiles.length ? educationProfiles.map((item, index) => (
+                <div className="cp-fit-record" key={`${item.qualification}-${index}`}>
+                  <strong>{item.qualification}</strong>
+                  <span>{[item.field_of_study, item.institution, item.graduation_year].filter(Boolean).join(' · ')}</span>
+                </div>
+              )) : evidence?.education ? (
+                <div className="cp-fit-record">
+                  <strong>{evidence.education.qualification}</strong>
+                  <span>{evidence.education.field_of_study || 'Field of study not stated'}</span>
+                </div>
+              ) : <p className="cp-muted cp-small">No education qualification was extracted.</p>}
+              {certificationProfiles.length ? certificationProfiles.map((item, index) => (
+                <div className="cp-fit-record" key={`${item.name}-${index}`}>
+                  <strong>{item.name}</strong>
+                  <span>Certification identified in the resume</span>
+                </div>
+              )) : <p className="cp-muted cp-small">No certifications were extracted.</p>}
+              <div className="cp-fit-record">
+                <strong>Resume location</strong>
+                <span>{resumeLocation || 'No location was stated in the resume.'}</span>
+              </div>
+              <p className="cp-fit-summary__hint">Only source-backed resume details are shown. Required qualifications are scored separately against the approved JD.</p>
+            </div>
+            <p className="cp-fit-summary__hint cp-fit-summary__full-hint">Open the Resume Profile tab to inspect the original excerpts for every item.</p>
           </div>
 
           {manualReviewCategories.length > 0 && (
