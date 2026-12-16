@@ -530,6 +530,33 @@ class CandidateATSFlowTests(unittest.TestCase):
         job_id = self.add_job(ats_config=config)
         candidate_id, application_id = self.add_application(job_id)
 
+        # A result from the previous scorer version must not suppress a new
+        # processing lease after the API/Lambda upgrade.
+        with TestSessionLocal() as db:
+            db.add(ATSResult(
+                application_id=application_id,
+                overall_score=72.0,
+                screening_status="MANUAL_REVIEW",
+                coverage_weight_pct=90.0,
+                scoring_version="2.4.0",
+                config_version=1,
+                result_identity="b" * 64,
+                resume_fingerprint="a" * 64,
+                config_fingerprint=config["fingerprint"],
+                jd_role=self.JD_ROLE,
+                jd_version_number=1,
+                jd_content_sha256=jd_hash,
+                applicable_weight_pct=100.0,
+                human_review_required=True,
+                recommendation="Manual review required",
+                category_scores={},
+                matched_skills=[],
+                missing_skills=[],
+                evidence={},
+                explanation="Legacy scoring result.",
+            ))
+            db.commit()
+
         context_path = f"/api/v1/internal/ats/applications/{application_id}/context"
         with TestSessionLocal() as db:
             screening_application = db.query(Application).filter(Application.id == application_id).one()
@@ -561,6 +588,11 @@ class CandidateATSFlowTests(unittest.TestCase):
             ).all()
             self.assertEqual(screening_application.processing_status, "PROCESSING")
             self.assertEqual(len(started_events), 1)
+            legacy_result = db.query(ATSResult).filter(
+                ATSResult.application_id == application_id,
+                ATSResult.scoring_version == "2.4.0",
+            ).one()
+            self.assertEqual(legacy_result.overall_score, 72.0)
             self.assertEqual(started_events[0].details["source"], "aws_lambda")
 
         processing_filter = self.client.get(
@@ -676,6 +708,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             application = db.query(Application).filter(Application.id == application_id).one()
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
+            self.assertEqual(saved.scoring_version, SCORING_VERSION)
+            self.assertEqual(saved.scoring_version, "2.5.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
