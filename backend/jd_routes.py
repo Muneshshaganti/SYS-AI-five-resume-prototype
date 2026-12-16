@@ -1,4 +1,5 @@
 
+import logging
 import os
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -8,6 +9,7 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
+from dotenv import load_dotenv
 
 from app.models.user import User
 from app.core.auth import require_role, require_roles
@@ -19,14 +21,19 @@ router = APIRouter(
     tags=["Job Descriptions"]
 )
 
+load_dotenv()
+
+logger = logging.getLogger(__name__)
 AWS_REGION = os.getenv("AWS_REGION", "ap-south-1")
 TABLE_NAME = "sys-ai-jd-versions"
 
 
 @lru_cache(maxsize=1)
 def get_jd_table() -> Any:
-    """Create the DynamoDB resource on first JD operation, not during API import."""
-    return boto3.resource("dynamodb", region_name=AWS_REGION).Table(TABLE_NAME)
+    """Create the DynamoDB table with the profile configured for local/API execution."""
+    profile_name = os.getenv("AWS_PROFILE", "").strip() or None
+    session = boto3.Session(profile_name=profile_name, region_name=AWS_REGION)
+    return session.resource("dynamodb").Table(TABLE_NAME)
 
 
 SUPPORTED_ROLES = {
@@ -223,7 +230,8 @@ def get_latest_approved_jd_preview(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="The approved JD could not be loaded.") from exc
+        logger.exception("Unable to load the latest approved JD for role %s", role)
+        raise HTTPException(status_code=503, detail="The approved JD could not be loaded. Check the configured AWS profile, DynamoDB access, and JD table.") from exc
     return {
         "role": jd["role"],
         "version_number": jd["version_number"],
