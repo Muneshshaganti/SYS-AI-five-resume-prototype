@@ -173,7 +173,7 @@ class TestLambdaHandler(unittest.TestCase):
     def test_model_reasoning_fields_are_rejected(self):
         payload = self.evidence_payload()
         payload["evidence_based_reasoning"] = "The candidate is a strong match."
-        with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
+        with self.assertRaisesRegex(ValueError, "candidate_evidence and job_fit_assessment only"):
             lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
 
     def test_active_processing_path_extracts_all_six_categories_and_scores_active_weights(self):
