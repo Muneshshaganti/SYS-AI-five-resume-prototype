@@ -1011,7 +1011,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
             "overall_score": 99,
         }
-        with self.assertRaisesRegex(ValueError, "may return"):
+        with self.assertRaisesRegex(ValueError, "must return candidate_evidence and job_fit_assessment only"):
             parse_evidence_response(json.dumps(response), "A long enough resume source text.")
 
     def test_free_form_model_reasoning_is_rejected(self):
