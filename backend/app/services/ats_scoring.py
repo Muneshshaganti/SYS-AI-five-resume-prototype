@@ -329,7 +329,7 @@ def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight:
     total_importance = sum(x.importance for x in requirements)
     matched_importance = 0.0
 
-    if evidence.relevance_assessments:
+    if evidence.semantic_assessments_required or evidence.relevance_assessments:
         unresolved = []
         for requirement in requirements:
             assessments = _relevance_assessments(evidence, "skills", requirement.name)
@@ -617,7 +617,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         allowed_types = set(criteria.counted_experience_types)
         eligible = [p for p in positions if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types]
         relevance_factors: dict[int, float] = {}
-        if evidence.relevance_assessments:
+        if evidence.semantic_assessments_required or evidence.relevance_assessments:
             unresolved = [
                 position.role_title for position in eligible
                 if _experience_assessment_for_position(evidence, position) is None
@@ -720,7 +720,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         p for p in (item.positions or [])
         if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types
     ]
-    if evidence.relevance_assessments:
+    if evidence.semantic_assessments_required or evidence.relevance_assessments:
         unresolved = [
             position.role_title for position in eligible_positions
             if _experience_assessment_for_position(evidence, position) is None
@@ -987,7 +987,7 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
     matched_importance = 0.0
     partially_matched = 0
 
-    if evidence.relevance_assessments:
+    if evidence.semantic_assessments_required or evidence.relevance_assessments:
         unresolved = []
         project_titles = {normalize(project.title): project for project in usable}
         for label, _accepted_terms, importance in requirements:
