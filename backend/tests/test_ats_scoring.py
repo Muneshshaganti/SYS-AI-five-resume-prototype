@@ -1161,6 +1161,42 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
         self.assertEqual(result["category_scores"]["experience"]["score"], 100.0)
 
+    def test_partial_relevance_contributes_half_credit_for_professional_experience_years(self):
+        work_excerpt = quote("Implemented and maintained a subset of backend application modules.")
+        criteria = ATSJobCriteria(
+            minimum_experience_years=2,
+            required_skills=[SkillRequirement(name="Python")],
+        )
+        evidence = CandidateEvidence(
+            experience=ExperienceEvidence(positions=[ExperienceRecord(
+                role_title="Backend Developer",
+                experience_type="employment",
+                start_date="2022-01",
+                end_date="2023-12",
+                evidence=[
+                    quote("Backend Developer at Example Systems"),
+                    quote("Jan 2022 - Dec 2023"),
+                    work_excerpt,
+                ],
+            )]),
+            relevance_assessments=[RequirementAssessment(
+                category="experience",
+                requirement="role_relevance",
+                match_level="PARTIAL",
+                subject="Backend Developer",
+                reason="The candidate performed backend development, but the excerpt does not demonstrate the full range of target role responsibilities.",
+                evidence=[work_excerpt],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights=ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertAlmostEqual(result["category_scores"]["experience"]["score"], 50.0, places=2)
+
     def test_partial_internship_relevance_contributes_half_experience_credit(self):
         work_excerpt = quote("Created user journey maps and interaction wireframes.")
         criteria = ATSJobCriteria(
