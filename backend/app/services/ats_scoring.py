@@ -328,7 +328,6 @@ def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight:
     matched, missing, citations = [], [], []
     total_importance = sum(x.importance for x in requirements)
     matched_importance = 0.0
-    partially_matched = 0
 
     if evidence.relevance_assessments:
         unresolved = []
@@ -350,7 +349,6 @@ def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight:
                 matched.append(requirement.name)
             elif assessment.match_level == "PARTIAL":
                 matched.append(f"{requirement.name} (partial)")
-                partially_matched += 1
             else:
                 missing.append(requirement.name)
             citations.extend(
@@ -467,6 +465,23 @@ def _classify_experience_type(position: Any) -> str:
     return "unknown"
 
 
+def _experience_assessment_for_position(evidence: CandidateEvidence, position: Any):
+    """Resolve an assessment to one role using exact cited excerpts, including duplicate titles."""
+    assessments = _relevance_assessments(
+        evidence, "experience", "role_relevance", position.role_title
+    )
+    role_quote_texts = {normalize(quote.text) for quote in (position.evidence or [])}
+    linked = [
+        assessment for assessment in assessments
+        if assessment.match_level in {"NO_MATCH", "INSUFFICIENT_EVIDENCE"}
+        or (
+            _has_evidence(assessment.evidence)
+            and all(normalize(quote.text) in role_quote_texts for quote in assessment.evidence)
+        )
+    ]
+    return linked[0] if len(linked) == 1 else None
+
+
 def _experience_record_is_relevant(
     criteria: ATSJobCriteria,
     position: Any,
@@ -474,16 +489,8 @@ def _experience_record_is_relevant(
 ) -> bool:
     """Use Gemini's cited role-to-JD assessment when available, else legacy phrase matching."""
     if evidence is not None and evidence.relevance_assessments:
-        assessments = _relevance_assessments(
-            evidence, "experience", "role_relevance", position.role_title
-        )
-        if not assessments:
-            return False
-        assessment = assessments[0]
-        if assessment.match_level not in {"MATCH", "PARTIAL"} or not _has_evidence(assessment.evidence):
-            return False
-        role_quote_texts = {normalize(quote.text) for quote in (position.evidence or [])}
-        return all(normalize(quote.text) in role_quote_texts for quote in assessment.evidence)
+        assessment = _experience_assessment_for_position(evidence, position)
+        return bool(assessment and assessment.match_level in {"MATCH", "PARTIAL"})
 
     source = " ".join(quote.text for quote in (position.evidence or []))
     if not source.strip():
@@ -612,7 +619,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         if evidence.relevance_assessments:
             unresolved = [
                 position.role_title for position in eligible
-                if len(_relevance_assessments(evidence, "experience", "role_relevance", position.role_title)) != 1
+                if _experience_assessment_for_position(evidence, position) is None
             ]
             if unresolved:
                 return _empty_category(
@@ -690,7 +697,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
     if evidence.relevance_assessments:
         unresolved = [
             position.role_title for position in eligible_positions
-            if len(_relevance_assessments(evidence, "experience", "role_relevance", position.role_title)) != 1
+            if _experience_assessment_for_position(evidence, position) is None
         ]
         if unresolved:
             return _empty_category(
@@ -987,8 +994,7 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
             best = max(assessments, key=lambda item: _assessment_factor(item.match_level))
             if best.match_level == "PARTIAL":
                 matched.append(f"{label} (partial)")
-                partially_matched += 1
-            elif best.match_level == "MATCH":
+                elif best.match_level == "MATCH":
                 matched.append(label)
             else:
                 missing.append(label)
