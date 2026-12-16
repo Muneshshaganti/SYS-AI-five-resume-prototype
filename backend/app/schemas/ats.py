@@ -137,6 +137,8 @@ class CandidateEvidence(StrictSchema):
     # Qualitative Gemini assessments are tied to exact HR criteria and source
     # excerpts. The scoring engine converts them to deterministic category scores.
     relevance_assessments: list[RequirementAssessment] = Field(default_factory=list, max_length=300)
+    # Set by the trusted parser for the live Gemini pipeline; not supplied by Gemini.
+    semantic_assessments_required: bool = False
 
 
 class ATSJobCriteria(StrictSchema):
