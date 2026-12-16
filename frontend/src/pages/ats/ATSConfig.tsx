@@ -849,6 +849,9 @@ export default function ATSConfig() {
     const saveWeights = hasUnusedPositiveWeights && activeWeightKeys.length
       ? redistributeWeightsForCriteria(weights, activeWeightKeys)
       : weights;
+    const saveProfile: RecruitmentProfile = hasUnusedPositiveWeights && activeWeightKeys.length
+      ? 'custom'
+      : recruitmentProfile;
     const blockingErrors = hasUnusedPositiveWeights
       ? validationErrors.filter((message) => !message.startsWith('Every positive weight must have an active requirement.'))
       : validationErrors;
@@ -870,7 +873,7 @@ export default function ATSConfig() {
     try {
       const skills = parseSkills(requiredSkills);
       await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
-        recruitment_profile: recruitmentProfile,
+        recruitment_profile: saveProfile,
         weights: saveWeights,
         thresholds: {
           minimum_score: minimumScore,
