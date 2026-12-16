@@ -333,6 +333,10 @@ export default function CandidateDetail() {
   const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
   const latestProcessingDetails = latestProcessingEvent?.details || {};
   const processingStatus = (activeApplication?.processing_status || 'PENDING').toUpperCase();
+  const hrDecisionStatuses = ['SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED'];
+  const hrDecision = hrDecisionStatuses.includes((activeApplication?.status || '').toUpperCase())
+    ? activeApplication?.status
+    : 'PENDING';
   const processingStatusMessage = processingStatus === 'PROCESSING'
     ? 'Resume extraction and ATS evaluation are in progress.'
     : processingStatus === 'FAILED'
@@ -889,6 +893,7 @@ export default function CandidateDetail() {
             <div><span>Applications</span><strong>{candidate.applications.length}</strong></div>
             <div><span>Job opening</span><strong>{activeApplication?.job_title || 'Not selected'}</strong></div>
             <div><span>Application status</span><StatusPill value={activeApplication?.status} /></div>
+            <div><span>HR decision</span><StatusPill value={hrDecision} /></div>
             <div><span>Processing</span><StatusPill value={activeApplication?.processing_status} /></div>
             <div><span>Reported experience</span><strong>{activeApplication?.candidate_reported_experience || 'Not provided'}</strong></div>
             <div><span>Current work location</span><strong>{activeApplication?.work_preferences?.current_location || candidate.location || 'Not provided'}</strong></div>
