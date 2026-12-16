@@ -2,6 +2,10 @@ import os
 import unittest
 from unittest.mock import patch
 
+os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-secret-key-with-more-than-32-bytes")
+os.environ.setdefault("JWT_ALGORITHM", "HS256")
 os.environ["AWS_EC2_METADATA_DISABLED"] = "true"
 
 import jd_routes
@@ -33,8 +37,7 @@ class JDAwsProfileTests(unittest.TestCase):
 
     def test_jd_table_uses_default_credential_chain_when_profile_is_not_set(self):
         expected_table = object()
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("AWS_PROFILE", None)
+        with patch.dict(os.environ, {"AWS_PROFILE": ""}):
             with patch("jd_routes.boto3.Session") as session_factory:
                 session = session_factory.return_value
                 session.resource.return_value.Table.return_value = expected_table
