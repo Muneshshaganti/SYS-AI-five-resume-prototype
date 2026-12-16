@@ -39,6 +39,7 @@ from ats_scoring_core import (
     configuration_fingerprint,
     parse_evidence_response,
     validate_criteria_against_jd,
+    validate_weighted_criteria_defined,
 )
 
 REGION = os.getenv("AWS_REGION", "ap-south-1")
@@ -516,6 +517,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         raise ValueError("FastAPI and Lambda scoring versions do not match.")
     if configuration_fingerprint(config) != config.get("fingerprint"):
         raise ValueError("ATS configuration fingerprint validation failed.")
+    validate_weighted_criteria_defined(config["criteria"], config.get("weights"))
     criteria = validate_criteria_against_jd(
         config["criteria"],
         jd["content"],
@@ -542,6 +544,8 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
     if not getattr(model_response, "text", None):
         raise ValueError("Gemini returned an empty evidence extraction.")
     extracted = parse_response(model_response.text, resume_text, jd["content"])
+    if extracted.get("job_fit_assessment") is None:
+        raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
     scored = calculate_ats_score(
         criteria,
         extracted["candidate_evidence"],
