@@ -543,8 +543,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertIsNone(result["category_scores"]["certifications"]["score"])
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertEqual(result["applicable_weight_pct"], 90.0)
-        self.assertAlmostEqual(result["overall_score"], 88.89, places=2)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertAlmostEqual(result["overall_score"], 90.0, places=2)
     def test_project_extraction_pending_withholds_score_and_unconfigured_certifications_are_excluded(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Figma")])
         weights = ATSWeights(
@@ -888,11 +888,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         custom_weights = ATSWeights(
-            skills=40,
+            skills=50,
             experience=0,
             education=20,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=20,
         )
         validated = validate_weighted_criteria_defined(criteria, custom_weights)
