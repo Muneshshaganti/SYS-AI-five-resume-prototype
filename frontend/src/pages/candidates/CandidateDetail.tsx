@@ -326,7 +326,7 @@ export default function CandidateDetail() {
   const evidence = result?.candidate_evidence || null;
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
-    && result.screening_status === 'MANUAL_REVIEW';
+    && (result.screening_status === 'MANUAL_REVIEW' || result.coverage_weight_pct < 99.99);
   const normalizedScore = currentScore == null ? 0 : Math.max(0, Math.min(100, currentScore));
   const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
   const latestProcessingDetails = latestProcessingEvent?.details || {};
@@ -484,7 +484,7 @@ export default function CandidateDetail() {
           <div className="cp-recommendation-note">
             <ShieldAlert size={17} />
             <p>{provisionalScore
-              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Invalid Evidence or Manual Review are excluded from the score and require HR verification before a hiring decision.`
+              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
               : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
           </div>
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
@@ -551,7 +551,7 @@ export default function CandidateDetail() {
           <p className="cp-fit-summary__intro">
             {result.total_score == null
               ? `An overall score is currently withheld because only ${result.coverage_weight_pct.toFixed(1)}% of the applicable criteria has verified evidence. Review the evidence notes before comparing this application with scored candidates.`
-              : `${candidate.full_name} has an ATS score of ${result.total_score.toFixed(1)} / 100 for ${activeApplication?.job_title || 'this role'}. This is a ${result.screening_status === 'STRONG_MATCH' ? 'strong ATS match' : result.screening_status === 'REVIEW_REQUIRED' ? 'potential match that needs HR review' : result.screening_status === 'BELOW_THRESHOLD' ? 'below-threshold result' : 'provisional result requiring evidence review'} based on the HR-approved scoring weights and verified resume evidence.`}
+              : `${candidate.full_name} has an ATS score of ${result.total_score.toFixed(1)} / 100 for ${activeApplication?.job_title || 'this role'}. This is a ${result.screening_status === 'STRONG_MATCH' ? 'strong ATS match' : result.screening_status === 'REVIEW_REQUIRED' ? 'candidate result that needs HR review' : result.screening_status === 'BELOW_THRESHOLD' ? 'below-threshold result' : 'provisional result requiring evidence review'} based on the HR-approved scoring weights and verified resume evidence.`}
           </p>
 
           {result.job_fit_assessment && (
