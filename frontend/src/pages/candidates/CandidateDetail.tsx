@@ -258,10 +258,13 @@ export default function CandidateDetail() {
   const { user } = useAuth();
   const canDecide = user?.role === 'HR Admin' || user?.role === 'Recruiter';
 
-  const loadCandidate = useCallback(async () => {
+  const loadCandidate = useCallback(async (options?: { silent?: boolean }) => {
     if (!id) return;
-    setLoading(true);
-    setLoadError('');
+    const silent = options?.silent === true;
+    if (!silent) {
+      setLoading(true);
+      setLoadError('');
+    }
     try {
       const response = await api.get('/candidates/' + encodeURIComponent(id));
       const data = response.data as Candidate;
@@ -271,10 +274,12 @@ export default function CandidateDetail() {
       }
     } catch (error: any) {
       console.error('Failed to load candidate details', error);
-      setLoadError(error?.response?.data?.detail || 'Candidate details could not be loaded.');
-      setCandidate(null);
+      if (!silent) {
+        setLoadError(error?.response?.data?.detail || 'Candidate details could not be loaded.');
+        setCandidate(null);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [id, applicationId, setSearchParams]);
 
@@ -286,6 +291,19 @@ export default function CandidateDetail() {
     if (!candidate?.applications?.length) return null;
     return candidate.applications.find((item) => String(item.id) === applicationId) || candidate.applications[0];
   }, [candidate, applicationId]);
+
+  // Refresh only while the screening pipeline is pending or in flight.
+  // Silent refreshes keep the candidate profile visible instead of flashing
+  // the full-page loading state every few seconds.
+  useEffect(() => {
+    if (!activeApplication) return undefined;
+    const status = (activeApplication.processing_status || '').toUpperCase();
+    if (!['PENDING', 'PROCESSING'].includes(status)) return undefined;
+    const timer = window.setInterval(() => {
+      void loadCandidate({ silent: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [activeApplication?.id, activeApplication?.processing_status, loadCandidate]);
 
   const result = activeApplication?.ats_score || null;
   const breakdown = result?.breakdown || {};
