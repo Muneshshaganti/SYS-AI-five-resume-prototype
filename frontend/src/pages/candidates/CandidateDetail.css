@@ -272,3 +272,64 @@
   .cp-history-row { align-items: flex-start; flex-direction: column; }
   .cp-history-row__result { justify-content: space-between; width: 100%; }
 }
+
+
+/* Candidate-to-job summary and review guidance */
+.cp-fit-summary__lead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 16px;
+  border: 1px solid var(--cp-border);
+  border-radius: 12px;
+  background: #f8fbff;
+}
+.cp-fit-summary__lead strong { display: block; color: var(--cp-ink); font-size: 14px; }
+.cp-fit-summary__lead p { margin: 5px 0 0; color: var(--cp-muted); font-size: 12px; line-height: 1.5; }
+.cp-fit-summary__score { flex: 0 0 auto; text-align: right; }
+.cp-fit-summary__score strong { font-size: 24px; font-variant-numeric: tabular-nums; }
+.cp-fit-summary__score span { display: block; color: var(--cp-muted); font-size: 10px; }
+.cp-fit-summary__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.cp-fit-summary__block {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--cp-border);
+  border-radius: 11px;
+  background: #fff;
+}
+.cp-fit-summary__block--wide { grid-column: 1 / -1; }
+.cp-fit-summary__block h3 { margin: 0 0 10px; color: var(--cp-ink); font-size: 12px; font-weight: 750; }
+.cp-fit-summary__block h4 { margin: 13px 0 7px; color: var(--cp-muted); font-size: 10px; font-weight: 750; text-transform: uppercase; letter-spacing: .04em; }
+.cp-fit-summary__list { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
+.cp-fit-summary__list li { display: grid; gap: 3px; }
+.cp-fit-summary__list li strong { color: var(--cp-ink); font-size: 11px; font-weight: 700; }
+.cp-fit-summary__list li span { color: var(--cp-muted); font-size: 11px; line-height: 1.5; }
+.cp-fit-summary__assessment { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cp-review-guidance {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #e7c98d;
+  border-radius: 10px;
+  background: #fffaf0;
+  color: #72521b;
+}
+.cp-review-guidance strong { font-size: 12px; }
+.cp-review-guidance p { margin: 5px 0 0; font-size: 11px; line-height: 1.55; }
+.cp-project-assessments { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--cp-border); }
+.cp-project-assessments > strong { font-size: 11px; color: var(--cp-ink); }
+.cp-project-assessment { padding: 10px; border: 1px solid var(--cp-border); border-radius: 8px; }
+.cp-project-assessment > div:first-child { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cp-project-assessment > div:first-child b { font-size: 11px; }
+.cp-project-assessment p { color: var(--cp-muted); font-size: 11px; line-height: 1.5; margin: 6px 0; }
+
+@media (max-width: 760px) {
+  .cp-fit-summary__grid { grid-template-columns: 1fr; }
+  .cp-fit-summary__block--wide { grid-column: auto; }
+  .cp-fit-summary__lead { align-items: flex-start; }
+}

@@ -57,7 +57,10 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("Python calculates duration", prompt)
         self.assertIn("Copy each qualification label exactly as written", prompt)
         self.assertIn("do not expand abbreviations", prompt)
+        self.assertIn("semantically", prompt)
+        self.assertIn("PARTIAL", prompt)
         schema = lambda_function._result_schema()
+        self.assertIn("project_assessments", schema["properties"]["candidate_evidence"]["properties"])
         position_schema = schema["properties"]["candidate_evidence"]["properties"]["experience"]["properties"]["positions"]["items"]
         experience_type = position_schema["properties"]["experience_type"]
         self.assertIn("internship", experience_type["enum"])

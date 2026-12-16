@@ -144,11 +144,13 @@ def extract_text(filename, raw_bytes):
     raise ValueError("Unsupported resume type. Only PDF and DOCX are accepted.")
 
 
-def parse_response(text, resume_text=None, jd_text=None):
-    """Parse only strict candidate evidence; Gemini-generated scores are rejected."""
+def parse_response(text, resume_text=None, jd_text=None, criteria=None, project_weight=0.0):
+    """Parse only strict, source-validated candidate evidence and Gemini project assessments."""
     if not isinstance(resume_text, str) or not resume_text.strip():
         raise ValueError("Original resume text is required to validate extraction evidence.")
-    return parse_evidence_response(text, resume_text, jd_text)
+    return parse_evidence_response(
+        text, resume_text, jd_text, criteria=criteria, project_weight=project_weight
+    )
 
 
 WEIGHTS = ATS_SCORING_WEIGHTS
@@ -368,6 +370,7 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
         "For experience, extract each employment, internship, apprenticeship, trainee, freelance, contract or volunteer role as a separate record. Set experience_type only when the resume explicitly identifies the type; otherwise use unknown. Include title, employer, exact start/end dates when stated, factual summary, and verbatim excerpts for role type, role dates, relevant skills and any explicitly stated duration. Do not invent or estimate facts. Python calculates duration only from month-level dates supported by that role’s cited excerpts, merges overlapping periods once, and uses explicit duration evidence only when month-level dates are unavailable. Year-only dates remain pending; do not calculate duration from year-only dates.",
         "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available. Copy each qualification label exactly as written in its own cited resume excerpt; do not expand abbreviations such as B.Tech, B.Des, B.Sc, M.Tech or MCA into a different wording. Each record's qualification and field_of_study must be directly supported by at least one verbatim excerpt attached to that same record. If a qualification is only in progress, label it as such in the evidence text and do not present it as completed. If the resume does not explicitly state a recognized qualification, do not guess or promote a field of study to a degree.",
         "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
+        "Evaluate project relevance semantically against the exact HR-configured project requirements: use project_keywords when configured, otherwise use the configured required_skills. Return exactly one project_assessment per requirement, preserving the requirement label exactly. Use MATCH only when cited project work clearly demonstrates the requirement, PARTIAL when the work is related but only partly demonstrates it, NO_MATCH when no relevant project evidence exists, and INSUFFICIENT_EVIDENCE only when the project content cannot be assessed. Do not award points because a project exists, because a title sounds relevant, or because a technology is merely listed. A match or partial match must include one or more exact verbatim excerpts from that project's evidence. Do not provide numeric scores or change HR weights. If no project criteria are configured, return an empty project_assessments array.",
         "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
         "For location, use only an explicitly stated current/residential location. Never infer location from phone numbers, schools, employers, or country codes.",
         "For a candidate with no work or internship history, return experience as an object with years=null, evidence=[], and positions=[]; do not return experience=null when the resume has been checked and no roles were found. Use experience=null only when the resume text is missing or unreadable for that category.",
@@ -439,6 +442,17 @@ def _result_schema():
         "type": "object", "properties": {"name": {"type": "string"}, "evidence": evidence_list()},
         "required": ["name", "evidence"], "additionalProperties": False,
     }})
+    project_assessments = {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "requirement": {"type": "string"},
+            "status": {"type": "string", "enum": ["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]},
+            "rationale": {"type": "string"},
+            "evidence": evidence_list(),
+        },
+        "required": ["requirement", "status", "rationale", "evidence"],
+        "additionalProperties": False,
+    }}
     location = nullable({"type": "object", "properties": {
         "location": {"type": "string"}, "evidence": evidence_list(),
     }, "required": ["location", "evidence"], "additionalProperties": False})
@@ -448,8 +462,9 @@ def _result_schema():
             "candidate_evidence": {
                 "type": "object",
                 "properties": {"skills": skills, "experience": experience, "education": education,
-                               "projects": projects, "certifications": certifications, "location": location},
-                "required": ["skills", "experience", "education", "projects", "certifications", "location"],
+                               "projects": projects, "project_assessments": project_assessments,
+                               "certifications": certifications, "location": location},
+                "required": ["skills", "experience", "education", "projects", "project_assessments", "certifications", "location"],
                 "additionalProperties": False,
             },
         },
@@ -514,7 +529,13 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
     model_response = generate_evidence_content(prompt)
     if not getattr(model_response, "text", None):
         raise ValueError("Gemini returned an empty evidence extraction.")
-    extracted = parse_response(model_response.text, resume_text, jd["content"])
+    extracted = parse_response(
+        model_response.text,
+        resume_text,
+        jd["content"],
+        criteria=criteria,
+        project_weight=float((config.get("weights") or {}).get("projects", 0)),
+    )
     scored = calculate_ats_score(
         criteria,
         extracted["candidate_evidence"],

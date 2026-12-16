@@ -359,19 +359,21 @@ class CandidateATSFlowTests(unittest.TestCase):
                 headers=self.login(),
             )
         self.assertEqual(response.status_code, 422, response.text)
-        self.assertIn("Education has 10% weight", response.json()["detail"])
-        self.assertIn("Location has 5% weight", response.json()["detail"])
-        self.assertNotIn("Projects has 20% weight", response.json()["detail"])
-        self.assertNotIn("Certifications has 5% weight", response.json()["detail"])
+        details = response.json()["detail"]
+        error_text = " ".join(item.get("msg", "") for item in details if isinstance(item, dict))
+        self.assertIn("Education has 10% weight", error_text)
+        self.assertIn("Location has 5% weight", error_text)
+        self.assertIn("Certifications has 5% weight", error_text)
+        self.assertNotIn("Projects has 20% weight", error_text)
 
     def test_custom_weights_save_with_project_skill_fallback_and_optional_certifications(self):
         job_id = self.add_job(ats_config=None)
         weights = {
-            "skills": 40,
+            "skills": 50,
             "experience": 0,
             "education": 20,
             "projects": 10,
-            "certifications": 10,
+            "certifications": 0,
             "location": 20,
         }
         approved_jd = (
@@ -709,7 +711,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.6.0")
+            self.assertEqual(saved.scoring_version, SCORING_VERSION)
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")

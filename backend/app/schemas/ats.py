@@ -115,6 +115,14 @@ class CandidateWorkPreferences(StrictSchema):
     preferred_locations: list[str] = Field(default_factory=list, max_length=20)
 
 
+class ProjectRequirementAssessment(StrictSchema):
+    """Gemini's evidence-grounded semantic assessment of one HR project criterion."""
+    requirement: str = Field(min_length=1, max_length=160)
+    status: Literal["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]
+    rationale: str = Field(min_length=1, max_length=1000)
+    evidence: list[EvidenceQuote] = Field(default_factory=list, max_length=8)
+
+
 class CandidateEvidence(StrictSchema):
     # None means extraction has not supplied the category. [] means extraction
     # completed but found no relevant evidence in the resume.
@@ -122,6 +130,8 @@ class CandidateEvidence(StrictSchema):
     experience: ExperienceEvidence | None = None
     education: EducationEvidence | None = None
     projects: list[ProjectEvidence] | None = None
+    # Requirement-level semantic assessments; numeric scores remain Python-owned.
+    project_assessments: list[ProjectRequirementAssessment] = Field(default_factory=list)
     certifications: list[CertificationEvidence] | None = None
     location: LocationEvidence | None = None
 
@@ -192,18 +202,50 @@ class ATSConfigUpdate(StrictSchema):
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
 
         weighted_criteria = (
-            (bool(criteria.required_skills), self.weights.skills),
+            ("Technical Skills", bool(criteria.required_skills), self.weights.skills, "add required skills"),
             (
+                "Relevant Experience",
                 criteria.minimum_experience_years is not None
                 or criteria.minimum_relevant_experience_months is not None,
                 self.weights.experience,
+                "set a minimum experience target",
             ),
-            (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education),
-            (bool(criteria.project_keywords or criteria.required_skills), self.weights.projects),
-            (bool(criteria.required_certifications), self.weights.certifications),
-            (bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed, self.weights.location),
+            (
+                "Education",
+                bool(criteria.minimum_education_level or criteria.relevant_education_fields),
+                self.weights.education,
+                "set a minimum qualification or relevant education field",
+            ),
+            (
+                "Projects",
+                bool(criteria.project_keywords or criteria.required_skills),
+                self.weights.projects,
+                "add project keywords or required job skills",
+            ),
+            (
+                "Certifications",
+                bool(criteria.required_certifications),
+                self.weights.certifications,
+                "add job-required certification titles or set its weight to 0",
+            ),
+            (
+                "Location",
+                bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
+                self.weights.location,
+                "add allowed locations or set its weight to 0 for remote roles",
+            ),
         )
-        if not any(configured and weight > 0 for configured, weight in weighted_criteria):
+        missing_weighted = [
+            f"{label} has {weight:g}% weight but no active criterion; {action}."
+            for label, configured, weight, action in weighted_criteria
+            if weight > 0 and not configured
+        ]
+        if missing_weighted:
+            raise ValueError(
+                "Every positive ATS weight must have an active requirement. "
+                + " ".join(missing_weighted)
+            )
+        if not any(configured and weight > 0 for _label, configured, weight, _action in weighted_criteria):
             raise ValueError(
                 "Assign a positive scoring weight to at least one configured ATS criterion before approval."
             )

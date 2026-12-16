@@ -83,7 +83,10 @@ def main() -> int:
         if not getattr(response, "text", None):
             raise RuntimeError("Gemini returned an empty response.")
 
-        parsed = parse_response(response.text, SYNTHETIC_RESUME, APPROVED_JD)
+        parsed = parse_response(
+            response.text, SYNTHETIC_RESUME, APPROVED_JD,
+            criteria=criteria, project_weight=20,
+        )
         evidence = parsed["candidate_evidence"]
         invalid = parsed["invalid_categories"]
         if invalid:

@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote
 
 
-SCORING_VERSION = "2.6.0"
+SCORING_VERSION = "2.7.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -193,6 +193,10 @@ def validate_criteria_against_jd(
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights) if weights is not None else None
+    if weights is not None:
+        # Screening workers must reject stale/legacy configurations that assign
+        # weight to a category with no approved requirement.
+        validate_weighted_criteria_defined(criteria, weights)
     active = lambda category: weights is None or getattr(weights, category) > 0
     if not isinstance(jd_text, str) or not jd_text.strip():
         raise ValueError("The approved Job Description is empty.")
@@ -248,9 +252,9 @@ def validate_weighted_criteria_defined(
     """Validate categories that need explicit targets before weighted scoring.
 
     Project scoring requires project keywords or falls back to the job's
-    configured required skills and aliases. Certifications are only scored
-    when the job specifies required certification titles; otherwise they remain
-    visible as candidate evidence but are excluded from the score.
+    configured required skills. Gemini supplies a cited semantic assessment
+    for each requirement. Every other positive-weight category must also have
+    an active HR criterion; optional certifications should have 0% weight.
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
@@ -278,6 +282,11 @@ def validate_weighted_criteria_defined(
             "location",
             not criteria.remote_allowed and bool(criteria.allowed_locations or criteria.location),
             "at least one allowed work location (or set Location weight to 0 for remote roles)",
+        ),
+        (
+            "certifications",
+            bool(criteria.required_certifications),
+            "at least one job-required certification title (or set Certifications weight to 0)",
         ),
     )
     for category, configured, requirement in checks:
@@ -822,7 +831,7 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
     }
 
 def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
-    """Score project evidence against job requirements, never project presence alone."""
+    """Score projects against HR criteria using Gemini's cited semantic assessments."""
     if weight <= 0:
         return _empty_category(weight, "NOT_APPLICABLE", "Projects are disabled at 0% weight."), [], []
     if evidence.projects is None:
@@ -845,11 +854,78 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
             "Project presence alone cannot earn points; HR must configure job-relevant project criteria.",
         ), [], []
 
-    usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
     total_importance = sum(importance for _label, _terms, importance in requirements)
+    assessments = getattr(evidence, "project_assessments", None) or []
+    if assessments:
+        assessment_map = {normalize(item.requirement): item for item in assessments}
+        expected_keys = {normalize(label) for label, _terms, _importance in requirements}
+        if len(assessment_map) != len(assessments) or set(assessment_map) != expected_keys:
+            return _empty_category(
+                weight,
+                "MANUAL_REVIEW",
+                "Gemini's project assessment does not cover each configured project requirement exactly once. HR must verify the project evaluation.",
+            ), [], [label for label, _terms, _importance in requirements]
+
+        uncertain = [
+            item.requirement for item in assessments
+            if item.status == "INSUFFICIENT_EVIDENCE"
+        ]
+        if uncertain:
+            return _empty_category(
+                weight,
+                "MANUAL_REVIEW",
+                "Gemini could not confidently assess project evidence for: "
+                + ", ".join(uncertain)
+                + ". HR must verify these project requirements.",
+            ), [], [label for label, _terms, _importance in requirements]
+
+        matched, missing, citations = [], [], []
+        partial_count = 0
+        weighted_match = 0.0
+        for label, _terms, importance in requirements:
+            assessment = assessment_map[normalize(label)]
+            if assessment.status == "MATCH":
+                matched.append(label)
+                factor = 1.0
+            elif assessment.status == "PARTIAL":
+                matched.append(label)
+                partial_count += 1
+                factor = 0.5
+            else:
+                missing.append(label)
+                factor = 0.0
+            weighted_match += importance * factor
+            citations.extend(
+                {
+                    "requirement": label,
+                    "assessment_status": assessment.status,
+                    **quote.model_dump(),
+                }
+                for quote in assessment.evidence
+            )
+
+        score = round(weighted_match / total_importance * 100, 2) if total_importance else 0.0
+        full_matches = sum(1 for item in assessments if item.status == "MATCH")
+        return {
+            "score": score,
+            "weight": weight,
+            "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": (
+                f"Gemini semantically assessed {len(requirements)} configured project requirements against the "
+                f"candidate's cited project work: {full_matches} full match(es), {partial_count} partial match(es), "
+                f"and {len(missing)} no match(es). Python applied HR importance weights with MATCH=100%, "
+                f"PARTIAL=50%, and NO_MATCH=0%. A project title or project presence alone earns no points."
+            ),
+            "evidence": citations,
+        }, matched, missing
+
+    # Compatibility path for older saved/test evidence. The production Gemini
+    # prompt requests one semantic assessment per active project requirement;
+    # the parser marks missing production assessments for HR verification.
+    usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
     matched, missing, citations = [], [], []
     matched_importance = 0
-
     for label, accepted_terms, importance in requirements:
         supporting = []
         for project in usable:
@@ -885,6 +961,7 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
         ),
         "evidence": citations,
     }, matched, missing
+
 
 def _score_certifications(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
     """Score only named job-required credentials; retain other certificates as profile evidence."""
