@@ -512,12 +512,36 @@ export default function CandidateDetail() {
                       <StatusPill value={item.status} />
                     </div>
                     <span>{item.rationale}</span>
+                    <EvidenceQuotes quotes={item.evidence} />
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="cp-muted cp-small">No semantic project assessment is available for this result. Review the project category evidence and resume profile.</p>
             )}
+          </div>
+
+          <div className="cp-fit-summary__block">
+            <h3>Education verified from the resume</h3>
+            {evidence?.education ? (
+              <>
+                <strong>{evidence.education.qualification}</strong>
+                {evidence.education.field_of_study && <p className="cp-muted cp-small">{evidence.education.field_of_study}</p>}
+                <EvidenceQuotes quotes={evidence.education.evidence} />
+              </>
+            ) : <p className="cp-muted cp-small">No education record was extracted from the resume.</p>}
+          </div>
+
+          <div className="cp-fit-summary__block">
+            <h3>Certifications listed</h3>
+            {evidence?.certifications?.length ? (
+              evidence.certifications.map((item, index) => (
+                <div className="cp-resume-record" key={`${item.name}-${index}`}>
+                  <strong>{item.name}</strong>
+                  <EvidenceQuotes quotes={item.evidence} />
+                </div>
+              ))
+            ) : <p className="cp-muted cp-small">No earned certification was identified. A certificate is not required unless this JD explicitly lists one.</p>}
           </div>
 
           <div className="cp-fit-summary__block cp-fit-summary__block--wide">
