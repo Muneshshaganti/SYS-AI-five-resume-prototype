@@ -366,6 +366,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 certifications=None,
             ),
             weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=85),
         )
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "PENDING_EVIDENCE")
