@@ -1020,8 +1020,6 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
     total_importance = sum(importance for _label, _terms, importance in requirements)
     matched, missing, citations = [], [], []
     matched_importance = 0.0
-    partially_matched = 0
-
     if evidence.semantic_assessments_required or evidence.relevance_assessments:
         unresolved = []
         project_titles = {normalize(project.title): project for project in usable}
