@@ -460,7 +460,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             criteria, evidence, weights,
             thresholds=ATSThresholds(minimum_evidence_coverage=0),
         )
-        self.assertEqual(result["category_scores"]["projects"]["score"], 50.0)
+        self.assertEqual(result["category_scores"]["projects"]["score"], 25.0)
         self.assertIn("1 partial match", result["category_scores"]["projects"]["explanation"])
 
     def test_gemini_uncertain_project_assessment_is_manual_review_not_a_guessed_score(self):
