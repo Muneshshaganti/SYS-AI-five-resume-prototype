@@ -1054,14 +1054,14 @@ class DeterministicATSScoringTests(unittest.TestCase):
 
     def test_configured_criteria_can_have_zero_weight_when_another_category_is_active(self):
         config = ATSConfigUpdate(
-            weights=ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10),
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
             criteria=ATSJobCriteria(
                 jd_role="java_developer_intern",
                 required_skills=[SkillRequirement(name="Python")],
                 minimum_education_level="Bachelor",
             ),
         )
-        self.assertEqual(config.weights.skills, 90)
+        self.assertEqual(config.weights.skills, 100)
         self.assertEqual(config.weights.education, 0)
 
     def test_at_least_one_configured_category_must_have_positive_weight(self):
