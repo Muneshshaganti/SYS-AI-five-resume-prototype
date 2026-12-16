@@ -129,7 +129,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.4.0")
+        self.assertEqual(result["scoring_version"], "2.5.0")
 
     def test_optional_fresher_experience_is_excluded_not_scored_zero(self):
         criteria = ATSJobCriteria(
@@ -271,6 +271,75 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
         self.assertEqual(result["category_scores"]["experience"]["score"], 0.0)
+
+    def test_education_matches_literal_degree_abbreviation_and_composite_minimum(self):
+        criteria = ATSJobCriteria(
+            minimum_education_level=(
+                "Any Graduate / Diploma / Degree in Graphic Design, Multimedia, "
+                "Fine Arts, Visual Communication, or a related field"
+            ),
+            relevant_education_fields=["Visual Communication"],
+        )
+        excerpt = quote("B.Des in Visual Communication from Example Institute, 2024.")
+        evidence = CandidateEvidence(education=EducationEvidence(
+            qualification="Bachelor of Design",
+            field_of_study="Visual Communication",
+            evidence=[excerpt],
+            records=[EducationRecord(
+                qualification="Bachelor of Design",
+                field_of_study="Visual Communication",
+                institution="Example Institute",
+                graduation_year=2024,
+                evidence=[excerpt],
+            )],
+        ))
+
+        result = calculate_ats_score(criteria, evidence)
+        category = result["category_scores"]["education"]
+        self.assertEqual(category["evidence_status"], "SCORED")
+        self.assertEqual(category["score"], 100.0)
+        self.assertIn("B.Des", category["explanation"])
+        self.assertIn("Diploma", category["explanation"])
+        self.assertEqual(result["screening_status"], "STRONG_MATCH")
+
+    def test_education_abbreviation_is_resolved_only_from_verified_resume_quote(self):
+        criteria = ATSJobCriteria(minimum_education_level="B.Tech")
+        evidence = CandidateEvidence(education=EducationEvidence(
+            qualification="Bachelor of Technology",
+            evidence=[quote("Bachelor of Technology in Computer Science, Example University.")],
+            records=[EducationRecord(
+                qualification="Bachelor of Technology",
+                field_of_study="Computer Science",
+                evidence=[quote("Bachelor of Technology in Computer Science, Example University.")],
+            )],
+        ))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["education"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["education"]["score"], 100.0)
+
+    def test_unmapped_education_with_valid_excerpt_is_manual_review_not_invalid_evidence(self):
+        criteria = ATSJobCriteria(minimum_education_level="specialist credential")
+        evidence = CandidateEvidence(education=EducationEvidence(
+            qualification="specialist credential",
+            evidence=[quote("Specialist credential awarded by Example Institute")],
+        ))
+        result = calculate_ats_score(criteria, evidence)
+        self.assertEqual(result["category_scores"]["education"]["evidence_status"], "MANUAL_REVIEW")
+        self.assertIn("source-verified", result["category_scores"]["education"]["explanation"])
+        self.assertNotEqual(result["category_scores"]["education"]["evidence_status"], "INVALID_EVIDENCE")
+
+    def test_invalid_education_citation_remains_invalid_and_is_not_scored(self):
+        criteria = ATSJobCriteria(minimum_education_level="Bachelor")
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(education=EducationEvidence(
+                qualification="Bachelor",
+                evidence=[quote("Invented Bachelor degree excerpt")],
+            )),
+            invalid_categories=["education"],
+        )
+        self.assertEqual(result["category_scores"]["education"]["evidence_status"], "INVALID_EVIDENCE")
+        self.assertIsNone(result["category_scores"]["education"]["score"])
 
     def test_unknown_education_mapping_requires_manual_review(self):
         criteria = ATSJobCriteria(minimum_education_level="specialist credential")
