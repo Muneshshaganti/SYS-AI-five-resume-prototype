@@ -281,6 +281,98 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["category_scores"]["education"]["evidence_status"], "MANUAL_REVIEW")
 
+    def test_custom_weights_use_presence_scoring_when_project_and_certification_targets_are_blank(self):
+        criteria = ATSJobCriteria(
+            jd_role="ui_ux_designer_intern",
+            required_skills=[SkillRequirement(name="Figma")],
+            minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
+        )
+        weights = ATSWeights(
+            skills=40,
+            experience=0,
+            education=20,
+            projects=10,
+            certifications=10,
+            location=20,
+        )
+        validate_weighted_criteria_defined(criteria, weights)
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Figma", evidence=[quote("Designed prototypes using Figma")])],
+            education=EducationEvidence(qualification="Bachelor", evidence=[quote("Bachelor degree")]),
+            projects=[ProjectEvidence(title="Portfolio redesign", evidence=[quote("Created a responsive UI portfolio redesign")])],
+            certifications=[CertificationEvidence(name="UX Design Fundamentals", evidence=[quote("UX Design Fundamentals certificate")])],
+            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+        )
+        self.assertEqual(result["weights_used"], weights.model_dump())
+        self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
+        self.assertIn("presence-only", result["category_scores"]["projects"]["explanation"])
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 100.0)
+        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "SCORED")
+        self.assertIn("presence-only", result["category_scores"]["certifications"]["explanation"])
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertEqual(result["overall_score"], 100.0)
+
+    def test_presence_scoring_gives_zero_when_extraction_finds_no_project_or_certification(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Figma")],
+            minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
+        )
+        weights = ATSWeights(
+            skills=40,
+            experience=0,
+            education=20,
+            projects=10,
+            certifications=10,
+            location=20,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Figma", evidence=[quote("Designed with Figma")])],
+            education=EducationEvidence(qualification="Bachelor", evidence=[quote("Bachelor degree")]),
+            projects=[],
+            certifications=[],
+            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+        )
+        result = calculate_ats_score(criteria, evidence, weights)
+        self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "SCORED")
+        self.assertEqual(result["overall_score"], 80.0)
+
+    def test_presence_scoring_waits_when_project_or_certification_extraction_is_pending(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Figma")])
+        weights = ATSWeights(
+            skills=80,
+            experience=0,
+            education=0,
+            projects=10,
+            certifications=10,
+            location=0,
+        )
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(
+                skills=[SkillEvidence(name="Figma", evidence=[quote("Designed with Figma")])],
+                projects=None,
+                certifications=None,
+            ),
+            weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=85),
+        )
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "PENDING_EVIDENCE")
+
     def test_projects_certifications_and_location_are_evidence_based(self):
         criteria = ATSJobCriteria(
             project_keywords=["RAG"],
@@ -299,11 +391,15 @@ class DeterministicATSScoringTests(unittest.TestCase):
 
     def test_remote_location_is_not_applicable_and_denominator_is_normalized(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], remote_allowed=True)
+        weights = ATSWeights(
+            skills=95, experience=0, education=0, projects=0,
+            certifications=0, location=5,
+        )
         evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
-        result = calculate_ats_score(criteria, evidence)
+        result = calculate_ats_score(criteria, evidence, weights)
         self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
         self.assertEqual(result["category_scores"]["location"]["weight"], 5)
-        self.assertEqual(result["applicable_weight_pct"], 35)
+        self.assertEqual(result["applicable_weight_pct"], 95)
         self.assertEqual(result["coverage_weight_pct"], 100)
         self.assertEqual(result["overall_score"], 100)
 
@@ -491,12 +587,36 @@ class DeterministicATSScoringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not present"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
 
-    def test_every_positive_weight_must_have_an_active_requirement(self):
+    def test_positive_project_and_certification_weights_support_presence_mode(self):
+        criteria = ATSJobCriteria(
+            jd_role="ui_ux_designer_intern",
+            required_skills=[SkillRequirement(name="Figma")],
+            minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
+        )
+        custom_weights = ATSWeights(
+            skills=40,
+            experience=0,
+            education=20,
+            projects=10,
+            certifications=10,
+            location=20,
+        )
+        validated = validate_weighted_criteria_defined(criteria, custom_weights)
+        self.assertEqual(validated.required_skills[0].name, "Figma")
+        validate_criteria_against_jd(
+            criteria,
+            "UI/UX Designer Intern. Required skill: Figma. Minimum qualification: Bachelor. "
+            "Allowed work locations: Hyderabad.",
+            custom_weights,
+        )
+
+    def test_other_positive_weights_still_require_explicit_criteria(self):
         criteria = ATSJobCriteria(
             jd_role="java_developer",
             required_skills=[SkillRequirement(name="Python")],
         )
-        with self.assertRaisesRegex(ValueError, "Projects has 20% weight"):
+        with self.assertRaisesRegex(ValueError, "Experience has 25% weight"):
             validate_weighted_criteria_defined(criteria, ATSWeights())
 
         skills_only = ATSWeights(

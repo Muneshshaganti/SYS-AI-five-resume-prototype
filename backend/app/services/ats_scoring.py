@@ -245,11 +245,14 @@ def validate_weighted_criteria_defined(
     criteria: ATSJobCriteria | dict[str, Any],
     weights: ATSWeights | dict[str, Any],
 ) -> ATSJobCriteria:
-    """Require a real requirement for every category with positive weight.
+    """Validate categories that need explicit targets before weighted scoring.
 
-    The six saved percentages must all be usable by the deterministic scorer.
-    Requirements can remain stored for zero-weight categories, but cannot be
-    silently ignored while their positive weight is normalized away.
+    Projects and Certifications support a deliberate presence-only mode when
+    HR assigns a positive weight but leaves their target keywords/titles blank.
+    In that mode the scorer awards 100 for at least one evidence-backed item,
+    0 when extraction completed but found none, and PENDING when extraction is
+    not available. Skills, Experience, Education, and Location still require
+    explicit job criteria for positive weights.
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
@@ -268,8 +271,6 @@ def validate_weighted_criteria_defined(
             bool(criteria.minimum_education_level or criteria.relevant_education_fields),
             "a minimum qualification or relevant education field",
         ),
-        ("projects", bool(criteria.project_keywords), "at least one project keyword"),
-        ("certifications", bool(criteria.required_certifications), "at least one required certification"),
         (
             "location",
             not criteria.remote_allowed and bool(criteria.allowed_locations or criteria.location),
@@ -286,7 +287,7 @@ def validate_weighted_criteria_defined(
         raise ValueError(
             "Every positive ATS weight must have an active requirement. "
             + " ".join(missing)
-            + " Add the requirement to this job and its approved JD, or set that category's weight to 0 and redistribute the percentage."
+            + " Add the requirement to this job and its approved JD, or set that category's weight to 0."
         )
     return criteria
 
@@ -734,7 +735,37 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
 def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
     requirements = criteria.project_keywords
     if not requirements:
-        return _empty_category(weight, "NOT_APPLICABLE", "No project requirements are configured."), [], []
+        if weight <= 0:
+            return _empty_category(weight, "NOT_APPLICABLE", "No project requirements are configured."), [], []
+        if evidence.projects is None:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Project extraction has not supplied evidence for presence-based scoring.",
+            ), [], []
+        usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
+        citations = [
+            quote.model_dump()
+            for project in usable
+            for quote in project.evidence
+        ]
+        score = 100.0 if usable else 0.0
+        explanation = (
+            f"{len(usable)} evidence-backed project(s) found. No project keywords were configured, "
+            "so this HR-weighted category uses presence-only scoring, not project relevance matching."
+            if usable
+            else "No evidence-backed projects were found. No project keywords were configured, "
+            "so the presence-only score is 0."
+        )
+        return {
+            "score": score,
+            "weight": weight,
+            "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": explanation,
+            "evidence": citations,
+        }, [], []
+
     if evidence.projects is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction has not supplied evidence."), [], list(requirements)
     usable = [p for p in evidence.projects if _has_evidence(p.evidence)]
@@ -759,7 +790,37 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
 def _score_certifications(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
     requirements = criteria.required_certifications
     if not requirements:
-        return _empty_category(weight, "NOT_APPLICABLE", "No certification requirements are configured."), [], []
+        if weight <= 0:
+            return _empty_category(weight, "NOT_APPLICABLE", "No certification requirements are configured."), [], []
+        if evidence.certifications is None:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Certification extraction has not supplied evidence for presence-based scoring.",
+            ), [], []
+        usable = [item for item in evidence.certifications if _has_evidence(item.evidence)]
+        citations = [
+            quote.model_dump()
+            for item in usable
+            for quote in item.evidence
+        ]
+        score = 100.0 if usable else 0.0
+        explanation = (
+            f"{len(usable)} evidence-backed certification(s) found. No certification titles were configured, "
+            "so this HR-weighted category uses presence-only scoring, not title matching."
+            if usable
+            else "No evidence-backed certifications were found. No certification titles were configured, "
+            "so the presence-only score is 0."
+        )
+        return {
+            "score": score,
+            "weight": weight,
+            "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": explanation,
+            "evidence": citations,
+        }, [], []
+
     if evidence.certifications is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Certification extraction has not supplied evidence."), [], list(requirements)
 

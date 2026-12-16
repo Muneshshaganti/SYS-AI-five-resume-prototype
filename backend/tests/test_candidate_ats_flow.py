@@ -359,7 +359,61 @@ class CandidateATSFlowTests(unittest.TestCase):
                 headers=self.login(),
             )
         self.assertEqual(response.status_code, 422, response.text)
-        self.assertIn("Projects has 20% weight", response.json()["detail"])
+        self.assertIn("Education has 10% weight", response.json()["detail"])
+        self.assertIn("Location has 5% weight", response.json()["detail"])
+        self.assertNotIn("Projects has 20% weight", response.json()["detail"])
+        self.assertNotIn("Certifications has 5% weight", response.json()["detail"])
+
+    def test_custom_weights_save_with_presence_scoring_for_blank_projects_and_certifications(self):
+        job_id = self.add_job(ats_config=None)
+        weights = {
+            "skills": 40,
+            "experience": 0,
+            "education": 20,
+            "projects": 10,
+            "certifications": 10,
+            "location": 20,
+        }
+        approved_jd = (
+            "Java Developer Intern. Required skill: Python. "
+            "Minimum qualification: Bachelor. Allowed work locations: Hyderabad."
+        )
+        payload = {
+            "recruitment_profile": "custom",
+            "weights": weights,
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": None,
+                "minimum_relevant_experience_months": None,
+                "minimum_education_level": "Bachelor",
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad"],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE,
+            "version_number": "2",
+            "content": approved_jd,
+            "content_sha256": calculate_content_hash(approved_jd),
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()
+        self.assertEqual(saved["recruitment_profile"], "custom")
+        self.assertEqual(saved["weights"], weights)
+        self.assertEqual(saved["criteria"]["project_keywords"], [])
+        self.assertEqual(saved["criteria"]["required_certifications"], [])
+        self.assertEqual(saved["approval_status"], "HR_APPROVED")
 
     def test_ats_configuration_saves_when_zero_weight_categories_are_retained(self):
         job_id = self.add_job(ats_config=None)
