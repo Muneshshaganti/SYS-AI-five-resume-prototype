@@ -183,7 +183,6 @@ class ATSConfigUpdate(StrictSchema):
             criteria.project_keywords,
             criteria.required_certifications,
             (criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
-
         ))
         if not has_criteria:
             raise ValueError("Configure at least one applicable ATS criterion before approval.")
