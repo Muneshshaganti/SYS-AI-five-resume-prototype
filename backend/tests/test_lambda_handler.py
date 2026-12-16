@@ -65,7 +65,7 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("Never infer", prompt)
         self.assertIn("semantic relevance", prompt.lower())
         self.assertIn("match_level", prompt)
-        self.assertIn("a project title or the mere existence of a project is never a match", prompt)
+        self.assertIn("A project title or the mere existence of a project is never a match", prompt)
         evidence_schema = schema["properties"]["candidate_evidence"]
         self.assertIn("relevance_assessments", evidence_schema["required"])
         assessment_schema = evidence_schema["properties"]["relevance_assessments"]["items"]
@@ -157,6 +157,7 @@ class TestLambdaHandler(unittest.TestCase):
             "candidate_evidence": {
                 "skills": [{"name": "Python", "evidence": [{"source": "Resume", "text": "Built Python APIs for the customer platform", "page": None, "section": None}]}],
                 "experience": None, "education": None, "projects": [], "certifications": [], "location": None,
+                "relevance_assessments": [],
             },
         }
 
@@ -310,6 +311,41 @@ class TestLambdaHandler(unittest.TestCase):
                         "page": None, "section": "Contact",
                     }],
                 },
+                "relevance_assessments": [
+                    {
+                        "category": "skills",
+                        "requirement": "Python",
+                        "match_level": "MATCH",
+                        "subject": None,
+                        "reason": "The resume describes Python API implementation.",
+                        "evidence": [{
+                            "source": "Resume", "text": "Built Python APIs for the customer platform.",
+                            "page": None, "section": "Skills",
+                        }],
+                    },
+                    {
+                        "category": "projects",
+                        "requirement": "RAG",
+                        "match_level": "MATCH",
+                        "subject": "RAG Recruitment Portal",
+                        "reason": "The project explicitly describes a RAG recruitment portal.",
+                        "evidence": [{
+                            "source": "Resume", "text": "Built a RAG Recruitment Portal.",
+                            "page": None, "section": "Projects",
+                        }],
+                    },
+                    {
+                        "category": "experience",
+                        "requirement": "role_relevance",
+                        "match_level": "MATCH",
+                        "subject": "Python Developer",
+                        "reason": "The cited developer role is relevant to the software engineering JD.",
+                        "evidence": [{
+                            "source": "Resume", "text": "Python Developer at Acme Systems, 2021 to 2024.",
+                            "page": None, "section": "Experience",
+                        }],
+                    },
+                ],
             },
         }
         model = SimpleNamespace(text=json.dumps(extraction), usage_metadata=None)
@@ -366,6 +402,7 @@ class TestLambdaHandler(unittest.TestCase):
         evidence = {
             "skills": [], "experience": None, "education": None,
             "projects": [], "certifications": [], "location": None,
+            "relevance_assessments": [],
         }
         output = {
             "result_identity": "a" * 64, "application_id": 1, "candidate_id": 2, "job_id": 3,
