@@ -76,7 +76,7 @@ def parse_evidence_response(
     candidate_data.setdefault("project_assessments", [])
     evidence = CandidateEvidence.model_validate(candidate_data)
 
-    source = re.sub(r"\\s+", " ", resume_text).strip().casefold()
+    source = re.sub(r"\s+", " ", resume_text).strip().casefold()
     invalid_categories: list[str] = []
     for category in ("skills", "experience", "education", "projects", "certifications", "location"):
         value = getattr(evidence, category)
@@ -89,20 +89,20 @@ def parse_evidence_response(
             for nested_name in ("positions", "records"):
                 for nested_item in getattr(item, nested_name, []) or []:
                     quotes.extend(nested_item.evidence)
-        if any(re.sub(r"\\s+", " ", quote.text).strip().casefold() not in source for quote in quotes):
+        if any(re.sub(r"\s+", " ", quote.text).strip().casefold() not in source for quote in quotes):
             invalid_categories.append(category)
 
     # Project-match citations must both occur in the resume and belong to an
     # extracted project excerpt. A citation from a different resume section
     # cannot substantiate a project requirement.
     project_quotes = [
-        re.sub(r"\\s+", " ", quote.text).strip().casefold()
+        re.sub(r"\s+", " ", quote.text).strip().casefold()
         for project in (evidence.projects or [])
         for quote in project.evidence
     ]
     for assessment in evidence.project_assessments:
         for quote in assessment.evidence:
-            normalized_quote = re.sub(r"\\s+", " ", quote.text).strip().casefold()
+            normalized_quote = re.sub(r"\s+", " ", quote.text).strip().casefold()
             if not normalized_quote or normalized_quote not in source or not any(
                 normalized_quote in project_quote or project_quote in normalized_quote
                 for project_quote in project_quotes
