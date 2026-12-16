@@ -990,6 +990,15 @@ export default function ATSConfig() {
               ? 'Custom weights are retained for this job. Any manual slider change switches the profile to Custom.'
               : PROFILE_PRESETS[recruitmentProfile].description}
           </div>
+          {selectedJob
+            && /\b(intern|internship)\b/i.test([selectedJob.title, selectedJob.employment_type || ''].join(' '))
+            && weights.experience === 0 && (
+              <div role="status" className="text-xs mt-8" style={{ color: '#92400e' }}>
+                Experience scoring is disabled at 0%. Internships, trainee roles and apprenticeships will still be extracted,
+                but they will not contribute to this job's ATS score. To score relevant practical experience, configure an
+                approved experience target and assign it a positive weight.
+              </div>
+            )}
         </div>
         {selectedJob && (
           <div className="ats-job-summary" aria-label="Selected job details">
