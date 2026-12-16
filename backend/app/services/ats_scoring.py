@@ -272,7 +272,12 @@ def validate_weighted_criteria_defined(
         (
             "projects",
             bool(criteria.project_keywords or criteria.required_skills),
-            "project keywords or at least one required job skill for project-relevance matching",
+            "project requirements or at least one required job skill for project-relevance matching",
+        ),
+        (
+            "certifications",
+            bool(criteria.required_certifications),
+            "at least one required certification title",
         ),
         (
             "location",
