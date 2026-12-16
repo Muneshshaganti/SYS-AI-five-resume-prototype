@@ -524,11 +524,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         weights = ATSWeights(
-            skills=40,
+            skills=50,
             experience=0,
             education=20,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=20,
         )
         evidence = CandidateEvidence(
@@ -548,11 +548,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
     def test_project_extraction_pending_withholds_score_and_unconfigured_certifications_are_excluded(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Figma")])
         weights = ATSWeights(
-            skills=80,
+            skills=90,
             experience=0,
             education=0,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=0,
         )
         result = calculate_ats_score(
@@ -563,13 +563,13 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 certifications=None,
             ),
             weights,
-            thresholds=ATSThresholds(minimum_evidence_coverage=90),
+            thresholds=ATSThresholds(minimum_evidence_coverage=95),
         )
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "PENDING_EVIDENCE")
-        self.assertAlmostEqual(result["coverage_weight_pct"], 88.89, places=2)
+        self.assertAlmostEqual(result["coverage_weight_pct"], 90.0, places=2)
     def test_projects_certifications_and_location_are_evidence_based(self):
         criteria = ATSJobCriteria(
             project_keywords=["RAG"],
@@ -903,6 +903,22 @@ class DeterministicATSScoringTests(unittest.TestCase):
             "Allowed work locations: Hyderabad.",
             custom_weights,
         )
+
+    def test_approved_jd_validation_rejects_legacy_positive_certification_weight(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer",
+            required_skills=[SkillRequirement(name="Python")],
+        )
+        weights = ATSWeights(
+            skills=85, experience=0, education=0, projects=0,
+            certifications=15, location=0,
+        )
+        with self.assertRaisesRegex(ValueError, "Certifications has 15% weight"):
+            validate_criteria_against_jd(
+                criteria,
+                "Java Developer role requiring Python.",
+                weights,
+            )
 
     def test_positive_certification_weight_requires_job_certification_criteria(self):
         criteria = ATSJobCriteria(
