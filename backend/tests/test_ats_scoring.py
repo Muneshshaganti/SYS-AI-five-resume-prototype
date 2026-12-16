@@ -786,7 +786,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not present"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java experience")
 
-    def test_positive_project_and_certification_weights_support_presence_mode(self):
+    def test_project_weight_can_use_required_skills_as_relevance_fallback(self):
         criteria = ATSJobCriteria(
             jd_role="ui_ux_designer_intern",
             required_skills=[SkillRequirement(name="Figma")],
