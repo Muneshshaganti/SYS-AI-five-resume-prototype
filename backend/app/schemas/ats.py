@@ -115,6 +115,14 @@ class CandidateWorkPreferences(StrictSchema):
     preferred_locations: list[str] = Field(default_factory=list, max_length=20)
 
 
+class ProjectRequirementAssessment(StrictSchema):
+    """Gemini's evidence-grounded semantic assessment of one HR project criterion."""
+    requirement: str = Field(min_length=1, max_length=160)
+    status: Literal["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]
+    rationale: str = Field(min_length=1, max_length=1000)
+    evidence: list[EvidenceQuote] = Field(default_factory=list, max_length=8)
+
+
 class CandidateEvidence(StrictSchema):
     # None means extraction has not supplied the category. [] means extraction
     # completed but found no relevant evidence in the resume.
@@ -122,6 +130,8 @@ class CandidateEvidence(StrictSchema):
     experience: ExperienceEvidence | None = None
     education: EducationEvidence | None = None
     projects: list[ProjectEvidence] | None = None
+    # Requirement-level semantic assessments; numeric scores remain Python-owned.
+    project_assessments: list[ProjectRequirementAssessment] = Field(default_factory=list)
     certifications: list[CertificationEvidence] | None = None
     location: LocationEvidence | None = None
 
