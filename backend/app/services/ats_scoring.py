@@ -40,6 +40,7 @@ def configuration_fingerprint(config: dict[str, Any]) -> str:
 
 
 def is_hr_approved_config(config: dict[str, Any] | None) -> bool:
+    """Accept only fingerprint-valid HR approvals with complete weighted criteria."""
     if not isinstance(config, dict):
         return False
     if (
@@ -50,7 +51,12 @@ def is_hr_approved_config(config: dict[str, Any] | None) -> bool:
     ):
         return False
     try:
-        return configuration_fingerprint(config) == config["fingerprint"]
+        if configuration_fingerprint(config) != config["fingerprint"]:
+            return False
+        criteria = ATSJobCriteria.model_validate(config.get("criteria") or {})
+        weights = ATSWeights.model_validate(config.get("weights") or {})
+        validate_weighted_criteria_defined(criteria, weights)
+        return True
     except (KeyError, TypeError, ValueError):
         return False
 
