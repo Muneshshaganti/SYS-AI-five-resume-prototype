@@ -81,6 +81,7 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
             ATSResult.resume_fingerprint == application.resume_sha256,
             ATSResult.config_version == int(config["version"]),
             ATSResult.config_fingerprint == config["fingerprint"],
+            ATSResult.scoring_version == SCORING_VERSION,
         )
         .order_by(ATSResult.id.desc())
         .first()

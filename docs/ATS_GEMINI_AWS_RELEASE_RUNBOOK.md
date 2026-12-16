@@ -4,7 +4,7 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.4.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.5.0`.
 
 - Gemini extracts evidence only. It does not return candidate scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
@@ -20,7 +20,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.4.0`.
+- `SCORING_VERSION` is `2.5.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -197,9 +197,15 @@ After those checks, merge the pull request and update the Mac checkout from `ori
 Keep the previous ZIP object and record the previous Lambda `CodeSha256`, `RevisionId`, and alias target before deployment. For an unqualified function, restore the previous artifact with `update-function-code` using its S3 object. For an alias-based deployment, point the alias back to its previous published version. Do not delete the previous artifact until the release has passed operational verification.
 
 
+### Reprocessing applications after a scorer upgrade
+
+Deploy the FastAPI service and Lambda package with the same `SCORING_VERSION` before replaying old applications. For production, set `RESUME_QUEUE_URL` and `S3_BUCKET_NAME`, run `python scripts/requeue_stale_ats_applications.py` to inspect stale application IDs, then run it again with `--apply` to enqueue normal S3-shaped SQS events. The Lambda's existing idempotency identity includes scorer version, resume SHA-256, approved JD version/hash and ATS configuration fingerprint, so the new scorer creates a new result without overwriting the prior history. The API context endpoint must treat a result from an older scorer as stale and mark the application as processing while the replay runs.
+
+For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` for new pending submissions, and use `python scripts/process_pending_application.py --all-stale` followed by `--all-stale --apply` to reprocess older local results. Do not run the local polling worker against a production database or alongside the AWS production pipeline.
+
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.4.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.5.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.
