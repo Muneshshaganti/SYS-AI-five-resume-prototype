@@ -245,5 +245,62 @@ class JobPublishingTests(unittest.TestCase):
         self.assertEqual(second.status_code, 409)
 
 
+    def test_hr_admin_can_delete_unused_draft_job(self):
+        job_id = self.add_job()
+        response = self.client.delete(
+            f"/api/v1/jobs/{job_id}",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["job_id"], job_id)
+        with TestSessionLocal() as db:
+            self.assertIsNone(db.query(Job).filter(Job.id == job_id).first())
+
+    def test_delete_rejects_draft_job_with_applications_and_preserves_history(self):
+        job_id = self.add_job()
+        with TestSessionLocal() as db:
+            candidate = Candidate(
+                full_name="Draft Applicant",
+                email="draft-applicant@example.com",
+            )
+            db.add(candidate)
+            db.flush()
+            application = Application(candidate_id=candidate.id, job_id=job_id)
+            db.add(application)
+            db.commit()
+            application_id = application.id
+
+        response = self.client.delete(
+            f"/api/v1/jobs/{job_id}",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("applications", response.json()["detail"].lower())
+        with TestSessionLocal() as db:
+            self.assertIsNotNone(db.query(Job).filter(Job.id == job_id).first())
+            self.assertIsNotNone(db.query(Application).filter(Application.id == application_id).first())
+
+    def test_delete_rejects_non_draft_job(self):
+        job_id = self.add_job()
+        self.set_job_status(job_id, "open")
+        response = self.client.delete(
+            f"/api/v1/jobs/{job_id}",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Job).filter(Job.id == job_id).one().status, "open")
+
+    def test_recruiter_cannot_delete_draft_job(self):
+        job_id = self.add_job()
+        response = self.client.delete(
+            f"/api/v1/jobs/{job_id}",
+            headers=self.login("recruiter@example.com"),
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        with TestSessionLocal() as db:
+            self.assertIsNotNone(db.query(Job).filter(Job.id == job_id).first())
+
+
 if __name__ == "__main__":
     unittest.main()

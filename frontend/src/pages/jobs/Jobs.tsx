@@ -43,6 +43,7 @@ export default function Jobs() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [publishingJobId, setPublishingJobId] = useState<string | null>(null);
   const [availabilityJobId, setAvailabilityJobId] = useState<string | null>(null);
+  const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
 
   const loadJobs = useCallback(async () => {
     setLoading(true);
@@ -107,6 +108,35 @@ export default function Jobs() {
       toast.error(apiErrorMessage(requestError));
     } finally {
       setAvailabilityJobId(null);
+    }
+  };
+
+  const deleteDraftJob = async (jobId: string) => {
+    const job = jobs.find((item) => String(item.id) === jobId);
+    if (!job) return;
+    if ((job.status || '').toUpperCase() !== 'DRAFT') {
+      toast.error('Only draft jobs can be deleted.');
+      return;
+    }
+    if (Number(job.applications_count ?? 0) > 0) {
+      toast.error('This draft has applications and cannot be deleted.');
+      return;
+    }
+    if (!window.confirm(
+      'Delete the draft "' + (job.title || 'Untitled role') + '"? This cannot be undone. Only this unused draft will be removed.',
+    )) return;
+
+    setDeletingJobId(jobId);
+    try {
+      await api.delete('/jobs/' + encodeURIComponent(jobId));
+      setJobs((current) => current.filter((item) => String(item.id) !== jobId));
+      toast.success('Draft job deleted successfully.');
+      await loadJobs();
+    } catch (requestError) {
+      console.error('Failed to delete draft job', requestError);
+      toast.error(apiErrorMessage(requestError));
+    } finally {
+      setDeletingJobId(null);
     }
   };
 
@@ -263,6 +293,20 @@ export default function Jobs() {
                               title={job.ats_config_approved ? 'Publish this HR-approved job' : 'Save and approve ATS configuration first'}
                             >
                               {publishingJobId === jobId ? 'Publishing…' : 'Publish Job'}
+                            </button>
+                          )}
+                          {status === 'DRAFT' && (
+                            <button
+                              className="btn btn-ghost btn-sm"
+                              type="button"
+                              onClick={() => void deleteDraftJob(jobId)}
+                              disabled={deletingJobId === jobId || Number(job.applications_count ?? 0) > 0}
+                              title={Number(job.applications_count ?? 0) > 0
+                                ? 'Drafts with applications cannot be deleted'
+                                : 'Delete this unused draft job'}
+                              style={{ color: '#B42318' }}
+                            >
+                              {deletingJobId === jobId ? 'Deleting…' : 'Delete'}
                             </button>
                           )}
                           {isOpen && (
