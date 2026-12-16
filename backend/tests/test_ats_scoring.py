@@ -1050,6 +1050,39 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertIsNone(result["category_scores"]["projects"]["score"])
 
+    def test_live_semantic_mode_does_not_score_unlinked_total_experience_years(self):
+        criteria = ATSJobCriteria(
+            minimum_experience_years=2,
+            required_skills=[SkillRequirement(name="Python")],
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Python", evidence=[quote("Python Developer")])],
+            experience=ExperienceEvidence(
+                years=3,
+                evidence=[quote("3 years of software development experience")],
+                positions=[],
+            ),
+            semantic_assessments_required=True,
+            relevance_assessments=[
+                RequirementAssessment(
+                    category="skills",
+                    requirement="Python",
+                    match_level="MATCH",
+                    reason="The resume explicitly identifies Python development.",
+                    evidence=[quote("Python Developer")],
+                )
+            ],
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights=ATSWeights(skills=50, experience=50, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(result["category_scores"]["experience"]["score"])
+        self.assertIsNone(result["overall_score"])
+
     def test_live_semantic_mode_never_falls_back_to_literal_skill_matching(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")])
         evidence = CandidateEvidence(
