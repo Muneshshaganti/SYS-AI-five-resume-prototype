@@ -686,6 +686,20 @@ class CandidateATSFlowTests(unittest.TestCase):
             "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 90, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The resume directly demonstrates Python API work.",
+                    "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+                }],
+                "projects": [{
+                    "requirement": "RAG",
+                    "status": "MATCH",
+                    "rationale": "The project description identifies a retrieval-augmented recruitment portal.",
+                    "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
+                }],
+            },
             "explanation": "Deterministic score. Human review is required.",
             "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
             "recommendation": "Strong match; HR review required",
@@ -718,6 +732,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
+            self.assertEqual(saved.evidence["job_fit_assessment"]["skills"][0]["status"], "MATCH")
             self.assertEqual(len(events), 2)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
@@ -726,6 +741,8 @@ class CandidateATSFlowTests(unittest.TestCase):
         saved_profile = candidate_payload["applications"][0]["ats_score"]["candidate_evidence"]
         self.assertEqual(saved_profile["location"]["location"], "Hyderabad")
         self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
+        saved_fit = candidate_payload["applications"][0]["ats_score"]["job_fit_assessment"]
+        self.assertEqual(saved_fit["projects"][0]["status"], "MATCH")
 
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()
