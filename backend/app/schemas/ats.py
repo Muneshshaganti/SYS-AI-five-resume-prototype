@@ -192,20 +192,49 @@ class ATSConfigUpdate(StrictSchema):
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
 
         weighted_criteria = (
-            (bool(criteria.required_skills), self.weights.skills),
+            ("Technical skills", bool(criteria.required_skills), self.weights.skills, "at least one required skill"),
             (
+                "Experience",
                 criteria.minimum_experience_years is not None
                 or criteria.minimum_relevant_experience_months is not None,
                 self.weights.experience,
+                "a minimum professional-experience target in years or practical-experience target in months",
             ),
-            (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education),
-            (bool(criteria.project_keywords or criteria.required_skills), self.weights.projects),
-            (bool(criteria.required_certifications), self.weights.certifications),
-            (bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed, self.weights.location),
+            (
+                "Education",
+                bool(criteria.minimum_education_level or criteria.relevant_education_fields),
+                self.weights.education,
+                "a minimum qualification or relevant education field",
+            ),
+            (
+                "Projects",
+                bool(criteria.project_keywords or criteria.required_skills),
+                self.weights.projects,
+                "project requirements or required skills for project relevance",
+            ),
+            (
+                "Certifications",
+                bool(criteria.required_certifications),
+                self.weights.certifications,
+                "at least one required certification title",
+            ),
+            (
+                "Location",
+                bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
+                self.weights.location,
+                "at least one allowed work location (remote roles should use 0% location weight)",
+            ),
         )
-        if not any(configured and weight > 0 for configured, weight in weighted_criteria):
+        missing_weighted_criteria = [
+            f"{label} has {weight:g}% weight but is missing {requirement}."
+            for label, configured, weight, requirement in weighted_criteria
+            if weight > 0 and not configured
+        ]
+        if missing_weighted_criteria:
             raise ValueError(
-                "Assign a positive scoring weight to at least one configured ATS criterion before approval."
+                "Every category with a positive ATS weight must have explicit HR assessment criteria. "
+                + " ".join(missing_weighted_criteria)
+                + " Add the criteria to the job before approval, or set that category's weight to 0."
             )
         return self
 
