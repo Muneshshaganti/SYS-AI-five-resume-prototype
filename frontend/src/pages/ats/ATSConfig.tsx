@@ -281,32 +281,6 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
   };
 };
 
-const redistributeWeightsForCriteria = (
-  source: Record<WeightKey, number>,
-  activeKeys: WeightKey[],
-): Record<WeightKey, number> => {
-  if (!activeKeys.length) return source;
-  const next = Object.fromEntries(
-    (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0]),
-  ) as Record<WeightKey, number>;
-  const sourceTotal = activeKeys.reduce((sum, key) => sum + Number(source[key] || 0), 0);
-  const basisTotal = sourceTotal > 0 ? sourceTotal : activeKeys.length;
-  const allocations = activeKeys.map((key, index) => {
-    const basis = sourceTotal > 0 ? Number(source[key] || 0) : 1;
-    const exact = basis / basisTotal * 100;
-    const whole = Math.floor(exact);
-    next[key] = whole;
-    return { key, remainder: exact - whole, index };
-  });
-  const remaining = 100 - Object.values(next).reduce((sum, value) => sum + value, 0);
-  allocations.sort((left, right) => right.remainder - left.remainder || left.index - right.index);
-  for (let index = 0; index < remaining; index += 1) {
-    next[allocations[index % allocations.length].key] += 1;
-  }
-  return next;
-};
-
-
 const makeJdDraftContent = (job: JobOption, values: {
   requiredSkills: string;
   minimumExperience: string;
@@ -533,14 +507,6 @@ export default function ATSConfig() {
     setRequiredCertifications(extracted.requiredCertifications);
     setAllowedLocations(extracted.allowedLocations);
     setRemoteAllowed(extracted.remoteAllowed);
-
-    const activeKeys: WeightKey[] = [];
-    if (parseSkills(extracted.requiredSkills).length) activeKeys.push('skills');
-    if (extracted.minimumExperience || extracted.minimumPracticalExperienceMonths) activeKeys.push('experience');
-    if (extracted.minimumEducation || extracted.educationFields) activeKeys.push('education');
-    if (extracted.projectKeywords || parseSkills(extracted.requiredSkills).length) activeKeys.push('projects');
-    if (extracted.requiredCertifications) activeKeys.push('certifications');
-    if (extracted.allowedLocations && !extracted.remoteAllowed) activeKeys.push('location');
 
     // Preserve the percentages chosen by HR. Missing criteria are shown as
     // blockers; the UI must never silently move weight between categories.
