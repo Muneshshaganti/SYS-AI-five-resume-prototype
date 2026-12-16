@@ -275,9 +275,32 @@ tr:hover td { background: #FAFAF8; }
 @keyframes slideLeft { from { transform: translateX(100%); } to { transform: translateX(0); } }
 
 /* Candidate Shell */
-.cand-shell { min-height: calc(100vh - 84px); background: linear-gradient(160deg, #F6F5F2 0%, #EDECEA 100%); display: flex; flex-direction: column; align-items: center; padding: 40px 20px; }
-.cand-card { width: 100%; max-width: 640px; background: #fff; border-radius: 16px; box-shadow: 0 8px 30px rgba(20,23,31,0.09); border: 1px solid var(--hairline); padding: 36px; }
+.cand-shell {
+  min-height: 100vh;
+  background: linear-gradient(160deg, #F6F5F2 0%, #EDECEA 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(24px, 4vw, 48px) 20px;
+}
+.cand-card {
+  width: 100%;
+  max-width: 880px;
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 8px 30px rgba(20,23,31,0.09);
+  border: 1px solid var(--hairline);
+  padding: clamp(24px, 3vw, 40px);
+}
 .cand-logo { display: flex; align-items: center; gap: 9px; justify-content: center; margin-bottom: 24px; }
+
+@media (max-width: 640px) {
+  .cand-shell { padding: 20px 12px; }
+  .cand-card { padding: 22px 16px; border-radius: 12px; }
+  .cand-card .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .cand-card .stepper { flex-wrap: wrap; row-gap: 8px; }
+}
 
 
 /* --------------------------------------------------------------------------
