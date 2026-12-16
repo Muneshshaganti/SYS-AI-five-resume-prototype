@@ -324,7 +324,7 @@ export default function CandidateDetail() {
   const additionalResumeSkills = resumeSkillNames.filter((skill) => !(result?.matched_skills || []).includes(skill));
   const experienceScoreQuotes = new Set((breakdown.experience?.evidence || []).map((item) => item.text));
   const countedExperiencePositions = (evidence?.experience?.positions || []).filter((position) =>
-    position.evidence.some((item) => experienceScoreQuotes.has(item.text)),
+    Boolean(position.evidence?.some((item) => experienceScoreQuotes.has(item.text))),
   );
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
