@@ -293,8 +293,12 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 evidence=[excerpt],
             )],
         ))
+        weights = ATSWeights(
+            skills=0, experience=0, education=100, projects=0,
+            certifications=0, location=0,
+        )
 
-        result = calculate_ats_score(criteria, evidence)
+        result = calculate_ats_score(criteria, evidence, weights)
         category = result["category_scores"]["education"]
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
