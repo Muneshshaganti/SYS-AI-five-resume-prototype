@@ -855,6 +855,45 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertIsNone(result["overall_score"])
 
+    def test_invalid_gemini_assessment_excerpt_is_removed_from_hr_result(self):
+        resume = "Built a Python API for an internal reporting service."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built a Python API for an internal reporting service.",
+                        "page": None,
+                        "section": "Projects",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The candidate used Python.",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Led five years of production Python architecture.",
+                        "page": None,
+                        "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], ["skills"])
+        self.assertIsNone(parsed["candidate_evidence"].skills)
+        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+
     def test_nested_experience_and_education_quotes_are_verified(self):
         resume = "Python Developer at Acme, 2021 to 2024. B.Tech in Computer Science at Example University, 2022."
         payload = {
