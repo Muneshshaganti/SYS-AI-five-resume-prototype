@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences
+from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote
 
 
 SCORING_VERSION = "2.5.0"
