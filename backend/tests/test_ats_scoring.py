@@ -734,7 +734,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 },
                 "projects": [],
                 "certifications": [],
-                "location": None,
+                "location": None, "relevance_assessments": [],
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
@@ -749,7 +749,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         response = {
             "candidate_evidence": {
                 "skills": [{"name": "Python", "evidence": [{"source": "Resume", "text": "Invented Python quote"}]}],
-                "experience": None, "education": None, "projects": [], "certifications": [], "location": None,
+                "experience": None, "education": None, "projects": [], "certifications": [], "location": None, "relevance_assessments": [],
             },
         }
         extracted = parse_evidence_response(json.dumps(response), "The resume mentions Java only.")
@@ -768,7 +768,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
 
     def test_numeric_model_scores_and_unexpected_fields_are_rejected(self):
         response = {
-            "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
+            "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None, "relevance_assessments": []},
             "overall_score": 99,
         }
         with self.assertRaisesRegex(ValueError, "may return"):
@@ -776,7 +776,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
 
     def test_free_form_model_reasoning_is_rejected(self):
         response = {
-            "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
+            "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None, "relevance_assessments": []},
             "evidence_based_reasoning": "The candidate looks promising.",
         }
         with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
