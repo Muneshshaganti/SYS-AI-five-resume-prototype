@@ -190,9 +190,9 @@ def process_application(application_id: int) -> int:
         )
         if existing:
             application.processing_status = (
-                "COMPLETED" if existing.overall_score is not None
-                else "PENDING_EVIDENCE" if existing.screening_status == "PENDING_EVIDENCE"
-                else "MANUAL_REVIEW"
+                "MANUAL_REVIEW" if existing.screening_status == "MANUAL_REVIEW"
+                else "COMPLETED" if existing.overall_score is not None
+                else "PENDING_EVIDENCE"
             )
             db.commit()
             print(f"Application {application_id} already has this ATS result (result ID {existing.id}).")
@@ -303,8 +303,8 @@ def process_application(application_id: int) -> int:
         )
         db.add(result)
         application.processing_status = (
-            "COMPLETED" if scored["overall_score"] is not None
-            else "MANUAL_REVIEW" if scored["screening_status"] == "MANUAL_REVIEW"
+            "MANUAL_REVIEW" if scored["screening_status"] == "MANUAL_REVIEW"
+            else "COMPLETED" if scored["overall_score"] is not None
             else "PENDING_EVIDENCE"
         )
         db.add(
