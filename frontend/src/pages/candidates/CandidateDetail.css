@@ -317,3 +317,5 @@
   .cp-gemini-assessments { grid-template-columns: 1fr; }
   .cp-gemini-assessments__note { grid-column: auto; }
 }
+
+.cp-fit-summary__full-hint { grid-column: 1 / -1; margin-top: 0; }
