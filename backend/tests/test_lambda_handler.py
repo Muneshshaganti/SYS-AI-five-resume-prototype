@@ -63,6 +63,16 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("internship", experience_type["enum"])
         self.assertIn("experience_type", position_schema["required"])
         self.assertIn("Never infer", prompt)
+        self.assertIn("semantic relevance", prompt.lower())
+        self.assertIn("match_level", prompt)
+        self.assertIn("a project title or the mere existence of a project is never a match", prompt)
+        evidence_schema = schema["properties"]["candidate_evidence"]
+        self.assertIn("relevance_assessments", evidence_schema["required"])
+        assessment_schema = evidence_schema["properties"]["relevance_assessments"]["items"]
+        self.assertEqual(
+            assessment_schema["properties"]["match_level"]["enum"],
+            ["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"],
+        )
 
     def test_gemini_client_stays_alive_during_generation_request(self):
         state = {"destroyed": False}
