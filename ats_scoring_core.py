@@ -78,6 +78,11 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
             for nested_name in ("positions", "records"):
                 for nested_item in getattr(item, nested_name, []) or []:
                     quotes.extend(nested_item.evidence)
+        for assessment in evidence.relevance_assessments:
+            if assessment.category == category:
+                quotes.extend(assessment.evidence)
+                if assessment.match_level in {"MATCH", "PARTIAL"} and not assessment.evidence:
+                    invalid_categories.append(category)
         if any(re.sub(r"\s+", " ", quote.text).strip().casefold() not in source for quote in quotes):
             invalid_categories.append(category)
 
@@ -90,10 +95,15 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
 
     # Do not retain or score unsupported excerpts. The deterministic scorer
     # records these categories as INVALID_EVIDENCE and withholds the total.
+    invalid_categories = sorted(set(invalid_categories))
     if invalid_categories:
         sanitized = evidence.model_dump()
         for category in invalid_categories:
             sanitized[category] = None
+        sanitized["relevance_assessments"] = [
+            item for item in evidence.relevance_assessments
+            if item.category not in invalid_categories
+        ]
         evidence = CandidateEvidence.model_validate(sanitized)
     return {
         "candidate_evidence": evidence,
