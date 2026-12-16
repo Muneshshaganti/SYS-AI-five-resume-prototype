@@ -54,7 +54,13 @@ def _decode_json(response_text: str) -> dict[str, Any]:
     return data
 
 
-def parse_evidence_response(response_text: str, resume_text: str, jd_text: str | None = None) -> dict[str, Any]:
+def parse_evidence_response(
+    response_text: str,
+    resume_text: str,
+    jd_text: str | None = None,
+    *,
+    require_relevance_assessments: bool = False,
+) -> dict[str, Any]:
     """Validate candidate evidence excerpts; unsupported citations require HR review."""
     del jd_text  # The job criteria come from the saved HR configuration, not Gemini.
     data = _decode_json(response_text)
@@ -66,6 +72,8 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
     if not isinstance(data["candidate_evidence"], dict) or set(data["candidate_evidence"]) != expected_evidence_fields:
         raise ValueError("Gemini must return all six candidate evidence categories and relevance_assessments.")
     evidence = CandidateEvidence.model_validate(data["candidate_evidence"])
+    if require_relevance_assessments:
+        evidence = evidence.model_copy(update={"semantic_assessments_required": True})
     source = re.sub(r"\s+", " ", resume_text).strip().casefold()
     invalid_categories: list[str] = []
     for category in ("skills", "experience", "education", "projects", "certifications", "location"):
