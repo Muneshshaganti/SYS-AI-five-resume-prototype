@@ -388,6 +388,7 @@ class TestLambdaHandler(unittest.TestCase):
             "overall_score": None, "screening_status": "PENDING_EVIDENCE",
             "coverage_weight_pct": 0, "applicable_weight_pct": 90, "category_scores": {},
             "matched_skills": [], "missing_skills": [], "candidate_evidence": evidence,
+            "job_fit_assessment": {"skills": [], "projects": []},
             "explanation": "Evidence pending.", "evidence_based_reasoning": "Evidence pending.",
             "recommendation": "Evidence pending; HR review required",
             "result_s3_key": "screening-results/test.json", "created_at": "2026-12-09T00:00:00+00:00",
@@ -396,6 +397,7 @@ class TestLambdaHandler(unittest.TestCase):
             response = lambda_function._sync_output_to_api(output)
         self.assertEqual(response["status"], "synchronized")
         self.assertEqual(signed.call_args.args[2]["candidate_evidence"], evidence)
+        self.assertEqual(signed.call_args.args[2]["job_fit_assessment"], output["job_fit_assessment"])
 
 
     @patch.object(lambda_function, "screen_resume")
