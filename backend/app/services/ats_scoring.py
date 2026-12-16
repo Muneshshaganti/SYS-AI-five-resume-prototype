@@ -1026,7 +1026,7 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
             best = max(assessments, key=lambda item: _assessment_factor(item.match_level))
             if best.match_level == "PARTIAL":
                 matched.append(f"{label} (partial)")
-                elif best.match_level == "MATCH":
+            elif best.match_level == "MATCH":
                 matched.append(label)
             else:
                 missing.append(label)
