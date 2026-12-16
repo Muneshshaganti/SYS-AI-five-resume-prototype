@@ -59,8 +59,8 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("do not expand abbreviations", prompt)
         self.assertIn("semantically", prompt)
         self.assertIn("PARTIAL", prompt)
-        self.assertIn("project_assessments", schema["properties"]["candidate_evidence"]["properties"])
         schema = lambda_function._result_schema()
+        self.assertIn("project_assessments", schema["properties"]["candidate_evidence"]["properties"])
         position_schema = schema["properties"]["candidate_evidence"]["properties"]["experience"]["properties"]["positions"]["items"]
         experience_type = position_schema["properties"]["experience_type"]
         self.assertIn("internship", experience_type["enum"])
