@@ -54,6 +54,12 @@ type ExtractedEducationRecord = {
 
 type CandidateEvidence = {
   skills: Array<{ name: string; evidence: EvidenceQuote[] }> | null;
+  project_assessments?: Array<{
+    requirement: string;
+    status: 'MATCH' | 'PARTIAL' | 'NO_MATCH' | 'INSUFFICIENT_EVIDENCE';
+    rationale: string;
+    evidence: EvidenceQuote[];
+  }>;
   experience: {
     years: number | null;
     evidence: EvidenceQuote[];
@@ -311,6 +317,15 @@ export default function CandidateDetail() {
   const result = activeApplication?.ats_score || null;
   const breakdown = result?.breakdown || {};
   const evidence = result?.candidate_evidence || null;
+  const projectAssessments = evidence?.project_assessments || [];
+  const matchedProjectAssessments = projectAssessments.filter((item) => item.status === 'MATCH' || item.status === 'PARTIAL');
+  const unmatchedProjectAssessments = projectAssessments.filter((item) => item.status === 'NO_MATCH');
+  const resumeSkillNames = evidence?.skills?.map((item) => item.name) || [];
+  const additionalResumeSkills = resumeSkillNames.filter((skill) => !(result?.matched_skills || []).includes(skill));
+  const experienceScoreQuotes = new Set((breakdown.experience?.evidence || []).map((item) => item.text));
+  const countedExperiencePositions = (evidence?.experience?.positions || []).filter((position) =>
+    position.evidence.some((item) => experienceScoreQuotes.has(item.text)),
+  );
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
     && result.screening_status === 'MANUAL_REVIEW';
@@ -393,6 +408,131 @@ export default function CandidateDetail() {
     { key: 'assessments', label: 'Assessments & interviews', icon: <ClipboardCheck size={16} /> },
   ];
 
+  const renderCandidateFitSummary = () => {
+    if (!result) return null;
+    const strongestCategories = CATEGORIES.filter(({ key }) => {
+      const category = breakdown[key];
+      return category?.weight > 0 && category?.score != null && category.score >= 70;
+    });
+    const headline = result.screening_status === 'STRONG_MATCH'
+      ? 'Strong alignment with the approved job requirements'
+      : result.screening_status === 'REVIEW_REQUIRED'
+        ? 'Promising alignment; HR review is recommended'
+        : result.screening_status === 'BELOW_THRESHOLD'
+          ? 'The current evidence is below the HR screening threshold'
+          : result.screening_status === 'MANUAL_REVIEW'
+            ? 'Some evidence needs HR verification'
+            : 'The evidence is not complete enough to publish a score';
+
+    return (
+      <section className="cp-card cp-fit-summary">
+        <SectionHeading
+          icon={<Sparkles size={17} />}
+          title="Candidate fit summary"
+          description="A factual summary of resume evidence against this job's HR-approved criteria."
+          action={<StatusPill value={result.screening_status} />}
+        />
+        <div className="cp-fit-summary__lead">
+          <div>
+            <strong>{headline}</strong>
+            <p>{result.total_score == null
+              ? 'No overall ATS score has been published for this application yet.'
+              : `ATS score: ${result.total_score.toFixed(1)} / 100 using the approved category weights.`}</p>
+          </div>
+          <div className="cp-fit-summary__score">
+            <strong>{result.total_score == null ? '—' : result.total_score.toFixed(1)}</strong>
+            <span>ATS score</span>
+          </div>
+        </div>
+
+        <div className="cp-fit-summary__grid">
+          <div className="cp-fit-summary__block">
+            <h3>Skills that match the job</h3>
+            {result.matched_skills?.length ? (
+              <div className="cp-chip-list">
+                {result.matched_skills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>)}
+              </div>
+            ) : <p className="cp-muted cp-small">No configured job skills were verified as matched.</p>}
+            {additionalResumeSkills.length > 0 && (
+              <>
+                <h4>Other skills found in the resume</h4>
+                <div className="cp-chip-list">
+                  {additionalResumeSkills.map((skill) => <span className="cp-chip" key={skill}>{skill}</span>)}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="cp-fit-summary__block">
+            <h3>Strongest scored areas</h3>
+            {strongestCategories.length ? (
+              <ul className="cp-fit-summary__list">
+                {strongestCategories.map(({ key, label }) => (
+                  <li key={key}>
+                    <strong>{label}</strong>
+                    <span>{breakdown[key].score?.toFixed(1)} / 100 · {breakdown[key].weight}% weight</span>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="cp-muted cp-small">No active category currently has a verified score of 70 or above.</p>}
+          </div>
+
+          <div className="cp-fit-summary__block">
+            <h3>Relevant work and internships counted</h3>
+            {countedExperiencePositions.length ? (
+              <ul className="cp-fit-summary__list">
+                {countedExperiencePositions.map((position, index) => (
+                  <li key={`${position.role_title}-${index}`}>
+                    <strong>{position.role_title}{position.company ? ` · ${position.company}` : ''}</strong>
+                    <span>{formatStatus(position.experience_type)} · {[position.start_date, position.end_date].filter(Boolean).join(' – ') || 'Dates not stated'}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="cp-muted cp-small">
+                {breakdown.experience?.weight === 0
+                  ? 'Experience and internships may still appear in the resume profile, but the HR-approved Experience weight is 0%, so they do not affect this ATS score.'
+                  : 'No role-specific work or internship evidence was counted toward the configured experience requirement.'}
+              </p>
+            )}
+          </div>
+
+          <div className="cp-fit-summary__block">
+            <h3>Project relevance to the JD</h3>
+            {projectAssessments.length ? (
+              <ul className="cp-fit-summary__list">
+                {projectAssessments.map((item, index) => (
+                  <li key={`${item.requirement}-${index}`}>
+                    <div className="cp-fit-summary__assessment">
+                      <strong>{item.requirement}</strong>
+                      <StatusPill value={item.status} />
+                    </div>
+                    <span>{item.rationale}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="cp-muted cp-small">No semantic project assessment is available for this result. Review the project category evidence and resume profile.</p>
+            )}
+          </div>
+
+          <div className="cp-fit-summary__block cp-fit-summary__block--wide">
+            <h3>Gaps and items for HR to consider</h3>
+            {result.missing_skills?.length || unmatchedProjectAssessments.length ? (
+              <ul className="cp-fit-summary__list">
+                {result.missing_skills?.map((skill) => <li key={skill}><strong>Skill not evidenced: {skill}</strong></li>)}
+                {unmatchedProjectAssessments.map((item, index) => (
+                  <li key={`${item.requirement}-${index}`}><strong>Project requirement not evidenced: {item.requirement}</strong><span>{item.rationale}</span></li>
+                ))}
+              </ul>
+            ) : <p className="cp-muted cp-small">No missing skills or unmatched project requirements were returned by the configured assessment.</p>}
+            <p className="cp-helper">This summary only reports resume evidence and configured job criteria. It does not infer skills, qualifications, or experience that the candidate has not evidenced.</p>
+          </div>
+        </div>
+      </section>
+    );
+  };
+
   const renderScoreSummary = () => (
     <section className="cp-card cp-score-card">
       <SectionHeading
@@ -457,6 +597,21 @@ export default function CandidateDetail() {
               ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Invalid Evidence are excluded from the score and require HR verification before a hiring decision.`
               : 'ATS output supports HR review. It does not make an automatic hiring decision.'}</p>
           </div>
+          {result.screening_status === 'MANUAL_REVIEW' && (
+            <div className="cp-review-guidance" role="note">
+              <strong>Why is Manual Review shown?</strong>
+              <p>At least one category contains evidence that could not be fully verified or safely interpreted. This is a verification flag, not an automatic rejection.</p>
+              <p>{provisionalScore
+                ? 'The number shown is provisional. Review the flagged category and its resume excerpts before making a hiring decision.'
+                : 'A final numeric score is withheld until the evidence issue is resolved and the minimum evidence-coverage threshold is met.'}</p>
+            </div>
+          )}
+          {result.screening_status === 'PENDING_EVIDENCE' && (
+            <div className="cp-review-guidance" role="note">
+              <strong>Why is the score pending?</strong>
+              <p>There is not enough verified evidence to publish a reliable ATS score. This is not a rejection. HR should review the missing or unreadable evidence and request clarification where appropriate.</p>
+            </div>
+          )}
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
         </>
       )}
@@ -595,6 +750,18 @@ export default function CandidateDetail() {
                   <EvidenceQuotes quotes={project.evidence} />
                 </div>
               )) : <p className="cp-muted cp-small">No projects were found.</p>}
+              {evidence.project_assessments?.length ? (
+                <div className="cp-project-assessments">
+                  <strong>Gemini project assessment against this JD</strong>
+                  {evidence.project_assessments.map((item, index) => (
+                    <div className="cp-project-assessment" key={`${item.requirement}-${index}`}>
+                      <div><b>{item.requirement}</b><StatusPill value={item.status} /></div>
+                      <p>{item.rationale}</p>
+                      <EvidenceQuotes quotes={item.evidence} />
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </EvidenceCategory>
 
             <EvidenceCategory title="Certifications" count={evidence.certifications?.length ?? 0}>
@@ -738,6 +905,7 @@ export default function CandidateDetail() {
       </aside>
 
       <main className="cp-main-stack">
+        {renderCandidateFitSummary()}
         {renderScoreSummary()}
         {renderCategoryScoring()}
         {renderSkillMatch()}
@@ -789,7 +957,7 @@ export default function CandidateDetail() {
       </nav>
 
       {activeTab === 'overview' && renderOverview()}
-      {activeTab === 'screening' && <div className="cp-section-stack">{renderScoreSummary()}{renderCategoryScoring()}{renderSkillMatch()}</div>}
+      {activeTab === 'screening' && <div className="cp-section-stack">{renderCandidateFitSummary()}{renderScoreSummary()}{renderCategoryScoring()}{renderSkillMatch()}</div>}
       {activeTab === 'resume' && renderResumeProfile()}
       {activeTab === 'history' && renderHistory()}
       {activeTab === 'assessments' && renderAssessments()}
