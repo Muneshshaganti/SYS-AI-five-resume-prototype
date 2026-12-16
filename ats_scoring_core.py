@@ -121,6 +121,14 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
         for category in invalid_categories:
             sanitized[category] = None
         evidence = CandidateEvidence.model_validate(sanitized)
+        if fit_assessment is not None:
+            fit_data = fit_assessment.model_dump()
+            # Never retain an unsupported Gemini excerpt for display in HR's
+            # candidate summary. The category remains explicitly review-only.
+            for category in invalid_categories:
+                if category in {"skills", "projects"}:
+                    fit_data[category] = []
+            fit_assessment = JobFitAssessment.model_validate(fit_data)
     return {
         "candidate_evidence": evidence,
         "job_fit_assessment": fit_assessment,
