@@ -8,6 +8,8 @@ Lambda-to-API synchronization endpoint.
 
 Usage (from backend/ with its virtualenv active):
     python scripts/process_pending_application.py 3
+    python scripts/process_pending_application.py --all-stale
+    python scripts/process_pending_application.py --all-stale --apply
 """
 from __future__ import annotations
 
@@ -158,8 +160,11 @@ def process_application(application_id: int) -> int:
         if jd_hash != config.get("jd_content_sha256"):
             raise ValueError("The approved JD version no longer matches the saved ATS configuration fingerprint.")
 
-        if config.get("scoring_version", SCORING_VERSION) not in (None, SCORING_VERSION):
-            raise ValueError("The saved ATS configuration uses an unsupported scoring version.")
+        # The saved HR-approved configuration describes criteria, weights and
+        # thresholds; it is not tied to the scorer implementation version.
+        # Re-score older approved configurations with the current deterministic
+        # scorer. configuration_fingerprint() below still validates the saved
+        # configuration inputs and the new result identity includes SCORING_VERSION.
         if configuration_fingerprint(config) != config.get("fingerprint"):
             raise ValueError("The saved ATS configuration fingerprint is invalid.")
 
@@ -357,10 +362,103 @@ def process_application(application_id: int) -> int:
         db.close()
 
 
+def _stale_application_ids() -> list[int]:
+    """Find submitted resumes without a result for the current scorer/config."""
+    db = SessionLocal()
+    try:
+        applications = db.query(Application).order_by(Application.id).all()
+        stale_ids: list[int] = []
+        for application in applications:
+            if (
+                not application.resume_s3_key
+                or not application.resume_sha256
+                or application.processing_status == "PROCESSING"
+                or application.job is None
+            ):
+                continue
+            config = application.job.ats_config or {}
+            if not is_hr_approved_config(config):
+                continue
+            try:
+                config_version = int(config.get("version") or 0)
+            except (TypeError, ValueError):
+                continue
+            if config_version < 1:
+                continue
+
+            current_result = (
+                db.query(ATSResult.id)
+                .filter(
+                    ATSResult.application_id == application.id,
+                    ATSResult.scoring_version == SCORING_VERSION,
+                    ATSResult.config_version == config_version,
+                    ATSResult.config_fingerprint == config.get("fingerprint"),
+                    ATSResult.resume_fingerprint == application.resume_sha256,
+                )
+                .first()
+            )
+            if current_result is None:
+                stale_ids.append(application.id)
+        return stale_ids
+    finally:
+        db.close()
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run local ATS screening for one submitted application.")
-    parser.add_argument("application_id", type=int, help="Existing application ID in local PostgreSQL")
+    parser = argparse.ArgumentParser(
+        description="Run local ATS screening for one application or reprocess stale results."
+    )
+    parser.add_argument(
+        "application_id",
+        type=int,
+        nargs="?",
+        help="Existing application ID in local PostgreSQL",
+    )
+    parser.add_argument(
+        "--all-stale",
+        action="store_true",
+        help="Find applications without a result for the current scorer/config.",
+    )
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="Run Gemini and save results. Without this flag, --all-stale is a dry run.",
+    )
     args = parser.parse_args()
+
+    if args.all_stale:
+        application_ids = _stale_application_ids()
+        print(f"Current deterministic scoring version: {SCORING_VERSION}")
+        if not application_ids:
+            print("No stale applications with eligible approved configurations were found.")
+            return 0
+        print("Applications eligible for reprocessing:", ", ".join(map(str, application_ids)))
+        if not args.apply:
+            print("DRY RUN ONLY. No resumes were downloaded and no Gemini requests were made.")
+            print("Run again with --all-stale --apply to reprocess these applications.")
+            return 0
+
+        succeeded, failed = [], []
+        for application_id in application_ids:
+            try:
+                result_id = process_application(application_id)
+                succeeded.append((application_id, result_id))
+            except Exception as exc:
+                failed.append((application_id, type(exc).__name__, str(exc)))
+                print(f"Application {application_id} failed: {type(exc).__name__}: {exc}")
+        print("\nBULK ATS REPROCESSING SUMMARY")
+        print("Succeeded:", len(succeeded))
+        print("Failed:", len(failed))
+        for application_id, result_id in succeeded:
+            print(f"Application {application_id}: ATS result {result_id}")
+        for application_id, error_type, message in failed:
+            print(f"Application {application_id}: {error_type}: {message}")
+        return 1 if failed else 0
+
+    if args.apply:
+        parser.error("--apply can only be used with --all-stale.")
+    if args.application_id is None:
+        parser.error("Provide an application_id or use --all-stale.")
     process_application(args.application_id)
     return 0
 
