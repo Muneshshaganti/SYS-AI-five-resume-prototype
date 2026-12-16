@@ -68,6 +68,14 @@ type CandidateEvidence = {
   projects: Array<{ title: string; summary: string; evidence: EvidenceQuote[] }> | null;
   certifications: Array<{ name: string; evidence: EvidenceQuote[] }> | null;
   location: { location: string; evidence: EvidenceQuote[] } | null;
+  relevance_assessments?: Array<{
+    category: 'skills' | 'projects' | 'experience';
+    requirement: string;
+    match_level: 'MATCH' | 'PARTIAL' | 'NO_MATCH' | 'INSUFFICIENT_EVIDENCE';
+    subject?: string | null;
+    reason: string;
+    evidence: EvidenceQuote[];
+  }>;
 };
 
 type CategoryScore = {
@@ -545,6 +553,9 @@ export default function CandidateDetail() {
     const resumeSkills = Array.from(new Set((evidence?.skills || []).map((item) => item.name).filter(Boolean)));
     const positions = evidence?.experience?.positions || [];
     const projects = evidence?.projects || [];
+    const semanticAssessments = evidence?.relevance_assessments || [];
+    const projectAssessments = semanticAssessments.filter((item) => item.category === 'projects');
+    const experienceAssessments = semanticAssessments.filter((item) => item.category === 'experience');
     const strongestCategories = CATEGORIES
       .map((item) => ({ ...item, category: breakdown[item.key] }))
       .filter((item) => item.category?.weight > 0 && item.category?.score != null)
@@ -614,18 +625,35 @@ export default function CandidateDetail() {
                   <strong>{position.role_title}{position.company ? ` · ${position.company}` : ''}</strong>
                   <span>{formatStatus(position.experience_type || 'unknown')} · {[position.start_date, position.end_date].filter(Boolean).join(' – ') || 'Dates not stated'}</span>
                   {position.summary && <p>{position.summary}</p>}
+                  {experienceAssessments.filter((item) => (item.subject || '').toLowerCase() === position.role_title.toLowerCase()).map((item, assessmentIndex) => (
+                    <div className="cp-resume-record__assessment" key={assessmentIndex}>
+                      <span>JD relevance: <StatusPill value={item.match_level} /></span>
+                      <p>{item.reason}</p>
+                      <EvidenceQuotes quotes={item.evidence} />
+                    </div>
+                  ))}
                 </div>
               )) : <p className="cp-muted cp-small">No employment, internship or other practical-role entries were extracted.</p>}
             </div>
 
             <div>
               <div className="cp-skill-group-heading">Projects identified <b>{projects.length}</b></div>
-              {projects.length ? projects.map((project, index) => (
-                <div className="cp-resume-record" key={`${project.title}-${index}`}>
-                  <strong>{project.title}</strong>
-                  {project.summary && <p>{project.summary}</p>}
-                </div>
-              )) : <p className="cp-muted cp-small">No projects were extracted from the resume.</p>}
+              {projects.length ? projects.map((project, index) => {
+                const assessments = projectAssessments.filter((item) => (item.subject || '').toLowerCase() === project.title.toLowerCase());
+                return (
+                  <div className="cp-resume-record" key={`${project.title}-${index}`}>
+                    <strong>{project.title}</strong>
+                    {project.summary && <p>{project.summary}</p>}
+                    {assessments.length ? assessments.map((item, assessmentIndex) => (
+                      <div className="cp-resume-record__assessment" key={assessmentIndex}>
+                        <span>Requirement: <b>{item.requirement}</b> · <StatusPill value={item.match_level} /></span>
+                        <p>{item.reason}</p>
+                        <EvidenceQuotes quotes={item.evidence} />
+                      </div>
+                    )) : <p className="cp-muted cp-small">Job relevance was not assessed in this saved evaluation. Reprocess the resume with the current Gemini assessment version.</p>}
+                  </div>
+                );
+              }) : <p className="cp-muted cp-small">No projects were extracted from the resume.</p>}
             </div>
 
             {reviewCategories.length > 0 && (
