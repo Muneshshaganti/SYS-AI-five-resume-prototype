@@ -979,7 +979,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             thresholds=ATSThresholds(minimum_evidence_coverage=0),
         )
         self.assertEqual(result["category_scores"]["projects"]["score"], 50.0)
-        self.assertEqual(result["matched_project_requirements"], ["Develop REST APIs"])
+        self.assertEqual(result["matched_project_requirements"], ["Develop REST APIs (partial)"])
 
     def test_gemini_semantically_relevant_internship_contributes_to_fresher_experience(self):
         role_excerpt = quote("Product Design Intern at Design Lab")
