@@ -302,6 +302,7 @@ def _sync_output_to_api(output):
         "matched_skills": output["matched_skills"],
         "missing_skills": output["missing_skills"],
         "candidate_evidence": output.get("candidate_evidence"),
+        "job_fit_assessment": output.get("job_fit_assessment"),
         "explanation": output["explanation"],
         "evidence_based_reasoning": output["evidence_based_reasoning"],
         "recommendation": output["recommendation"],
@@ -548,6 +549,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         config["thresholds"],
         invalid_categories=extracted["invalid_categories"],
         candidate_work_preferences=context_data.get("candidate_work_preferences"),
+        job_fit_assessment=extracted.get("job_fit_assessment"),
     )
     usage = getattr(model_response, "usage_metadata", None)
     now = datetime.now(timezone.utc).isoformat()
@@ -565,6 +567,11 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         "matched_project_requirements": scored["matched_project_requirements"], "missing_project_requirements": scored["missing_project_requirements"],
         "matched_certifications": scored["matched_certifications"], "missing_certifications": scored["missing_certifications"],
         "candidate_evidence": extracted["candidate_evidence"].model_dump(),
+        "job_fit_assessment": (
+            extracted["job_fit_assessment"].model_dump()
+            if extracted.get("job_fit_assessment") is not None
+            else None
+        ),
         # Kept as a Python-generated compatibility field for older API schemas.
         "evidence_based_reasoning": scored["explanation"],
         "explanation": scored["explanation"], "recommendation": _recommendation(scored["screening_status"]), "model": MODEL,
