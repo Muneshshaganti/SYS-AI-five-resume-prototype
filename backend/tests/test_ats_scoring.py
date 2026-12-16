@@ -564,11 +564,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         weights = ATSWeights(
-            skills=40,
+            skills=45,
             experience=0,
-            education=20,
+            education=25,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=20,
         )
         validate_weighted_criteria_defined(criteria, weights)
@@ -597,7 +597,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIn("required job skills", result["category_scores"]["projects"]["explanation"])
         self.assertEqual(result["category_scores"]["certifications"]["score"], None)
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertEqual(result["applicable_weight_pct"], 90.0)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
         self.assertEqual(result["overall_score"], 100.0)
 
     def test_project_presence_without_relevance_does_not_earn_points(self):
@@ -633,12 +633,12 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         weights = ATSWeights(
-            skills=40,
+            skills=50,
             experience=0,
-            education=20,
+            education=25,
             projects=10,
-            certifications=10,
-            location=20,
+            certifications=0,
+            location=15,
         )
         evidence = CandidateEvidence(
             skills=[SkillEvidence(name="Figma", evidence=[quote("Designed with Figma")])],
@@ -652,16 +652,16 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertIsNone(result["category_scores"]["certifications"]["score"])
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertEqual(result["applicable_weight_pct"], 90.0)
-        self.assertAlmostEqual(result["overall_score"], 88.89, places=2)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertAlmostEqual(result["overall_score"], 90.0, places=2)
     def test_project_extraction_pending_withholds_score_and_unconfigured_certifications_are_excluded(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Figma")])
         weights = ATSWeights(
-            skills=80,
+            skills=89,
             experience=0,
             education=0,
-            projects=10,
-            certifications=10,
+            projects=11,
+            certifications=0,
             location=0,
         )
         result = calculate_ats_score(
@@ -678,7 +678,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "PENDING_EVIDENCE")
-        self.assertAlmostEqual(result["coverage_weight_pct"], 88.89, places=2)
+        self.assertAlmostEqual(result["coverage_weight_pct"], 89.0, places=2)
     def test_projects_certifications_and_location_are_evidence_based(self):
         criteria = ATSJobCriteria(
             project_keywords=["RAG"],
@@ -1036,11 +1036,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         custom_weights = ATSWeights(
-            skills=40,
+            skills=45,
             experience=0,
-            education=20,
+            education=25,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=20,
         )
         validated = validate_weighted_criteria_defined(criteria, custom_weights)
