@@ -390,11 +390,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         weights = ATSWeights(
-            skills=40,
+            skills=50,
             experience=0,
             education=20,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=20,
         )
         validate_weighted_criteria_defined(criteria, weights)
@@ -423,7 +423,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIn("required job skills", result["category_scores"]["projects"]["explanation"])
         self.assertEqual(result["category_scores"]["certifications"]["score"], None)
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertEqual(result["applicable_weight_pct"], 90.0)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
         self.assertEqual(result["overall_score"], 100.0)
 
     def test_project_presence_without_relevance_does_not_earn_points(self):
@@ -873,11 +873,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             allowed_locations=["Hyderabad"],
         )
         custom_weights = ATSWeights(
-            skills=40,
+            skills=50,
             experience=0,
             education=20,
             projects=10,
-            certifications=10,
+            certifications=0,
             location=20,
         )
         validated = validate_weighted_criteria_defined(criteria, custom_weights)
@@ -1077,7 +1077,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             criteria,
             evidence,
             weights=ATSWeights(skills=50, experience=50, education=0, projects=0, certifications=0, location=0),
-            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
         )
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertIsNone(result["category_scores"]["experience"]["score"])
@@ -1171,6 +1171,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             experience=ExperienceEvidence(positions=[ExperienceRecord(
                 role_title="Backend Developer",
                 experience_type="employment",
+                company="Example Systems",
                 start_date="2022-01",
                 end_date="2023-12",
                 evidence=[
