@@ -6,10 +6,10 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote
+from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote, JobFitAssessment
 
 
-SCORING_VERSION = "2.6.0"
+SCORING_VERSION = "2.7.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -304,8 +304,132 @@ def _quotes_contain(quotes: list[Any] | None, phrase: str) -> bool:
     return any(_phrase_in(item.text, phrase) for item in (quotes or []))
 
 
-def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
+def _score_semantic_requirements(
+    expected: list[tuple[str, int]],
+    assessments: list[Any],
+    weight: float,
+    category_label: str,
+    basis: str,
+):
+    """Score Gemini's requirement classifications with fixed Python weights.
+
+    Gemini supplies only MATCH/PARTIAL/NO_MATCH/INSUFFICIENT_EVIDENCE and
+    source excerpts. It never supplies category or overall numeric scores.
+    """
+    expected_by_key = {normalize(label): (label, importance) for label, importance in expected}
+    received: dict[str, Any] = {}
+    unexpected: list[str] = []
+    duplicates: list[str] = []
+    for item in assessments:
+        key = normalize(item.requirement)
+        if key not in expected_by_key:
+            unexpected.append(item.requirement)
+        elif key in received:
+            duplicates.append(item.requirement)
+        else:
+            received[key] = item
+
+    missing_assessments = [
+        label for key, (label, _importance) in expected_by_key.items()
+        if key not in received
+    ]
+    if unexpected or duplicates or missing_assessments:
+        issues = []
+        if missing_assessments:
+            issues.append("missing: " + ", ".join(missing_assessments))
+        if unexpected:
+            issues.append("unexpected: " + ", ".join(unexpected))
+        if duplicates:
+            issues.append("duplicated: " + ", ".join(duplicates))
+        return (
+            _empty_category(
+                weight,
+                "MANUAL_REVIEW",
+                f"Gemini did not return one unambiguous assessment for every configured {category_label.lower()} requirement ({'; '.join(issues)}). HR must verify this category.",
+            ),
+            [],
+            [],
+        )
+
+    values = {"MATCH": 1.0, "PARTIAL": 0.5, "NO_MATCH": 0.0}
+    total_importance = sum(importance for _label, importance in expected)
+    earned = 0.0
+    matched: list[str] = []
+    missing: list[str] = []
+    citations: list[dict[str, Any]] = []
+    partial: list[str] = []
+    rationales: list[str] = []
+
+    for key, (label, importance) in expected_by_key.items():
+        item = received[key]
+        status = item.status
+        if status == "INSUFFICIENT_EVIDENCE":
+            return (
+                _empty_category(
+                    weight,
+                    "MANUAL_REVIEW",
+                    f"Gemini could not establish whether the resume satisfies the configured {category_label.lower()} requirement '{label}'. HR must verify the candidate evidence.",
+                ),
+                matched,
+                missing,
+            )
+        earned += values[status] * importance
+        if status == "MATCH":
+            matched.append(label)
+        elif status == "PARTIAL":
+            matched.append(label)
+            partial.append(label)
+        else:
+            missing.append(label)
+
+        if status in {"MATCH", "PARTIAL"}:
+            for quote in item.evidence:
+                citations.append({
+                    "requirement": label,
+                    "assessment_status": status,
+                    "rationale": item.rationale,
+                    **quote.model_dump(),
+                })
+        rationales.append(f"{label}: {status.replace('_', ' ').lower()} — {item.rationale}")
+
+    score = round(earned / total_importance * 100, 2) if total_importance else 0.0
+    full_matches = len([item for item in received.values() if item.status == "MATCH"])
+    return (
+        {
+            "score": score,
+            "weight": weight,
+            "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": (
+                f"Gemini assessed {len(expected)} configured {category_label.lower()} requirements against the resume. "
+                f"{full_matches} full match(es), {len(partial)} partial match(es), and {len(missing)} no-match(es). "
+                f"Python applied the HR importance weights using {basis}. "
+                + " ".join(rationales)
+            )[:2000],
+            "evidence": citations,
+        },
+        matched,
+        missing,
+    )
+
+
+def _score_skills(
+    criteria: ATSJobCriteria,
+    evidence: CandidateEvidence,
+    weight: float,
+    job_fit_assessment: JobFitAssessment | None = None,
+):
     requirements = criteria.required_skills
+    if job_fit_assessment is not None:
+        if not requirements:
+            return _empty_category(weight, "NOT_APPLICABLE", "No skill requirements are configured."), [], []
+        return _score_semantic_requirements(
+            [(item.name, item.importance) for item in requirements],
+            job_fit_assessment.skills,
+            weight,
+            "Technical skills",
+            "the importance assigned to each required skill by HR",
+        )
     if not requirements:
         return _empty_category(weight, "NOT_APPLICABLE", "No skill requirements are configured."), [], []
     if evidence.skills is None:
@@ -826,12 +950,38 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
         "evidence": _quote_dicts(all_quotes),
     }
 
-def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
+def _score_projects(
+    criteria: ATSJobCriteria,
+    evidence: CandidateEvidence,
+    weight: float,
+    job_fit_assessment: JobFitAssessment | None = None,
+):
     """Score project evidence against job requirements, never project presence alone."""
     if weight <= 0:
         return _empty_category(weight, "NOT_APPLICABLE", "Projects are disabled at 0% weight."), [], []
     if evidence.projects is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction has not supplied evidence."), [], []
+
+    if job_fit_assessment is not None:
+        if criteria.project_keywords:
+            semantic_requirements = [(term, 1) for term in criteria.project_keywords]
+            semantic_basis = "the configured project-relevance requirements"
+        elif criteria.required_skills:
+            semantic_requirements = [(item.name, item.importance) for item in criteria.required_skills]
+            semantic_basis = "the HR-approved required skills as the explicitly configured project-relevance fallback"
+        else:
+            return _empty_category(
+                weight,
+                "MANUAL_REVIEW",
+                "Project scoring is enabled, but HR has not configured project requirements or the required-skill fallback.",
+            ), [], []
+        return _score_semantic_requirements(
+            semantic_requirements,
+            job_fit_assessment.projects,
+            weight,
+            "Project relevance",
+            semantic_basis,
+        )
 
     if criteria.project_keywords:
         requirements = [(term, [term], 1) for term in criteria.project_keywords]
@@ -1001,11 +1151,18 @@ def calculate_ats_score(
     thresholds: ATSThresholds | None = None,
     invalid_categories: list[str] | tuple[str, ...] | set[str] | None = None,
     candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
+    job_fit_assessment: JobFitAssessment | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Calculate a deterministic, evidence-backed score using HR-configured weights."""
     weights, thresholds = weights or ATSWeights(), thresholds or ATSThresholds()
-    skill, matched_skills, missing_skills = _score_skills(criteria, evidence, weights.skills)
-    projects, matched_projects, missing_projects = _score_projects(criteria, evidence, weights.projects)
+    if job_fit_assessment is not None and not isinstance(job_fit_assessment, JobFitAssessment):
+        job_fit_assessment = JobFitAssessment.model_validate(job_fit_assessment)
+    skill, matched_skills, missing_skills = _score_skills(
+        criteria, evidence, weights.skills, job_fit_assessment
+    )
+    projects, matched_projects, missing_projects = _score_projects(
+        criteria, evidence, weights.projects, job_fit_assessment
+    )
     certs, matched_certs, missing_certs = _score_certifications(criteria, evidence, weights.certifications)
     categories = {
         "skills": skill,
