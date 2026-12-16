@@ -161,6 +161,10 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
     expected_coverage = (assessed_weight / applicable_weight * 100) if applicable_weight else 0
     if abs(payload.applicable_weight_pct - applicable_weight) > 0.02 or abs(payload.coverage_weight_pct - expected_coverage) > 0.02:
         raise HTTPException(status_code=409, detail="The result evidence coverage does not match its category evaluations.")
+    category_needs_review = any(
+        item.evidence_status in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}
+        for item in payload.category_scores.values()
+    )
     if payload.overall_score is not None:
         if not assessed_weight:
             raise HTTPException(status_code=409, detail="A score cannot be published without assessed applicable criteria.")
@@ -169,20 +173,20 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         if abs(payload.overall_score - expected_score) > 0.02:
             raise HTTPException(status_code=409, detail="The overall score does not match the deterministic category evaluations.")
         thresholds = config.get("thresholds") or {}
-        expected_status = (
+        threshold_status = (
             "STRONG_MATCH" if expected_score >= float(thresholds.get("strong_match_score", 80))
             else "REVIEW_REQUIRED" if expected_score >= float(thresholds.get("minimum_score", 60))
             else "BELOW_THRESHOLD"
         )
+        # A provisional score can be returned when enough valid categories
+        # meet the evidence threshold, but any invalid category keeps the
+        # overall screening status at MANUAL_REVIEW.
+        expected_status = "MANUAL_REVIEW" if category_needs_review else threshold_status
         if payload.screening_status != expected_status:
-            raise HTTPException(status_code=409, detail="The screening status does not match the HR-approved thresholds.")
+            raise HTTPException(status_code=409, detail="The screening status does not match the verified evidence and HR-approved thresholds.")
         if payload.coverage_weight_pct < float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80)):
             raise HTTPException(status_code=409, detail="The evidence coverage is below the approved minimum for publishing a score.")
     else:
-        category_needs_review = any(
-            item.evidence_status in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}
-            for item in payload.category_scores.values()
-        )
         minimum_coverage = float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80))
         should_be_pending = bool(applicable_weight and (not assessed_weight or expected_coverage < minimum_coverage) and not category_needs_review)
         if (payload.screening_status == "PENDING_EVIDENCE") != should_be_pending:
@@ -261,8 +265,8 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
     )
     db.add(result)
     application.processing_status = (
-        "COMPLETED" if payload.overall_score is not None
-        else "MANUAL_REVIEW" if payload.screening_status == "MANUAL_REVIEW"
+        "MANUAL_REVIEW" if payload.screening_status == "MANUAL_REVIEW"
+        else "COMPLETED" if payload.overall_score is not None
         else "PENDING_EVIDENCE"
     )
     db.add(ApplicationEvent(
