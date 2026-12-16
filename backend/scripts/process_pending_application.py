@@ -187,6 +187,7 @@ def process_application(application_id: int) -> int:
                 "willing_to_relocate": None,
                 "preferred_locations": [],
             },
+            job_fit_assessment=extracted.get("job_fit_assessment"),
         )
         existing = (
             db.query(ATSResult)
@@ -273,6 +274,11 @@ def process_application(application_id: int) -> int:
             },
             "category_evaluations": category_scores,
             "candidate_evidence": candidate_evidence,
+            "job_fit_assessment": (
+                extracted["job_fit_assessment"].model_dump()
+                if extracted.get("job_fit_assessment") is not None
+                else None
+            ),
             "evidence_based_reasoning": scored["explanation"],
             "recommendation": RECOMMENDATIONS[scored["screening_status"]],
             "jd_role": jd_role,
