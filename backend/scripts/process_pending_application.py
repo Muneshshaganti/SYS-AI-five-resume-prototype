@@ -250,7 +250,13 @@ def process_application(application_id: int) -> int:
             raise ValueError("Gemini returned an empty evidence extraction.")
 
         stage = "VALIDATE_EVIDENCE_AND_SCORE"
-        extracted = parse_response(response_text, resume_text, jd_text)
+        extracted = parse_response(
+            response_text,
+            resume_text,
+            jd_text,
+            criteria=criteria,
+            project_weight=float(weights.projects),
+        )
         scored = calculate_ats_score(
             criteria,
             extracted["candidate_evidence"],
