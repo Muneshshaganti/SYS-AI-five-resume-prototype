@@ -184,12 +184,6 @@ def process_application(application_id: int) -> int:
             scoring_version=SCORING_VERSION,
             config_version=int(config["version"]),
             config_fingerprint=config["fingerprint"],
-            candidate_work_preferences=application.work_preferences or {
-                "current_location": application.candidate.location if application.candidate else None,
-                "willing_to_relocate": None,
-                "preferred_locations": [],
-            },
-            job_fit_assessment=extracted.get("job_fit_assessment"),
         )
         existing = (
             db.query(ATSResult)
@@ -267,6 +261,7 @@ def process_application(application_id: int) -> int:
                 "willing_to_relocate": None,
                 "preferred_locations": [],
             },
+            job_fit_assessment=extracted.get("job_fit_assessment"),
         )
         created_at = datetime.now(timezone.utc)
         candidate_evidence = extracted["candidate_evidence"].model_dump()
