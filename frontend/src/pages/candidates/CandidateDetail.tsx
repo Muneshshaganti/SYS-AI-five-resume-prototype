@@ -70,6 +70,18 @@ type CandidateEvidence = {
   location: { location: string; evidence: EvidenceQuote[] } | null;
 };
 
+type RequirementAssessment = {
+  requirement: string;
+  status: 'MATCH' | 'PARTIAL' | 'NO_MATCH' | 'INSUFFICIENT_EVIDENCE';
+  rationale: string;
+  evidence: EvidenceQuote[];
+};
+
+type JobFitAssessment = {
+  skills: RequirementAssessment[];
+  projects: RequirementAssessment[];
+};
+
 type CategoryScore = {
   score: number | null;
   weight: number;
@@ -89,6 +101,7 @@ type ATSResult = {
   missing_skills: string[];
   evidence: Record<string, unknown>;
   candidate_evidence?: CandidateEvidence | null;
+  job_fit_assessment?: JobFitAssessment | null;
   explanation: string;
   scoring_version: string;
   config_version: number;
@@ -540,6 +553,48 @@ export default function CandidateDetail() {
               ? `An overall score is currently withheld because only ${result.coverage_weight_pct.toFixed(1)}% of the applicable criteria has verified evidence. Review the evidence notes before comparing this application with scored candidates.`
               : `${candidate.full_name} has an ATS score of ${result.total_score.toFixed(1)} / 100 for ${activeApplication?.job_title || 'this role'}. This is a ${result.screening_status === 'STRONG_MATCH' ? 'strong ATS match' : result.screening_status === 'REVIEW_REQUIRED' ? 'potential match that needs HR review' : result.screening_status === 'BELOW_THRESHOLD' ? 'below-threshold result' : 'provisional result requiring evidence review'} based on the HR-approved scoring weights and verified resume evidence.`}
           </p>
+
+          {result.job_fit_assessment && (
+            <div className="cp-gemini-assessments">
+              <div className="cp-fit-summary-panel">
+                <h3>Gemini assessment — required skills</h3>
+                {result.job_fit_assessment.skills.length ? (
+                  <ul className="cp-requirement-list">
+                    {result.job_fit_assessment.skills.map((item) => (
+                      <li key={item.requirement}>
+                        <div className="cp-requirement-heading">
+                          <strong>{item.requirement}</strong>
+                          <StatusPill value={item.status} />
+                        </div>
+                        <p>{item.rationale}</p>
+                        {item.evidence?.length > 0 && <EvidenceQuotes quotes={item.evidence} />}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="cp-muted cp-small">No required skills were configured for Gemini assessment.</p>}
+              </div>
+              <div className="cp-fit-summary-panel">
+                <h3>Gemini assessment — project relevance</h3>
+                {result.job_fit_assessment.projects.length ? (
+                  <ul className="cp-requirement-list">
+                    {result.job_fit_assessment.projects.map((item) => (
+                      <li key={item.requirement}>
+                        <div className="cp-requirement-heading">
+                          <strong>{item.requirement}</strong>
+                          <StatusPill value={item.status} />
+                        </div>
+                        <p>{item.rationale}</p>
+                        {item.evidence?.length > 0 && <EvidenceQuotes quotes={item.evidence} />}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="cp-muted cp-small">No project requirements were configured for Gemini assessment.</p>}
+              </div>
+              <p className="cp-gemini-assessments__note">
+                Gemini classifies evidence as Match, Partial, No Match or Insufficient Evidence. Python applies the approved HR weights: full credit for Match, half credit for Partial and zero for No Match. Insufficient Evidence is sent to HR verification.
+              </p>
+            </div>
+          )}
 
           <div className="cp-fit-summary-grid">
             <div className="cp-fit-summary-panel">
