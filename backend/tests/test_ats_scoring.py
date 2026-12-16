@@ -391,11 +391,15 @@ class DeterministicATSScoringTests(unittest.TestCase):
 
     def test_remote_location_is_not_applicable_and_denominator_is_normalized(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], remote_allowed=True)
+        weights = ATSWeights(
+            skills=95, experience=0, education=0, projects=0,
+            certifications=0, location=5,
+        )
         evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
-        result = calculate_ats_score(criteria, evidence)
+        result = calculate_ats_score(criteria, evidence, weights)
         self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
         self.assertEqual(result["category_scores"]["location"]["weight"], 5)
-        self.assertEqual(result["applicable_weight_pct"], 35)
+        self.assertEqual(result["applicable_weight_pct"], 95)
         self.assertEqual(result["coverage_weight_pct"], 100)
         self.assertEqual(result["overall_score"], 100)
 
