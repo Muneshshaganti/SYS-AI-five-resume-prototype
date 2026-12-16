@@ -794,6 +794,12 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             explanation += f" {incomplete} additional relevant role(s) had incomplete or year-only dates and were not counted."
         source_quotes = position_quotes
     elif item.years is not None and item.evidence:
+        if evidence.semantic_assessments_required:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "The resume states a total experience duration but Gemini did not link it to cited role-level experience entries. HR must verify which work is relevant to this job before duration can be scored.",
+            )
         numeric_evidence = any(abs(float(number) - item.years) < 0.01 for quote in item.evidence for number in re.findall(r"(?<!\d)(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b", quote.text, re.I))
         if not numeric_evidence:
             return _empty_category(weight, "INVALID_EVIDENCE", "The extracted total experience is not supported by a matching years figure in the cited resume text.")
