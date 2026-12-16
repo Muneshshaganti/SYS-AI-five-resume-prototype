@@ -145,10 +145,15 @@ def extract_text(filename, raw_bytes):
 
 
 def parse_response(text, resume_text=None, jd_text=None):
-    """Parse only strict candidate evidence; Gemini-generated scores are rejected."""
+    """Parse strict factual evidence and require qualitative Gemini assessments."""
     if not isinstance(resume_text, str) or not resume_text.strip():
         raise ValueError("Original resume text is required to validate extraction evidence.")
-    return parse_evidence_response(text, resume_text, jd_text)
+    return parse_evidence_response(
+        text,
+        resume_text,
+        jd_text,
+        require_relevance_assessments=True,
+    )
 
 
 WEIGHTS = ATS_SCORING_WEIGHTS
@@ -362,12 +367,19 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
     return "\n".join([
         "Extract the candidate's complete factual resume profile. Always process all six categories: technical skills, experience, education, projects, certifications, and location.",
         "Do not skip a category because its ATS scoring weight is 0 or because the HR criteria do not mention it. Zero weight disables scoring only; it does not disable extraction.",
-        "Return only the exact JSON schema. Extract evidence only. Never score, rank, recommend, hire, reject, or infer a missing fact.",
+        "Return only the exact JSON schema. Extract the factual profile and assess semantic relevance to the approved JD. Never produce numeric scores, percentages, rankings, hiring recommendations, or decisions; Python applies HR weights and calculates every numeric score.",
         "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
+        "Also populate relevance_assessments. For each configured required skill, return one assessment with category='skills' and requirement equal to the exact required skill name. For each project requirement, return assessments with category='projects' and requirement equal to the exact project keyword; when no project keywords are configured, assess projects against each exact required skill name. Evaluate the real project problem, implementation, technologies, candidate contribution and outcome. A project title or the mere existence of a project is never a match.",
+        "For every extracted experience position, return one assessment with category='experience', requirement='role_relevance', and subject exactly equal to that position's role_title. Assess whether the duties and demonstrated skills are relevant to this approved job. Include only excerpts attached to that same role.",
+        "Use match_level only from MATCH, PARTIAL, NO_MATCH, INSUFFICIENT_EVIDENCE. MATCH means clear direct evidence; PARTIAL means related but incomplete evidence; NO_MATCH means the resume was readable but does not show the requirement; INSUFFICIENT_EVIDENCE means the resume does not contain enough readable information to assess it. Never turn absence of evidence into a factual claim that the candidate lacks a skill.",
+        "Return exactly one skills assessment for each required skill, including NO_MATCH when the readable resume does not show it. Return exactly one experience assessment for each extracted experience position. For every project requirement, assess the available projects; when no project supports it, return a NO_MATCH assessment with subject=null and an empty evidence list. Never omit an assessment simply because there is no positive match.",
+        "Every MATCH or PARTIAL assessment must include at least one exact evidence quote. Project assessments with MATCH/PARTIAL must set subject to an exact extracted project title and cite an excerpt attached to that project. Experience assessments with MATCH/PARTIAL must set subject to the exact extracted role title and cite an excerpt attached to that role. Do not attach unrelated resume excerpts.",
+        "Do not treat course attendance, ordinary training, or coursework as employment or an internship. Count internships, apprenticeships, trainee roles, employment, freelance or contract work only when the resume explicitly describes that role type and the HR-approved criteria include it.",
         "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
         "For experience, extract each employment, internship, apprenticeship, trainee, freelance, contract or volunteer role as a separate record. Set experience_type only when the resume explicitly identifies the type; otherwise use unknown. Include title, employer, exact start/end dates when stated, factual summary, and verbatim excerpts for role type, role dates, relevant skills and any explicitly stated duration. Do not invent or estimate facts. Python calculates duration only from month-level dates supported by that role’s cited excerpts, merges overlapping periods once, and uses explicit duration evidence only when month-level dates are unavailable. Year-only dates remain pending; do not calculate duration from year-only dates.",
         "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available. Copy each qualification label exactly as written in its own cited resume excerpt; do not expand abbreviations such as B.Tech, B.Des, B.Sc, M.Tech or MCA into a different wording. Each record's qualification and field_of_study must be directly supported by at least one verbatim excerpt attached to that same record. If a qualification is only in progress, label it as such in the evidence text and do not present it as completed. If the resume does not explicitly state a recognized qualification, do not guess or promote a field of study to a degree.",
-        "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
+        "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts. The project title must appear in at least one of that project's verbatim evidence excerpts; never invent a title from an unexplained list of technologies.",
+        "For each experience position, the role_title must appear in at least one of that position's verbatim evidence excerpts. Do not invent a title or attach dates or duties from another role.",
         "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
         "For location, use only an explicitly stated current/residential location. Never infer location from phone numbers, schools, employers, or country codes.",
         "For a candidate with no work or internship history, return experience as an object with years=null, evidence=[], and positions=[]; do not return experience=null when the resume has been checked and no roles were found. Use experience=null only when the resume text is missing or unreadable for that category.",
@@ -442,14 +454,28 @@ def _result_schema():
     location = nullable({"type": "object", "properties": {
         "location": {"type": "string"}, "evidence": evidence_list(),
     }, "required": ["location", "evidence"], "additionalProperties": False})
+    relevance_assessment = {
+        "type": "object",
+        "properties": {
+            "category": {"type": "string", "enum": ["skills", "projects", "experience"]},
+            "requirement": {"type": "string"},
+            "match_level": {"type": "string", "enum": ["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]},
+            "subject": {"type": "string", "nullable": True},
+            "reason": {"type": "string"},
+            "evidence": evidence_list(),
+        },
+        "required": ["category", "requirement", "match_level", "subject", "reason", "evidence"],
+        "additionalProperties": False,
+    }
     return {
         "type": "object",
         "properties": {
             "candidate_evidence": {
                 "type": "object",
                 "properties": {"skills": skills, "experience": experience, "education": education,
-                               "projects": projects, "certifications": certifications, "location": location},
-                "required": ["skills", "experience", "education", "projects", "certifications", "location"],
+                               "projects": projects, "certifications": certifications, "location": location,
+                               "relevance_assessments": {"type": "array", "items": relevance_assessment}},
+                "required": ["skills", "experience", "education", "projects", "certifications", "location", "relevance_assessments"],
                 "additionalProperties": False,
             },
         },

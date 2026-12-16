@@ -8,12 +8,16 @@ import csv
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
 
 import boto3
 from botocore.exceptions import ClientError
@@ -22,6 +26,8 @@ from docx import Document
 from google import genai
 from pypdf import PdfReader
 from ats_scoring_core import parse_evidence_response
+from app.schemas.ats import ATSJobCriteria
+from lambda_function import _result_schema, build_evidence_extraction_prompt
 from jd_versioning import get_or_create_jd_version
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -283,25 +289,23 @@ def main() -> None:
                 resume_text = resume_text[:MAX_TEXT_CHARS]
             row["resume_text_characters"] = len(resume_text)
 
-            prompt = f"""
-Extract candidate evidence only. Do not score, rank, recommend, hire or reject this candidate.
-Return valid JSON with exactly two top-level fields: candidate_evidence and evidence_based_reasoning.
-candidate_evidence must explicitly contain skills, experience, education, projects, certifications, and location.
-Each evidence item must include source, text, page, and section. Evidence text must be a verbatim resume excerpt.
-Use null when a category could not be extracted and an empty list when extraction completed with no relevant items.
-Do not invent qualifications, experience, skills, certifications, location or other facts. Do not infer protected or personal characteristics.
-
-APPROVED JOB DESCRIPTION:
-{jd_versions[role]['content']}
-
-RESUME TEXT:
-{resume_text}
-""".strip()
+            prompt = build_evidence_extraction_prompt(
+                ATSJobCriteria(jd_role=role),
+                jd_versions[role]["content"],
+                resume_text,
+            )
 
             gemini_started = time.perf_counter()
             metrics["gemini_requests_attempted"] += 1
             row["evidence_extraction_status"] = "IN_PROGRESS"
-            response = gemini.models.generate_content(model=GEMINI_MODEL, contents=prompt)
+            response = gemini.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt,
+                config={
+                    "response_mime_type": "application/json",
+                    "response_json_schema": _result_schema(),
+                },
+            )
             gemini_elapsed = round(time.perf_counter() - gemini_started, 3)
             row["gemini_latency_seconds"] = gemini_elapsed
 

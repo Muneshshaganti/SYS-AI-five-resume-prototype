@@ -4,14 +4,15 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.6.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.7.0`.
 
-- Gemini extracts evidence only. It does not return candidate scores or hiring recommendations.
-- Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
-- Every reported item must include a verbatim resume excerpt. Unsupported citations invalidate that category and are not published as evidence.
-- A category at 0% weight is retained in the extracted candidate profile but marked `NOT_APPLICABLE` in scoring. It cannot make the candidate score pending or invalid.
-- Relevant employment, internships, apprenticeships, contracts, freelance roles, and trainee roles count toward experience when the role evidence matches the job. Python calculates duration only from month-level dates supported by that role's verbatim excerpt; overlapping periods count once. Unrelated roles remain visible to HR but do not inflate role-relevant experience. A fresher with no work history receives 0 experience points, not an automatic rejection. Year-only dates remain pending for HR review rather than guessing months.
-- Python calculates the score from HR-approved weights. Gemini never scores or recommends hiring.
+- Gemini extracts factual evidence across technical skills, experience history, education, projects, earned certifications, and explicitly stated location. It also returns qualitative JD-relevance assessments for required skills, projects and experience roles; it never returns numeric scores or hiring decisions.
+- Each relevance assessment uses `MATCH`, `PARTIAL`, `NO_MATCH` or `INSUFFICIENT_EVIDENCE`, with verbatim resume excerpts for positive matches. Project assessments are tied to a named project and its own source excerpts; project presence or title alone never earns points.
+- The parser verifies every excerpt against the original resume text. The scoring engine also checks that project and experience citations belong to the exact project or role being assessed. Unsupported or missing assessments are not treated as a negative match; the affected category remains pending or requires manual verification.
+- Every category with a positive HR weight must have an active, job-specific criterion before HR approval. Certifications need explicit required certification titles. Projects may use project requirements or the approved job's required skills as their relevance criteria. The HR-selected weight percentages are preserved; the UI and API do not silently redistribute them.
+- A category at 0% weight remains in the extracted candidate profile but is marked `NOT_APPLICABLE` in scoring. It does not reduce evidence coverage or affect the score.
+- Employment, internships, apprenticeships, trainee roles, freelance and contract roles count only when HR has included that type and Gemini assesses the cited work as relevant to the JD. Python calculates duration only from evidence-backed month-level dates or explicitly stated duration; overlapping date ranges count once. Optional experience with no qualifying role is `NOT_APPLICABLE`, not zero. Mandatory experience with no qualifying role scores zero. Year-only dates remain pending for HR verification rather than being converted into guessed months.
+- Python converts verified qualitative assessments to numeric category scores using HR-approved weights (`MATCH=100%`, `PARTIAL=50%`, `NO_MATCH=0%`) and validates the calculation. ATS recommendations are advisory; HR makes the final hiring decision.
 - Scanned/image-only PDFs are not OCR-processed by this worker. They remain a processing failure until a separately tested OCR path is deployed.
 
 ## 1. Verify the FastAPI side first

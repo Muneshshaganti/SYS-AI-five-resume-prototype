@@ -68,6 +68,14 @@ type CandidateEvidence = {
   projects: Array<{ title: string; summary: string; evidence: EvidenceQuote[] }> | null;
   certifications: Array<{ name: string; evidence: EvidenceQuote[] }> | null;
   location: { location: string; evidence: EvidenceQuote[] } | null;
+  relevance_assessments?: Array<{
+    category: 'skills' | 'projects' | 'experience';
+    requirement: string;
+    match_level: 'MATCH' | 'PARTIAL' | 'NO_MATCH' | 'INSUFFICIENT_EVIDENCE';
+    subject?: string | null;
+    reason: string;
+    evidence: EvidenceQuote[];
+  }>;
 };
 
 type CategoryScore = {
@@ -330,6 +338,18 @@ export default function CandidateDetail() {
             ? 'Extraction and scoring ran, but one or more evidence categories need manual verification.'
             : 'No validated ATS result is attached to this application.';
 
+  const screeningGuidance = result?.screening_status === 'MANUAL_REVIEW'
+    ? 'Manual Review means one or more extracted facts, resume citations, dates or qualification details could not be safely verified. It is not a rejection and does not mean the candidate is weak. HR should inspect the flagged category and original resume before making a decision.'
+    : result?.screening_status === 'PENDING_EVIDENCE'
+      ? 'Pending Evidence means the system could not verify enough of the HR-configured requirements to publish a reliable score. This is not a zero score; check the resume text, extraction quality and any missing evidence.'
+      : result?.screening_status === 'REVIEW_REQUIRED'
+        ? 'The score is valid and falls between the HR minimum and strong-match thresholds. Review the candidate’s evidence and gaps; this status is not an automatic rejection.'
+        : result?.screening_status === 'BELOW_THRESHOLD'
+          ? 'The verified score is below the HR minimum threshold. This is a screening signal only; HR may still review the application and record the final decision.'
+          : result?.screening_status === 'STRONG_MATCH'
+            ? 'The verified score meets the HR strong-match threshold. This is a strong screening signal, not an automatic selection; HR makes the final hiring decision.'
+            : 'ATS supports the HR review and does not make the final hiring decision.';
+
   const selectApplication = (nextId: number) => {
     setResumePreviewUrl('');
     setActiveTab('overview');
@@ -454,8 +474,8 @@ export default function CandidateDetail() {
           <div className="cp-recommendation-note">
             <ShieldAlert size={17} />
             <p>{provisionalScore
-              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Invalid Evidence are excluded from the score and require HR verification before a hiring decision.`
-              : 'ATS output supports HR review. It does not make an automatic hiring decision.'}</p>
+              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. ${screeningGuidance} Categories marked Invalid Evidence are excluded from the provisional score until HR verifies them.`
+              : screeningGuidance}</p>
           </div>
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
         </>
@@ -528,6 +548,137 @@ export default function CandidateDetail() {
       ) : <p className="cp-muted">Skill comparison will appear after ATS screening.</p>}
     </section>
   );
+
+  const renderCandidateSummary = () => {
+    const resumeSkills = Array.from(new Set((evidence?.skills || []).map((item) => item.name).filter(Boolean)));
+    const positions = evidence?.experience?.positions || [];
+    const projects = evidence?.projects || [];
+    const semanticAssessments = evidence?.relevance_assessments || [];
+    const projectAssessments = semanticAssessments.filter((item) => item.category === 'projects');
+    const experienceAssessments = semanticAssessments.filter((item) => item.category === 'experience');
+    const strongestCategories = CATEGORIES
+      .map((item) => ({ ...item, category: breakdown[item.key] }))
+      .filter((item) => item.category?.weight > 0 && item.category?.score != null)
+      .sort((left, right) => (right.category?.score ?? 0) - (left.category?.score ?? 0))
+      .slice(0, 3);
+    const reviewCategories = CATEGORIES.filter(({ key }) => {
+      const status = breakdown[key]?.evidence_status;
+      return status === 'INVALID_EVIDENCE' || status === 'MANUAL_REVIEW' || status === 'PENDING_EVIDENCE';
+    });
+
+    return (
+      <section className="cp-card">
+        <SectionHeading
+          icon={<Sparkles size={17} />}
+          title="Candidate capability summary"
+          description="Gemini extracts the resume profile and assesses it against this job's HR-approved requirements. Each match is backed by source excerpts."
+        />
+        {!evidence ? (
+          <div className="cp-pending-state">
+            <Clock3 size={22} />
+            <div><strong>Candidate summary is not available yet</strong><p>It appears after Gemini finishes reading the uploaded resume and the ATS evaluation is saved.</p></div>
+          </div>
+        ) : (
+          <div className="cp-section-stack">
+            <div>
+              <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Technical skills found in resume <b>{resumeSkills.length}</b></div>
+              <div className="cp-chip-list">
+                {resumeSkills.length
+                  ? resumeSkills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>)
+                  : <span className="cp-muted cp-small">No technical skills were extracted from the resume.</span>}
+              </div>
+            </div>
+
+            {result && (
+              <div>
+                <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Skills matched or partly matched to this JD <b>{result.matched_skills?.length || 0}</b></div>
+                <div className="cp-chip-list">
+                  {result.matched_skills?.length
+                    ? result.matched_skills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>)
+                    : <span className="cp-muted cp-small">No required skills have been confirmed as a match.</span>}
+                </div>
+                <div className="cp-skill-group-heading cp-skill-group-heading--danger mt-12"><XCircle size={16} /> Requirements not evidenced <b>{result.missing_skills?.length || 0}</b></div>
+                <div className="cp-chip-list">
+                  {result.missing_skills?.length
+                    ? result.missing_skills.map((skill) => <span className="cp-chip cp-chip--danger" key={skill}>{skill}</span>)
+                    : <span className="cp-muted cp-small">No required skill gaps were recorded.</span>}
+                </div>
+                <p className="cp-muted cp-small mt-8">“Not evidenced” means the uploaded resume did not provide enough supporting evidence. It does not prove the candidate cannot perform that skill.</p>
+                {semanticAssessments.filter((item) => item.category === 'skills').length > 0 && (
+                  <div className="cp-section-stack mt-12">
+                    <div className="cp-skill-group-heading">Why Gemini assessed these skills this way</div>
+                    {semanticAssessments.filter((item) => item.category === 'skills').map((item, index) => (
+                      <div className="cp-resume-record__assessment" key={index}>
+                        <span><b>{item.requirement}</b> · <StatusPill value={item.match_level} /></span>
+                        <p>{item.reason}</p>
+                        <EvidenceQuotes quotes={item.evidence} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {strongestCategories.length > 0 && (
+              <div>
+                <div className="cp-skill-group-heading">Strongest scored categories</div>
+                <div className="cp-fact-list">
+                  {strongestCategories.map((item) => (
+                    <div key={item.key}><span>{item.label}</span><strong>{item.category?.score?.toFixed(1)} / 100</strong></div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <div className="cp-skill-group-heading">Experience and internships found <b>{positions.length}</b></div>
+              {positions.length ? positions.map((position, index) => (
+                <div className="cp-resume-record" key={`${position.role_title}-${index}`}>
+                  <strong>{position.role_title}{position.company ? ` · ${position.company}` : ''}</strong>
+                  <span>{formatStatus(position.experience_type || 'unknown')} · {[position.start_date, position.end_date].filter(Boolean).join(' – ') || 'Dates not stated'}</span>
+                  {position.summary && <p>{position.summary}</p>}
+                  {experienceAssessments.filter((item) => (item.subject || '').toLowerCase() === position.role_title.toLowerCase()).map((item, assessmentIndex) => (
+                    <div className="cp-resume-record__assessment" key={assessmentIndex}>
+                      <span>JD relevance: <StatusPill value={item.match_level} /></span>
+                      <p>{item.reason}</p>
+                      <EvidenceQuotes quotes={item.evidence} />
+                    </div>
+                  ))}
+                </div>
+              )) : <p className="cp-muted cp-small">No employment, internship or other practical-role entries were extracted.</p>}
+            </div>
+
+            <div>
+              <div className="cp-skill-group-heading">Projects identified <b>{projects.length}</b></div>
+              {projects.length ? projects.map((project, index) => {
+                const assessments = projectAssessments.filter((item) => (item.subject || '').toLowerCase() === project.title.toLowerCase());
+                return (
+                  <div className="cp-resume-record" key={`${project.title}-${index}`}>
+                    <strong>{project.title}</strong>
+                    {project.summary && <p>{project.summary}</p>}
+                    {assessments.length ? assessments.map((item, assessmentIndex) => (
+                      <div className="cp-resume-record__assessment" key={assessmentIndex}>
+                        <span>Requirement: <b>{item.requirement}</b> · <StatusPill value={item.match_level} /></span>
+                        <p>{item.reason}</p>
+                        <EvidenceQuotes quotes={item.evidence} />
+                      </div>
+                    )) : <p className="cp-muted cp-small">Job relevance was not assessed in this saved evaluation. Reprocess the resume with the current Gemini assessment version.</p>}
+                  </div>
+                );
+              }) : <p className="cp-muted cp-small">No projects were extracted from the resume.</p>}
+            </div>
+
+            {reviewCategories.length > 0 && (
+              <div className="cp-recommendation-note">
+                <ShieldAlert size={17} />
+                <p>Evidence needs HR verification in: {reviewCategories.map((item) => item.label).join(', ')}. Open Category-wise scoring to see the exact reason and cited evidence.</p>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
 
   const renderResumeProfile = () => (
     <div className="cp-section-stack">
@@ -738,6 +889,7 @@ export default function CandidateDetail() {
       </aside>
 
       <main className="cp-main-stack">
+        {renderCandidateSummary()}
         {renderScoreSummary()}
         {renderCategoryScoring()}
         {renderSkillMatch()}
@@ -789,7 +941,7 @@ export default function CandidateDetail() {
       </nav>
 
       {activeTab === 'overview' && renderOverview()}
-      {activeTab === 'screening' && <div className="cp-section-stack">{renderScoreSummary()}{renderCategoryScoring()}{renderSkillMatch()}</div>}
+      {activeTab === 'screening' && <div className="cp-section-stack">{renderCandidateSummary()}{renderScoreSummary()}{renderCategoryScoring()}{renderSkillMatch()}</div>}
       {activeTab === 'resume' && renderResumeProfile()}
       {activeTab === 'history' && renderHistory()}
       {activeTab === 'assessments' && renderAssessments()}

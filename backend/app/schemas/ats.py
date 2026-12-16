@@ -115,6 +115,16 @@ class CandidateWorkPreferences(StrictSchema):
     preferred_locations: list[str] = Field(default_factory=list, max_length=20)
 
 
+class RequirementAssessment(StrictSchema):
+    """Gemini's qualitative JD-to-resume assessment; Python owns all numeric scoring."""
+    category: Literal["skills", "projects", "experience"]
+    requirement: str = Field(min_length=1, max_length=160)
+    match_level: Literal["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]
+    subject: str | None = Field(default=None, max_length=200)
+    reason: str = Field(min_length=1, max_length=800)
+    evidence: list[EvidenceQuote] = Field(default_factory=list)
+
+
 class CandidateEvidence(StrictSchema):
     # None means extraction has not supplied the category. [] means extraction
     # completed but found no relevant evidence in the resume.
@@ -124,6 +134,11 @@ class CandidateEvidence(StrictSchema):
     projects: list[ProjectEvidence] | None = None
     certifications: list[CertificationEvidence] | None = None
     location: LocationEvidence | None = None
+    # Qualitative Gemini assessments are tied to exact HR criteria and source
+    # excerpts. The scoring engine converts them to deterministic category scores.
+    relevance_assessments: list[RequirementAssessment] = Field(default_factory=list, max_length=300)
+    # Set by the trusted parser for the live Gemini pipeline; not supplied by Gemini.
+    semantic_assessments_required: bool = False
 
 
 class ATSJobCriteria(StrictSchema):
@@ -192,20 +207,40 @@ class ATSConfigUpdate(StrictSchema):
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
 
         weighted_criteria = (
-            (bool(criteria.required_skills), self.weights.skills),
+            ("Technical Skills", bool(criteria.required_skills), self.weights.skills),
             (
+                "Relevant Experience",
                 criteria.minimum_experience_years is not None
                 or criteria.minimum_relevant_experience_months is not None,
                 self.weights.experience,
             ),
-            (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education),
-            (bool(criteria.project_keywords or criteria.required_skills), self.weights.projects),
-            (bool(criteria.required_certifications), self.weights.certifications),
-            (bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed, self.weights.location),
+            (
+                "Education",
+                bool(criteria.minimum_education_level or criteria.relevant_education_fields),
+                self.weights.education,
+            ),
+            (
+                "Projects",
+                bool(criteria.project_keywords or criteria.required_skills),
+                self.weights.projects,
+            ),
+            ("Certifications", bool(criteria.required_certifications), self.weights.certifications),
+            (
+                "Location",
+                bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
+                self.weights.location,
+            ),
         )
-        if not any(configured and weight > 0 for configured, weight in weighted_criteria):
+        missing_weighted_categories = [
+            f"{label} has {weight:g}% weight but no active job requirement."
+            for label, configured, weight in weighted_criteria
+            if weight > 0 and not configured
+        ]
+        if missing_weighted_categories:
             raise ValueError(
-                "Assign a positive scoring weight to at least one configured ATS criterion before approval."
+                "Every ATS category with a positive weight must have an active requirement. "
+                + " ".join(missing_weighted_categories)
+                + " Add the requirement or explicitly set that category's weight to 0% and reallocate it."
             )
         return self
 
