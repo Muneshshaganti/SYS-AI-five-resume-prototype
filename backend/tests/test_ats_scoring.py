@@ -133,6 +133,55 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIn("at least 4 months", category["explanation"])
         self.assertEqual(result["scoring_version"], "2.7.0")
 
+    def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
+        criteria = ATSJobCriteria(
+            jd_role="java_developer_intern",
+            required_skills=[SkillRequirement(name="Java")],
+            minimum_relevant_experience_months=3,
+            experience_required=False,
+            counted_experience_types=["internship", "employment"],
+        )
+        weights = ATSWeights(
+            skills=85, experience=15, education=0,
+            projects=0, certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Java", evidence=[quote("Built a Java REST API")])],
+            experience=ExperienceEvidence(positions=[
+                ExperienceRecord(
+                    role_title="Java Developer Intern",
+                    experience_type="internship",
+                    company="Example Labs",
+                    start_date="2023",
+                    end_date="2024",
+                    evidence=[quote("Java Developer Intern at Example Labs, 2023 to 2024")],
+                )
+            ]),
+        )
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Java",
+                status="MATCH",
+                rationale="The resume shows implementation of a Java REST API.",
+                evidence=[quote("Built a Java REST API")],
+            )],
+            projects=[JobRequirementAssessment(
+                requirement="Java",
+                status="NO_MATCH",
+                rationale="No project evidence is being scored because project weight is zero.",
+                evidence=[],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["coverage_weight_pct"], 85.0)
+        self.assertEqual(result["overall_score"], 100.0)
+        self.assertEqual(result["screening_status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
+
     def test_optional_fresher_experience_is_excluded_not_scored_zero(self):
         criteria = ATSJobCriteria(
             required_skills=[SkillRequirement(name="Java")],
