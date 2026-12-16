@@ -35,8 +35,8 @@ const PROFILE_PRESETS: Record<PresetProfile, ProfilePreset> = {
   },
   fresher_internship: {
     label: 'Fresher / Internship',
-    description: 'Prioritizes skills and projects while counting relevant internships, apprenticeships, and trainee roles. Location is scored for on-site or hybrid jobs; no full-time history is required.',
-    weights: { skills: 35, experience: 10, education: 15, projects: 25, certifications: 5, location: 10 },
+    description: 'Prioritizes skills, projects, and relevant internships, apprenticeships, and trainee roles. Certifications are not scored unless HR adds specific required credentials. Location is scored for on-site or hybrid jobs.',
+    weights: { skills: 35, experience: 15, education: 15, projects: 25, certifications: 0, location: 10 },
   },
   junior_developer: {
     label: 'Junior developer',
