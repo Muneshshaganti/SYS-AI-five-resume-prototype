@@ -182,10 +182,18 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             else "REVIEW_REQUIRED" if expected_score >= float(thresholds.get("minimum_score", 60))
             else "BELOW_THRESHOLD"
         )
-        # A provisional score can be returned when enough valid categories
-        # meet the evidence threshold, but any invalid category keeps the
-        # overall screening status at MANUAL_REVIEW.
-        expected_status = "MANUAL_REVIEW" if category_needs_review else threshold_status
+        pending_category = any(
+            item.weight > 0 and item.evidence_status == "PENDING_EVIDENCE"
+            for item in payload.category_scores.values()
+        )
+        # A provisional score may be returned once evidence coverage meets
+        # the configured threshold. Invalid evidence uses MANUAL_REVIEW;
+        # unresolved but otherwise valid evidence uses REVIEW_REQUIRED.
+        expected_status = (
+            "MANUAL_REVIEW" if category_needs_review
+            else "REVIEW_REQUIRED" if pending_category
+            else threshold_status
+        )
         if payload.screening_status != expected_status:
             raise HTTPException(status_code=409, detail="The screening status does not match the verified evidence and HR-approved thresholds.")
         if payload.coverage_weight_pct < float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80)):
