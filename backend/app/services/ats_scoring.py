@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences
 
 
-SCORING_VERSION = "2.4.0"
+SCORING_VERSION = "2.5.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -657,6 +657,71 @@ def _rank(value: str | None) -> int | None:
     return None
 
 
+EDUCATION_EVIDENCE_PATTERNS: tuple[tuple[int, str, str], ...] = (
+    (6, "PhD / Doctorate", r"\b(?:ph\s*\.?\s*d\s*\.?|doctorate|doctoral degree|doctor of philosophy)\b"),
+    (5, "Master's degree", r"\b(?:master(?:'s)?(?: degree)?|postgraduate|m\s*\.?\s*tech\s*\.?|m\s*\.?\s*sc\s*\.?|mca|mba|master of (?:science|arts|technology|computer applications))\b"),
+    (4, "Bachelor's degree", r"\b(?:bachelor(?:'s)?(?: degree)?|undergraduate|graduate|b\s*\.?\s*tech\s*\.?|b\s*\.?\s*sc\s*\.?|bca|bba|bcom|b\s*\.?\s*com\s*\.?|b\s*\.\s*des\s*\.?|bdes|bfa|b\s*\.\s*arch\s*\.?|bachelor of (?:engineering|design|fine arts|arts|science|commerce|technology)|bachelor of engineering)\b"),
+    (3, "Associate degree", r"\b(?:associate(?:'s)?(?: degree)?|associate diploma)\b"),
+    (2, "Diploma", r"\b(?:diploma|polytechnic diploma)\b"),
+    (1, "Secondary / Higher Secondary", r"\b(?:higher secondary|senior secondary|secondary school|high school|12th(?: grade)?|class xii|intermediate|10\s*\+\s*2)\b"),
+)
+
+
+def _rank_from_education_text(value: str | None) -> int | None:
+    """Map only explicit, recognized qualification wording to an education band."""
+    text = value or ""
+    if not text.strip():
+        return None
+    direct = _rank(text)
+    if direct is not None:
+        return direct
+    matched = [rank for rank, _label, pattern in EDUCATION_EVIDENCE_PATTERNS if re.search(pattern, text, re.IGNORECASE)]
+    return max(matched) if matched else None
+
+
+def _rank_from_verified_education_quotes(quotes: list[EvidenceQuote]) -> tuple[int | None, str | None]:
+    """Recover a degree band only from verbatim resume excerpts already source-validated."""
+    candidates: list[tuple[int, str]] = []
+    for quote in quotes:
+        text = quote.text
+        if re.search(r"\b(?:currently pursuing|pursuing|in progress|expected to graduate|expected graduation)\b", text, re.IGNORECASE):
+            continue
+        for rank, label, pattern in EDUCATION_EVIDENCE_PATTERNS:
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                candidates.append((rank, match.group(0).strip()))
+    if not candidates:
+        return None, None
+    rank, literal = max(candidates, key=lambda item: item[0])
+    return rank, literal
+
+
+def _minimum_education_rank(minimum: str | None) -> tuple[int | None, str | None]:
+    """Resolve a simple minimum or the lowest explicitly listed alternative.
+
+    Job descriptions often use wording such as 'Any Graduate / Diploma /
+    Degree'. Slash/or-separated qualifications are alternatives, so the
+    lowest stated qualification is the acceptance floor rather than an
+    inferred requirement for the highest option.
+    """
+    if not minimum or not minimum.strip():
+        return None, None
+    direct = _rank(minimum)
+    if direct is not None:
+        return direct, minimum
+    alternatives = re.split(r"\s*(?:/|\bor\b|\bor equivalent\b)\s*", minimum, flags=re.IGNORECASE)
+    ranks: list[tuple[int, str]] = []
+    for alternative in alternatives:
+        rank = _rank_from_education_text(alternative)
+        if rank is not None:
+            ranks.append((rank, alternative.strip()))
+    if ranks:
+        rank, label = min(ranks, key=lambda item: item[0])
+        return rank, label
+    fallback = _rank_from_education_text(minimum)
+    return (fallback, minimum) if fallback is not None else (None, None)
+
+
 def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
     minimum, fields = criteria.minimum_education_level, criteria.relevant_education_fields
     if not minimum and not fields:
@@ -665,9 +730,8 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
     if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Education evidence is not available.")
 
-    # Gemini stores evidence both at the education-summary level and on each
-    # education record. Use both; do not discard a valid degree because its
-    # verbatim excerpt was attached only to the nested B.Tech/HSC/SSC record.
+    # Education may be summarized at the top level or attached only to nested
+    # records. Score from the union of source-validated excerpts.
     records = item.records or []
     all_quotes = list(item.evidence or [])
     for record in records:
@@ -683,24 +747,44 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
             supported_qualifications.append(record.qualification)
 
     candidate_qualification = None
-    if item.qualification in supported_qualifications:
-        candidate_qualification = item.qualification
-    elif supported_qualifications:
+    candidate_rank = None
+    if supported_qualifications:
         candidate_qualification = max(
             supported_qualifications,
-            key=lambda value: _rank(value) if _rank(value) is not None else -1,
+            key=lambda value: _rank_from_education_text(value) or -1,
         )
+        candidate_rank = _rank_from_education_text(candidate_qualification)
+
+    # Some resumes spell a degree with its abbreviation (for example B.Des),
+    # while an extractor may expand the label (Bachelor of Design). If the
+    # structured label is not a literal match, map only an explicit degree
+    # token found in a verbatim, already source-validated education excerpt.
+    if candidate_rank is None:
+        candidate_rank, evidence_label = _rank_from_verified_education_quotes(all_quotes)
+        if candidate_rank is not None:
+            candidate_qualification = evidence_label
 
     parts, explanations = [], []
     if minimum:
-        if not candidate_qualification:
-            return _empty_category(weight, "INVALID_EVIDENCE", "No qualification value could be verified against its cited education record.")
-        candidate_rank, required_rank = _rank(candidate_qualification), _rank(minimum)
-        if candidate_rank is None or required_rank is None:
-            return _empty_category(weight, "MANUAL_REVIEW", "The qualification could not be mapped safely; manual review is required.")
+        required_rank, accepted_label = _minimum_education_rank(minimum)
+        if candidate_rank is None:
+            return _empty_category(
+                weight,
+                "MANUAL_REVIEW",
+                "The education excerpt is source-verified, but it does not contain a qualification that can be mapped safely. HR must verify this category.",
+            )
+        if required_rank is None:
+            return _empty_category(
+                weight,
+                "MANUAL_REVIEW",
+                "The approved minimum qualification could not be mapped to a supported education level. HR must verify the requirement.",
+            )
         level_score = 100.0 if candidate_rank >= required_rank else candidate_rank / required_rank * 100.0
         parts.append((level_score, 0.7 if fields else 1.0))
-        explanations.append(f"Verified qualification: {candidate_qualification}; minimum: {minimum}.")
+        explanations.append(
+            f"Verified qualification evidence: {candidate_qualification} (level {candidate_rank}); "
+            f"minimum accepted qualification: {accepted_label} (level {required_rank})."
+        )
 
     candidate_fields: list[str] = []
     if item.field_of_study and _quotes_contain(all_quotes, item.field_of_study):
@@ -725,6 +809,8 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
             else "The verified field of study does not match the configured relevant education fields."
         )
 
+    if not parts:
+        return _empty_category(weight, "PENDING_EVIDENCE", "No source-backed education criterion could be evaluated.")
     score = sum(value * factor for value, factor in parts) / sum(factor for _, factor in parts)
     return {
         "score": round(score, 2), "weight": weight, "weighted_points": None,
