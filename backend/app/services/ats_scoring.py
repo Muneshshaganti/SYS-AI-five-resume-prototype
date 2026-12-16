@@ -701,7 +701,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         score = min(100.0, months / target_months * 100.0) if target_months > 0 else 100.0
         if date_months:
             explanation = (
-                f"Verified role-relevant practical experience: {months:g} adjusted months from month-level date ranges; "
+                f"Verified role-relevant practical experience: {months:g} months (relevance-adjusted) from month-level date ranges; "
                 f"HR target: {target_months:g} months. Direct matches receive full credit, partial matches half credit, and overlapping months are counted once."
             )
         else:
