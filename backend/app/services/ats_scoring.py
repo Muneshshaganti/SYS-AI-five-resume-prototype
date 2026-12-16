@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote
 
 
-SCORING_VERSION = "2.6.0"
+SCORING_VERSION = "2.7.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -245,58 +245,77 @@ def validate_weighted_criteria_defined(
     criteria: ATSJobCriteria | dict[str, Any],
     weights: ATSWeights | dict[str, Any],
 ) -> ATSJobCriteria:
-    """Validate categories that need explicit targets before weighted scoring.
-
-    Project scoring requires project keywords or falls back to the job's
-    configured required skills and aliases. Certifications are only scored
-    when the job specifies required certification titles; otherwise they remain
-    visible as candidate evidence but are excluded from the score.
-    """
+    """Require a real job-specific requirement for every positive ATS weight."""
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
-    missing: list[str] = []
-
     checks = (
-        ("skills", bool(criteria.required_skills), "at least one required skill"),
+        ("Technical Skills", "skills", bool(criteria.required_skills), "required skills"),
         (
+            "Relevant Experience",
             "experience",
             criteria.minimum_experience_years is not None
             or criteria.minimum_relevant_experience_months is not None,
-            "a minimum professional experience in years or a relevant practical-experience target in months",
+            "a professional-years or relevant-practical-months target",
         ),
         (
+            "Education",
             "education",
             bool(criteria.minimum_education_level or criteria.relevant_education_fields),
             "a minimum qualification or relevant education field",
         ),
         (
+            "Projects",
             "projects",
             bool(criteria.project_keywords or criteria.required_skills),
-            "project keywords or at least one required job skill for project-relevance matching",
+            "project requirements or required skills for relevance assessment",
         ),
         (
+            "Certifications",
+            "certifications",
+            bool(criteria.required_certifications),
+            "at least one required certification title",
+        ),
+        (
+            "Location",
             "location",
             not criteria.remote_allowed and bool(criteria.allowed_locations or criteria.location),
-            "at least one allowed work location (or set Location weight to 0 for remote roles)",
+            "an allowed work location (remote roles must set this weight to 0%)",
         ),
     )
-    for category, configured, requirement in checks:
-        weight = getattr(weights, category)
-        if weight > 0 and not configured:
-            label = category.replace("_", " ").title()
-            missing.append(f"{label} has {weight:g}% weight but is missing {requirement}.")
-
+    missing = [
+        f"{label} has {getattr(weights, field):g}% weight but is missing {requirement}."
+        for label, field, configured, requirement in checks
+        if getattr(weights, field) > 0 and not configured
+    ]
     if missing:
         raise ValueError(
             "Every positive ATS weight must have an active requirement. "
             + " ".join(missing)
-            + " Add the requirement to this job and its approved JD, or set that category's weight to 0."
+            + " Add a real job requirement or set that category to 0% and reallocate its weight."
         )
     return criteria
 
 
 def _quotes_contain(quotes: list[Any] | None, phrase: str) -> bool:
     return any(_phrase_in(item.text, phrase) for item in (quotes or []))
+
+
+def _relevance_assessments(evidence: CandidateEvidence, category: str, requirement: str, subject: str | None = None):
+    """Return Gemini's source-backed qualitative assessments for one HR criterion."""
+    matches = [
+        item for item in (evidence.relevance_assessments or [])
+        if item.category == category
+        and normalize(item.requirement) == normalize(requirement)
+        and (
+            subject is None
+            or normalize(item.subject or "") == normalize(subject)
+        )
+    ]
+    return matches
+
+
+def _assessment_factor(match_level: str) -> float:
+    return {"MATCH": 1.0, "PARTIAL": 0.5, "NO_MATCH": 0.0}.get(match_level, -1.0)
 
 
 def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
@@ -308,37 +327,72 @@ def _score_skills(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight:
 
     matched, missing, citations = [], [], []
     total_importance = sum(x.importance for x in requirements)
-    matched_importance = 0
-    for requirement in requirements:
-        requirement_key = normalize(requirement.name)
-        accepted = {_canonical_skill(term) for term in [requirement.name, *requirement.aliases]}
-        group = SKILL_EQUIVALENCE_GROUPS.get(requirement_key)
-        minimum_matches = SKILL_GROUP_MINIMUM_MATCHES.get(requirement_key, 1)
-        if group:
-            accepted.update(group)
+    matched_importance = 0.0
+    partially_matched = 0
 
-        supported: dict[str, Any] = {}
-        for item in evidence.skills:
-            candidate_key = _canonical_skill(item.name)
-            if candidate_key not in accepted or not _has_evidence(item.evidence):
+    if evidence.relevance_assessments:
+        unresolved = []
+        for requirement in requirements:
+            assessments = _relevance_assessments(evidence, "skills", requirement.name)
+            if len(assessments) != 1:
+                unresolved.append(requirement.name)
                 continue
-            # Evidence must explicitly contain the extracted skill name. This
-            # prevents a taxonomy mapping from inventing candidate experience.
-            if not _quotes_contain(item.evidence, item.name):
+            assessment = assessments[0]
+            factor = _assessment_factor(assessment.match_level)
+            if factor < 0:
+                unresolved.append(requirement.name)
                 continue
-            supported.setdefault(candidate_key, item)
-
-        if len(supported) >= minimum_matches:
-            matched.append(requirement.name)
-            matched_importance += requirement.importance
-            for found in supported.values():
-                citations.extend(
-                    {"requirement": requirement.name, "candidate_skill": found.name, **quote.model_dump()}
-                    for quote in found.evidence
-                    if _phrase_in(quote.text, found.name)
-                )
-        else:
-            missing.append(requirement.name)
+            if factor > 0 and not _has_evidence(assessment.evidence):
+                unresolved.append(requirement.name)
+                continue
+            matched_importance += requirement.importance * factor
+            if assessment.match_level == "MATCH":
+                matched.append(requirement.name)
+            elif assessment.match_level == "PARTIAL":
+                matched.append(f"{requirement.name} (partial)")
+                partially_matched += 1
+            else:
+                missing.append(requirement.name)
+            citations.extend(
+                {"requirement": requirement.name, "match_level": assessment.match_level, **quote.model_dump()}
+                for quote in assessment.evidence
+            )
+        if unresolved:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Gemini did not return a complete, source-backed assessment for every required skill: "
+                + ", ".join(unresolved)
+                + ". No category score is published until the missing assessments are verified.",
+            ), [], [item.name for item in requirements]
+    else:
+        # Backward-compatible path for older saved evidence. New Gemini
+        # extraction prompts request semantic criterion assessments.
+        for requirement in requirements:
+            requirement_key = normalize(requirement.name)
+            accepted = {_canonical_skill(term) for term in [requirement.name, *requirement.aliases]}
+            group = SKILL_EQUIVALENCE_GROUPS.get(requirement_key)
+            minimum_matches = SKILL_GROUP_MINIMUM_MATCHES.get(requirement_key, 1)
+            if group:
+                accepted.update(group)
+            supported: dict[str, Any] = {}
+            for item in evidence.skills:
+                candidate_key = _canonical_skill(item.name)
+                if candidate_key not in accepted or not _has_evidence(item.evidence):
+                    continue
+                if not _quotes_contain(item.evidence, item.name):
+                    continue
+                supported.setdefault(candidate_key, item)
+            if len(supported) >= minimum_matches:
+                matched.append(requirement.name)
+                matched_importance += requirement.importance
+                for found in supported.values():
+                    citations.extend(
+                        {"requirement": requirement.name, "candidate_skill": found.name, **quote.model_dump()}
+                        for quote in found.evidence if _phrase_in(quote.text, found.name)
+                    )
+            else:
+                missing.append(requirement.name)
 
     score = round(matched_importance / total_importance * 100, 2) if total_importance else None
     return {
@@ -413,8 +467,24 @@ def _classify_experience_type(position: Any) -> str:
     return "unknown"
 
 
-def _experience_record_is_relevant(criteria: ATSJobCriteria, position: Any) -> bool:
-    """Match cited work to the approved role's skill, project, and role-family terms."""
+def _experience_record_is_relevant(
+    criteria: ATSJobCriteria,
+    position: Any,
+    evidence: CandidateEvidence | None = None,
+) -> bool:
+    """Use Gemini's cited role-to-JD assessment when available, else legacy phrase matching."""
+    if evidence is not None and evidence.relevance_assessments:
+        assessments = _relevance_assessments(
+            evidence, "experience", "role_relevance", position.role_title
+        )
+        if not assessments:
+            return False
+        assessment = assessments[0]
+        if assessment.match_level not in {"MATCH", "PARTIAL"} or not _has_evidence(assessment.evidence):
+            return False
+        role_quote_texts = {normalize(quote.text) for quote in (position.evidence or [])}
+        return all(normalize(quote.text) in role_quote_texts for quote in assessment.evidence)
+
     source = " ".join(quote.text for quote in (position.evidence or []))
     if not source.strip():
         return False
@@ -539,7 +609,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
 
         allowed_types = set(criteria.counted_experience_types)
         eligible = [p for p in positions if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types]
-        relevant = [p for p in eligible if _experience_record_is_relevant(criteria, p)]
+        relevant = [p for p in eligible if _experience_record_is_relevant(criteria, p, evidence)]
         if not relevant:
             if criteria.experience_required:
                 return {"score": 0.0, "weight": weight, "weighted_points": None, "evidence_status": "SCORED", "explanation": "No qualifying role-relevant practical experience was evidenced for this mandatory requirement. Unrelated internships and jobs are not credited.", "evidence": [q.model_dump() for p in eligible for q in p.evidence]}
@@ -848,29 +918,76 @@ def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weigh
     usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
     total_importance = sum(importance for _label, _terms, importance in requirements)
     matched, missing, citations = [], [], []
-    matched_importance = 0
+    matched_importance = 0.0
+    partially_matched = 0
 
-    for label, accepted_terms, importance in requirements:
-        supporting = []
-        for project in usable:
-            for quote in project.evidence:
-                for term in accepted_terms:
-                    if _phrase_in(quote.text, term):
-                        supporting.append((project, quote, term))
-        if supporting:
-            matched.append(label)
-            matched_importance += importance
+    if evidence.relevance_assessments:
+        unresolved = []
+        project_titles = {normalize(project.title): project for project in usable}
+        for label, _accepted_terms, importance in requirements:
+            assessments = _relevance_assessments(evidence, "projects", label)
+            if not assessments:
+                unresolved.append(label)
+                continue
+            factor = max((_assessment_factor(item.match_level) for item in assessments), default=-1.0)
+            if factor < 0:
+                unresolved.append(label)
+                continue
+            supporting = []
+            for assessment in assessments:
+                item_factor = _assessment_factor(assessment.match_level)
+                if item_factor <= 0:
+                    continue
+                project = project_titles.get(normalize(assessment.subject or ""))
+                if project is None or not _has_evidence(assessment.evidence):
+                    unresolved.append(label)
+                    continue
+                project_quote_texts = {normalize(quote.text) for quote in project.evidence}
+                for quote in assessment.evidence:
+                    if normalize(quote.text) not in project_quote_texts:
+                        unresolved.append(label)
+                        continue
+                    supporting.append((assessment, project, quote))
+            if unresolved:
+                continue
+            matched_importance += importance * factor
+            best = max(assessments, key=lambda item: _assessment_factor(item.match_level))
+            if best.match_level == "PARTIAL":
+                matched.append(f"{label} (partial)")
+                partially_matched += 1
+            elif best.match_level == "MATCH":
+                matched.append(label)
+            else:
+                missing.append(label)
             citations.extend(
-                {
-                    "requirement": label,
-                    "project": project.title,
-                    "matched_term": term,
-                    **quote.model_dump(),
-                }
-                for project, quote, term in supporting
+                {"requirement": label, "project": project.title, "match_level": assessment.match_level, **quote.model_dump()}
+                for assessment, project, quote in supporting
             )
-        else:
-            missing.append(label)
+        if unresolved:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Gemini did not return complete project relevance assessments tied to verified project excerpts for: "
+                + ", ".join(sorted(set(unresolved)))
+                + ". Project presence or a title alone never earns points.",
+            ), [], [label for label, _terms, _importance in requirements]
+    else:
+        for label, accepted_terms, importance in requirements:
+            supporting = []
+            for project in usable:
+                for quote in project.evidence:
+                    for term in accepted_terms:
+                        if _phrase_in(quote.text, term):
+                            supporting.append((project, quote, term))
+            if supporting:
+                matched.append(label)
+                matched_importance += importance
+                citations.extend(
+                    {"requirement": label, "project": project.title, "matched_term": term, **quote.model_dump()}
+                    for project, quote, term in supporting
+                )
+            else:
+                missing.append(label)
 
     score = round(matched_importance / total_importance * 100, 2) if total_importance else 0.0
     return {
