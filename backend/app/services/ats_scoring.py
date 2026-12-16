@@ -1286,6 +1286,20 @@ def calculate_ats_score(
                 f"The score {score_band}, but some weighted evidence is still pending. HR must verify the following before deciding: "
                 + "; ".join(pending_details) + ".",
             ]
+            if missing_skills:
+                explanation_parts.append(
+                    "Unmatched configured skills: " + ", ".join(missing_skills) + "."
+                )
+            excluded = [
+                category_labels[name]
+                for name, category in categories.items()
+                if category["weight"] == 0
+            ]
+            if excluded:
+                explanation_parts.append(
+                    "Not included in this score because their HR-configured weights are 0%: "
+                    + ", ".join(excluded) + "."
+                )
         else:
             status = (
                 "STRONG_MATCH" if overall >= thresholds.strong_match_score
