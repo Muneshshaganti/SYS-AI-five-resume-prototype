@@ -1276,7 +1276,7 @@ def calculate_ats_score(
             score_band = (
                 "meets the strong-match threshold"
                 if overall >= thresholds.strong_match_score
-                else "meets the minimum screening threshold"
+                else "meets the minimum screening threshold but is below the strong-match threshold"
                 if overall >= thresholds.minimum_score
                 else "is below the minimum screening threshold"
             )
