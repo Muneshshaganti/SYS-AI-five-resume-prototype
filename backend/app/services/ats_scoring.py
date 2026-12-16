@@ -658,12 +658,12 @@ def _rank(value: str | None) -> int | None:
 
 
 EDUCATION_EVIDENCE_PATTERNS: tuple[tuple[int, str, str], ...] = (
-    (6, "PhD / Doctorate", r"\b(?:ph\s*\.?\s*d\s*\.?|doctorate|doctoral degree|doctor of philosophy)(?=\\W|$)"),
-    (5, "Master's degree", r"\b(?:master(?:'s)?(?: degree)?|postgraduate|m\s*\.?\s*tech\s*\.?|m\s*\.\s*e\s*\.?|m\s*\.?\s*sc\s*\.?|mca|mba|master of (?:science|arts|technology|computer applications|design|fine arts))(?=\\W|$)"),
-    (4, "Bachelor's degree", r"\b(?:bachelor(?:'s)?(?: degree)?|undergraduate|graduate|b\s*\.?\s*tech\s*\.?|b\s*\.\s*e\s*\.?|b\s*\.?\s*sc\s*\.?|bca|bba|bcom|b\s*\.?\s*com\s*\.?|b\s*\.\s*des\s*\.?|bdes|bfa|b\s*\.\s*arch\s*\.?|bachelor of (?:engineering|design|fine arts|arts|science|commerce|technology)|bachelor of engineering)(?=\\W|$)"),
-    (3, "Associate degree", r"\b(?:associate(?:'s)?(?: degree)?|associate diploma)(?=\\W|$)"),
-    (2, "Diploma", r"\b(?:diploma|polytechnic diploma)(?=\\W|$)"),
-    (1, "Secondary / Higher Secondary", r"\b(?:higher secondary|senior secondary|secondary school|high school|12th(?: grade)?|class xii|intermediate|10\s*\+\s*2)(?=\\W|$)"),
+    (6, "PhD / Doctorate", r"\b(?:ph\s*\.?\s*d\s*\.?|doctorate|doctoral degree|doctor of philosophy)(?=\W|$)"),
+    (5, "Master's degree", r"\b(?:master(?:'s)?(?: degree)?|postgraduate|m\s*\.?\s*tech\s*\.?|m\s*\.\s*e\s*\.?|m\s*\.?\s*sc\s*\.?|mca|mba|master of (?:science|arts|technology|computer applications|design|fine arts))(?=\W|$)"),
+    (4, "Bachelor's degree", r"\b(?:bachelor(?:'s)?(?: degree)?|undergraduate|graduate|b\s*\.?\s*tech\s*\.?|b\s*\.\s*e\s*\.?|b\s*\.?\s*sc\s*\.?|bca|bba|bcom|b\s*\.?\s*com\s*\.?|b\s*\.\s*des\s*\.?|bdes|bfa|b\s*\.\s*arch\s*\.?|bachelor of (?:engineering|design|fine arts|arts|science|commerce|technology)|bachelor of engineering)(?=\W|$)"),
+    (3, "Associate degree", r"\b(?:associate(?:'s)?(?: degree)?|associate diploma)(?=\W|$)"),
+    (2, "Diploma", r"\b(?:diploma|polytechnic diploma)(?=\W|$)"),
+    (1, "Secondary / Higher Secondary", r"\b(?:higher secondary|senior secondary|secondary school|high school|12th(?: grade)?|class xii|intermediate|10\s*\+\s*2)(?=\W|$)"),
 )
 
 
