@@ -542,13 +542,8 @@ export default function ATSConfig() {
     if (extracted.requiredCertifications) activeKeys.push('certifications');
     if (extracted.allowedLocations && !extracted.remoteAllowed) activeKeys.push('location');
 
-    const redistributed = redistributeWeightsForCriteria(weights, activeKeys);
-    const removedWeightedCategories = (Object.keys(DEFAULT_WEIGHTS) as WeightKey[])
-      .some((key) => !activeKeys.includes(key) && Number(weights[key]) > 0);
-    if (activeKeys.length && removedWeightedCategories) {
-      setWeights(redistributed);
-      setRecruitmentProfile('custom');
-    }
+    // Preserve the percentages chosen by HR. Missing criteria are shown as
+    // blockers; the UI must never silently move weight between categories.
     autoAppliedJdRef.current = sourceKey;
   }, [approvedJD, configured, loadingConfig, selectedJob, selectedJobId, jdRole, weights]);
 
@@ -561,7 +556,7 @@ export default function ATSConfig() {
     { key: 'experience', configured: minimumExperience.trim() !== '' || minimumPracticalExperienceMonths.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
     { key: 'projects', configured: projectKeywords.trim() !== '' || parseSkills(requiredSkills).length > 0, weight: weights.projects, label: 'Projects' },
-    { key: 'certifications', configured: requiredCertifications.trim() !== '' || weights.certifications > 0, weight: weights.certifications, label: 'Certifications' },
+    { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
     { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
@@ -647,7 +642,7 @@ export default function ATSConfig() {
     if (!hasWeightedCriterion) errors.push('Configure at least one requirement with a positive scoring weight.');
     if (!criterionCategories.some((item) => item.configured)) errors.push('Add at least one job-specific requirement.');
     if (unusedWeightCategories.length) {
-      errors.push('Every positive weight must have an active requirement. Add requirements for ' + unusedWeightCategories.map((item) => item.label).join(', ') + ', or rebalance the weights across configured categories.');
+      errors.push('These positive-weight categories have no configured requirement: ' + unusedWeightCategories.map((item) => item.label).join(', ') + '. Add the real job requirement or set the category weight to 0% and reallocate it yourself.');
     }
     if (jdRequirementGaps.length) {
       errors.push('The approved JD does not contain these active scoring requirements: ' + jdRequirementGaps.join('; ') + '. Update the approved JD or remove these requirements before saving.');
@@ -850,35 +845,16 @@ export default function ATSConfig() {
       return;
     }
 
-    // A missing optional category must not force HR to invent a JD requirement.
-    // Automatically set unsupported positive-weight categories to 0% and
-    // redistribute their share across the categories with real requirements.
-    const activeWeightKeys = criterionCategories
-      .filter((item) => item.configured)
-      .map((item) => item.key);
-    const hasUnusedPositiveWeights = unusedWeightCategories.length > 0;
-    const saveWeights = hasUnusedPositiveWeights && activeWeightKeys.length
-      ? redistributeWeightsForCriteria(weights, activeWeightKeys)
-      : weights;
-    const saveProfile: RecruitmentProfile = hasUnusedPositiveWeights && activeWeightKeys.length
-      ? 'custom'
-      : recruitmentProfile;
-    const blockingErrors = hasUnusedPositiveWeights
-      ? validationErrors.filter((message) => !message.startsWith('Every positive weight must have an active requirement.'))
-      : validationErrors;
-
-    if (hasUnusedPositiveWeights && activeWeightKeys.length) {
-      setWeights(saveWeights);
-      setRecruitmentProfile('custom');
-    }
-
-    if (blockingErrors.length > 0 || (hasUnusedPositiveWeights && activeWeightKeys.length === 0) || !valid && !hasUnusedPositiveWeights) {
-      const message = blockingErrors[0]
-        || 'Add at least one requirement before allocating ATS scoring weight.';
-      setSaveError(blockingErrors.join(' ') || message);
+    // HR owns the exact weight allocation. Never silently redistribute
+    // percentages when one of the selected categories lacks criteria.
+    if (validationErrors.length > 0 || !valid) {
+      const message = validationErrors[0] || 'Complete the ATS configuration before approval.';
+      setSaveError(validationErrors.join(' '));
       toast.error(message);
       return;
     }
+    const saveWeights = weights;
+    const saveProfile: RecruitmentProfile = recruitmentProfile;
 
     setSaving(true);
     try {
@@ -908,9 +884,7 @@ export default function ATSConfig() {
         },
       });
       setConfigured(true);
-      toast.success(hasUnusedPositiveWeights
-        ? 'Unused weight was redistributed across configured requirements. ATS configuration saved and approved.'
-        : 'ATS configuration saved and approved for this job.');
+      toast.success('ATS configuration saved and approved for this job. HR-selected weights were preserved exactly.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
       const detail = error?.response?.data?.detail;
@@ -928,8 +902,8 @@ export default function ATSConfig() {
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
     { key: 'experience', label: 'Relevant Experience', description: "Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts" },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
-    { key: 'projects', label: 'Projects', description: 'Evidence-backed project presence, or relevance matching when keywords are specified' },
-    { key: 'certifications', label: 'Certifications', description: 'Evidence-backed certification presence, or title matching when names are specified' },
+    { key: 'projects', label: 'Projects', description: 'Gemini assesses actual project relevance to the JD; a project title or presence alone earns no points' },
+    { key: 'certifications', label: 'Certifications', description: 'Only HR-configured required certification titles contribute to this category' },
     { key: 'location', label: 'Location', description: 'Current or preferred work location and confirmed relocation preference; unknown suitability goes to HR review' },
   ];
 
@@ -1286,7 +1260,7 @@ export default function ATSConfig() {
         <section className="card card-pad">
           <div className="section-title">Weighted scoring criteria</div>
           <p className="text-xs text-slate mb-12">
-            Gemini extracts all six resume categories for every candidate, regardless of scoring weight. These percentages control only the deterministic ATS score; a 0% category is still available in the candidate evidence profile.
+            Gemini reads all six resume categories and semantically assesses required skills, project relevance and role relevance against this approved JD. Python verifies every cited excerpt and calculates the exact weighted score. A 0% category is still extracted for the candidate profile but does not affect ranking.
           </p>
           {categories.map((category) => (
             <div className="field" key={category.key}>
@@ -1335,7 +1309,7 @@ export default function ATSConfig() {
               ? '100% allocated. The backend rejects any configuration whose six weights do not total exactly 100%.'
               : 'The weights must add up to exactly 100% before this configuration can be saved.'}
           </p>
-          <p className="text-xs text-slate mt-8">Python calculates the score. Gemini supplies structured evidence; it does not decide the candidate’s score.</p>
+          <p className="text-xs text-slate mt-8">Gemini returns MATCH, PARTIAL, NO MATCH or INSUFFICIENT EVIDENCE with resume excerpts. Python converts those verified assessments into scores using HR's weights; Gemini never returns the numeric ATS score or hiring decision.</p>
         </section>
 
           <section className="card card-pad">
@@ -1359,7 +1333,7 @@ export default function ATSConfig() {
       <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
         <div className="section-title">ATS requirements linked to the job JD</div>
         <p className="text-xs text-slate mb-12">
-          The approved JD is the source of role-specific requirements. HR controls the weights independently. Projects and Certifications can use source-backed evidence-presence scoring when no keywords or certificate titles are specified; add exact targets in Advanced when relevance or title matching is required.
+          The approved JD is the source of role-specific requirements. HR controls the weights independently. Every positive-weight category must have a real requirement before approval. Project relevance is assessed by Gemini against the actual project work; certification scoring requires explicit job-required certification titles.
         </p>
         <div className="ats-jd-approval__notice" role="status">
           {approvedJD
@@ -1372,7 +1346,7 @@ export default function ATSConfig() {
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
               <textarea id="required-skills" rows={4} value={requiredSkills} onChange={(event) => setRequiredSkills(event.target.value)} placeholder={'Python | py, python3 | 5\nFastAPI | fast api | 3'} />
-              <div className="text-xs text-slate">One skill per line: <code>name | aliases separated by commas | importance 1–5</code>. A skill counts only when its alias appears in a cited resume excerpt.</div>
+              <div className="text-xs text-slate">One skill per line: <code>name | aliases separated by commas | importance 1–5</code>. Gemini can recognise a demonstrated capability even when the resume uses different wording, but every match must be supported by a verbatim resume excerpt.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-experience">Minimum relevant experience (years)</label>
@@ -1403,7 +1377,7 @@ export default function ATSConfig() {
                   </label>
                 ))}
               </div>
-              <div className="text-xs text-slate mt-6">For a fresher, no qualifying record means Experience is excluded from the score when optional; it does not become zero.</div>
+              <div className="text-xs text-slate mt-6">For a fresher, internships, apprenticeships and trainee roles can count when HR includes those role types and Gemini finds the work relevant to the JD. If experience is optional and none is evidenced, this category is marked Not Applicable rather than scored as zero.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-education">Minimum qualification</label>
