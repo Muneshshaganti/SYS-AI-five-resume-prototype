@@ -1,6 +1,9 @@
 # Retain the existing resume/Lambda dependencies for backend tests and scripts.
 -r requirements_s3.txt
 
+# Boto3 CRT support is required to read AWS CLI `aws login` sessions locally.
+boto3[crt]>=1.41,<2.0
+
 # FastAPI application and validation
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.30,<1.0
