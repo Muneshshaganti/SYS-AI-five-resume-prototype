@@ -119,6 +119,48 @@ def get_all_jobs(
     }
 
 
+@router.delete("/{job_id}")
+def delete_draft_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role("HR Admin")),
+):
+    """Delete an unused draft only; never remove published jobs or application history."""
+    job = db.query(Job).filter(Job.id == job_id).with_for_update().first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if (job.status or "").casefold() != "draft":
+        raise HTTPException(status_code=409, detail="Only draft jobs can be deleted")
+
+    application_count = (
+        db.query(func.count(Application.id))
+        .filter(Application.job_id == job_id)
+        .scalar()
+        or 0
+    )
+    if application_count:
+        raise HTTPException(
+            status_code=409,
+            detail="This draft cannot be deleted because it already has applications. Close the job to preserve candidate history.",
+        )
+
+    try:
+        db.delete(job)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This draft could not be deleted because related recruitment records still exist.",
+        ) from exc
+
+    return {
+        "status": "success",
+        "message": "Draft job deleted successfully",
+        "job_id": job_id,
+    }
+
+
 @router.get("/open")
 def get_public_open_jobs(db: Session = Depends(get_db)):
     """Return only public openings that have an explicitly HR-approved ATS config."""
