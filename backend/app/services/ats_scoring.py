@@ -968,7 +968,7 @@ def _score_projects(
             semantic_basis = "the configured project-relevance requirements"
         elif criteria.required_skills:
             semantic_requirements = [(item.name, item.importance) for item in criteria.required_skills]
-            semantic_basis = "the HR-approved required skills as the explicitly configured project-relevance fallback"
+            semantic_basis = "the HR-approved required skills as the fallback because no separate project requirements were entered"
         else:
             return _empty_category(
                 weight,
