@@ -126,6 +126,26 @@ class CandidateEvidence(StrictSchema):
     location: LocationEvidence | None = None
 
 
+class JobRequirementAssessment(StrictSchema):
+    requirement: str = Field(min_length=1, max_length=160)
+    status: Literal["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]
+    rationale: str = Field(min_length=1, max_length=1000)
+    evidence: list[EvidenceQuote] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def positive_matches_need_source_evidence(self):
+        if self.status in {"MATCH", "PARTIAL"} and not self.evidence:
+            raise ValueError("MATCH and PARTIAL assessments require at least one resume excerpt.")
+        return self
+
+
+class JobFitAssessment(StrictSchema):
+    # These are semantic classifications, not numeric scores. Python applies
+    # HR-configured weights and keeps the final score deterministic.
+    skills: list[JobRequirementAssessment] = Field(default_factory=list)
+    projects: list[JobRequirementAssessment] = Field(default_factory=list)
+
+
 class ATSJobCriteria(StrictSchema):
     jd_role: Literal[
         "devops_engineer_intern",
@@ -334,6 +354,7 @@ class ATSResultSyncRequest(StrictSchema):
     explanation: str = Field(min_length=1, max_length=4000)
     evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
     candidate_evidence: CandidateEvidence | None = None
+    job_fit_assessment: JobFitAssessment | None = None
     recommendation: Literal[
         "Strong match; HR review required",
         "Review required by HR",
