@@ -368,6 +368,12 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
+        if self.scoring_version == "2.7.0" and (
+            self.candidate_evidence is None or self.job_fit_assessment is None
+        ):
+            raise ValueError(
+                "ATS scorer 2.7.0 results must include the full Gemini candidate profile and job-fit assessment."
+            )
         required = {"skills", "experience", "education", "projects", "certifications", "location"}
         if set(self.category_scores) != required:
             raise ValueError("Exactly six canonical ATS categories are required.")
