@@ -226,6 +226,7 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
     'minimum qualification',
     'minimum education',
     'required education',
+    'education',
     'degree requirement',
   ]) || (job?.education && phraseInJd(content, job.education) ? job.education : '');
   const educationFields = extractJdLabelValue(content, [
@@ -324,7 +325,7 @@ const makeJdDraftContent = (job: JobOption, values: {
     job.employment_type ? 'Employment type: ' + job.employment_type : '',
     job.location ? 'Job location: ' + job.location : '',
     job.experience_min != null ? 'Experience range: ' + job.experience_min + (job.experience_max != null ? ' to ' + job.experience_max : '+') + ' years' : '',
-    job.education ? 'Education: ' + job.education : '',
+    job.education ? 'Minimum qualification: ' + job.education : '',
     '',
     'Job description:',
     (job.description || '').trim(),
@@ -1046,8 +1047,20 @@ export default function ATSConfig() {
 
           {jdLoadError && !jdLoading && !jdDraft && (
             <div className="ats-jd-approval__notice is-warning" role="status">
-              <strong>{jdNotFound ? 'No approved JD exists for this role.' : 'The approved JD could not be loaded.'}</strong>
+              <strong>{jdNotFound ? 'No approved JD exists for this role yet.' : 'The approved JD service could not be reached.'}</strong>
               <p>{jdLoadError}</p>
+              <div className="ats-jd-approval__actions mt-12">
+                <div>
+                  <strong>Create the first JD from this saved job</strong>
+                  <p>This uses the job description, required skills, experience, education and location you already entered in Create Job. You do not need to type them again. Review the generated draft and approve it once.</p>
+                  {!selectedJob.description?.trim() && <p className="is-warning-text">Add the job description in Manage Jobs before generating the JD.</p>}
+                </div>
+                <button className="btn btn-primary" type="button"
+                  onClick={() => void createJdDraftFromJob()}
+                  disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
+                  {jdDraftCreating ? 'Generating draft…' : 'Generate JD draft from saved job'}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1058,24 +1071,7 @@ export default function ATSConfig() {
             </div>
           )}
 
-          {!jdDraft && !approvedJD && jdNotFound && (
-            <div className="ats-jd-approval__actions">
-              <div>
-                <strong>Step 1 — Create a job-specific JD draft</strong>
-                <p>The draft uses the selected job description and current screening criteria. Review and edit it before approval.</p>
-                {!selectedJob.description?.trim() && <p className="is-warning-text">Add the complete job description in Manage Jobs first.</p>}
-              </div>
-              <button className="btn btn-outline" type="button"
-                onClick={() => void createJdDraftFromJob()}
-                disabled={jdDraftCreating || !selectedJob.description?.trim() || !jdRole || jdRoleMismatch}>
-                {jdDraftCreating ? 'Creating draft…' : 'Create JD draft'}
-              </button>
-              <div className="ats-jd-approval__approve-placeholder">
-                <button className="btn btn-primary" type="button" disabled>Approve JD</button>
-                <span>Available after a draft has been created and reviewed.</span>
-              </div>
-            </div>
-          )}
+
 
           {approvedJD && !jdDraft && (
             <div className="ats-jd-approval__approved">
@@ -1320,10 +1316,10 @@ export default function ATSConfig() {
         <div className="ats-jd-approval__notice" role="status">
           {approvedJD
             ? <><strong>Source: approved JD v{approvedJD.version_number}</strong><p>Requirements are imported from this version. Scoring weights and screening thresholds are configured separately.</p></>
-            : <><strong>No approved JD is loaded yet.</strong><p>The editor remains available while preparing the first JD. Once approved, its requirements will be imported automatically.</p></>}
+            : <><strong>Waiting for the job-specific JD approval.</strong><p>Your saved job details are already carried forward. Generate the JD from those details above and approve it once; do not re-enter the job requirements here.</p></>}
         </div>
-        <details className="ats-criteria-overrides mt-12" open={!approvedJD && !jdLoading}>
-          <summary>{approvedJD ? 'Advanced: edit imported criteria (optional)' : 'Prepare structured requirements for the first JD (optional)'}</summary>
+        <details className="ats-criteria-overrides mt-12">
+          <summary>{approvedJD ? 'Advanced: edit imported criteria (optional)' : 'Advanced: edit the job details used for JD preparation (optional)'}</summary>
             <div className="ats-criteria-grid">
             <div className="field">
               <label htmlFor="required-skills">Required skills, aliases, and importance</label>
