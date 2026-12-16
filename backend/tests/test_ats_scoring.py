@@ -463,6 +463,31 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["score"], 50.0)
         self.assertIn("1 partial match", result["category_scores"]["projects"]["explanation"])
 
+    def test_gemini_uncertain_project_assessment_is_manual_review_not_a_guessed_score(self):
+        criteria = ATSJobCriteria(project_keywords=["Production monitoring"])
+        evidence = CandidateEvidence(
+            projects=[ProjectEvidence(
+                title="Monitoring project",
+                evidence=[quote("Worked on a monitoring dashboard.")],
+            )],
+            project_assessments=[ProjectRequirementAssessment(
+                requirement="Production monitoring",
+                status="INSUFFICIENT_EVIDENCE",
+                rationale="The resume does not establish whether the dashboard was used in production.",
+                evidence=[],
+            )],
+        )
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=100, certifications=0, location=0,
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+        )
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "MANUAL_REVIEW")
+
     def test_semantic_project_assessments_must_cover_all_configured_requirements(self):
         criteria = ATSJobCriteria(
             required_skills=[SkillRequirement(name="Python"), SkillRequirement(name="PostgreSQL")],
@@ -989,8 +1014,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
             minimum_education_level="Bachelor",
         )
         weights = ATSWeights(
-            skills=90, experience=0, education=0, projects=0,
-            certifications=0, location=10,
+            skills=100, experience=0, education=0, projects=0,
+            certifications=0, location=0,
         )
         with self.assertRaisesRegex(ValueError, "required skill"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java.", weights)
