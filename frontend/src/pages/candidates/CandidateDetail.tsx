@@ -318,7 +318,6 @@ export default function CandidateDetail() {
   const breakdown = result?.breakdown || {};
   const evidence = result?.candidate_evidence || null;
   const projectAssessments = evidence?.project_assessments || [];
-  const matchedProjectAssessments = projectAssessments.filter((item) => item.status === 'MATCH' || item.status === 'PARTIAL');
   const unmatchedProjectAssessments = projectAssessments.filter((item) => item.status === 'NO_MATCH');
   const resumeSkillNames = evidence?.skills?.map((item) => item.name) || [];
   const additionalResumeSkills = resumeSkillNames.filter((skill) => !(result?.matched_skills || []).includes(skill));
