@@ -616,6 +616,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
 
         allowed_types = set(criteria.counted_experience_types)
         eligible = [p for p in positions if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types]
+        relevance_factors: dict[int, float] = {}
         if evidence.relevance_assessments:
             unresolved = [
                 position.role_title for position in eligible
@@ -625,17 +626,37 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
                 return _empty_category(
                     weight,
                     "PENDING_EVIDENCE",
-                    "Gemini did not return exactly one role-relevance assessment for each qualifying experience entry: "
+                    "Gemini did not return one source-linked role-relevance assessment for each qualifying experience entry: "
                     + ", ".join(unresolved)
                     + ". HR must not treat an unassessed role as irrelevant.",
                 )
+            insufficient = [
+                position.role_title for position in eligible
+                if _experience_assessment_for_position(evidence, position).match_level == "INSUFFICIENT_EVIDENCE"
+            ]
+            if insufficient:
+                return _empty_category(
+                    weight,
+                    "PENDING_EVIDENCE",
+                    "Gemini could not determine the relevance of these qualifying experience entries from the available resume evidence: "
+                    + ", ".join(insufficient)
+                    + ". HR should verify the original resume.",
+                )
+            relevance_factors = {
+                id(position): (
+                    1.0 if _experience_assessment_for_position(evidence, position).match_level == "MATCH"
+                    else 0.5 if _experience_assessment_for_position(evidence, position).match_level == "PARTIAL"
+                    else 0.0
+                )
+                for position in eligible
+            }
         relevant = [p for p in eligible if _experience_record_is_relevant(criteria, p, evidence)]
         if not relevant:
             if criteria.experience_required:
                 return {"score": 0.0, "weight": weight, "weighted_points": None, "evidence_status": "SCORED", "explanation": "No qualifying role-relevant practical experience was evidenced for this mandatory requirement. Unrelated internships and jobs are not credited.", "evidence": [q.model_dump() for p in eligible for q in p.evidence]}
             return _empty_category(weight, "NOT_APPLICABLE", "No role-relevant qualifying practical experience was evidenced. Unrelated work remains visible to HR but is not credited and does not reduce an optional fresher score.")
 
-        dated_intervals: list[tuple[int, int]] = []
+        month_relevance: dict[int, float] = {}
         explicit_durations: list[float] = []
         incomplete = 0
         relevant_quotes = []
@@ -645,20 +666,25 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
                 return _empty_category(weight, "INVALID_EVIDENCE", "A practical-role date is not supported by that role's cited resume excerpt.")
             start = _parse_experience_month(position.start_date)
             end = _parse_experience_month(position.end_date, is_end=True)
+            factor = relevance_factors.get(id(position), 1.0)
             if start is not None and end is not None:
                 if end < start:
                     return _empty_category(weight, "INVALID_EVIDENCE", "A practical-role end date is earlier than its start date; HR verification is required.")
-                dated_intervals.append((start, end))
+                for month in range(start, end + 1):
+                    month_relevance[month] = max(month_relevance.get(month, 0.0), factor)
             else:
                 duration = _explicit_duration_months(position.evidence)
                 if duration is not None:
-                    explicit_durations.append(duration)
+                    explicit_durations.append(duration * factor)
                 else:
                     incomplete += 1
             relevant_quotes.extend(position.evidence)
             kinds.add(_classify_experience_type(position))
 
-        date_months = _merged_experience_months(dated_intervals)
+        # For overlapping roles, count each calendar month once and use the
+        # strongest role-relevance assessment covering that month. Partial
+        # matches contribute half credit rather than full duration.
+        date_months = sum(month_relevance.values())
         duration_months = max(explicit_durations) if explicit_durations else 0.0
         if date_months <= 0 and duration_months <= 0:
             return _empty_category(weight, "PENDING_EVIDENCE", "Relevant practical roles were found, but no explicit duration or source-backed month-level dates were available. Year-only dates are not converted into months; HR verification is required.")
@@ -669,13 +695,13 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         score = min(100.0, months / target_months * 100.0) if target_months > 0 else 100.0
         if date_months:
             explanation = (
-                f"Verified role-relevant practical experience: {months:g} months from month-level date ranges; "
-                f"HR target: {target_months:g} months. Only cited, role-relevant work is counted; overlapping date ranges are counted once."
+                f"Verified role-relevant practical experience: {months:g} adjusted months from month-level date ranges; "
+                f"HR target: {target_months:g} months. Direct matches receive full credit, partial matches half credit, and overlapping months are counted once."
             )
         else:
             explanation = (
-                f"Verified role-relevant practical experience: at least {months:g} months from explicit duration excerpts; "
-                f"HR target: {target_months:g} months. Duration ranges use their lower bound to avoid inflating experience."
+                f"Verified role-relevant practical experience: at least {months:g} adjusted months from explicit duration excerpts; "
+                f"HR target: {target_months:g} months. Partial relevance receives half credit and duration ranges use their lower bound."
             )
         if kinds:
             explanation += " Qualifying role types: " + ", ".join(sorted(kinds)) + "."
