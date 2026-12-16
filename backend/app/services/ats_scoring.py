@@ -1227,6 +1227,11 @@ def calculate_ats_score(
         f"{category_labels[name]}: {categories[name]['explanation']}"
         for name in invalid
     ]
+    pending_details = [
+        f"{category_labels[name]}: {category['explanation']}"
+        for name, category in categories.items()
+        if category["weight"] > 0 and category["evidence_status"] == "PENDING_EVIDENCE"
+    ]
 
     if applicable_weight == 0:
         overall, status = None, "MANUAL_REVIEW"
@@ -1262,6 +1267,24 @@ def calculate_ats_score(
                 f"of {applicable_weight:g}% applicable scoring weight ({coverage:g}% evidence coverage).",
                 "Manual review is required for the following categories: " + "; ".join(invalid_details) + ".",
                 "Invalid categories are excluded from this provisional score. HR must verify them before making a hiring decision.",
+            ]
+        elif pending_details:
+            # The evidence coverage threshold permits a provisional numeric
+            # score, but unresolved weighted categories must keep the result
+            # in HR review rather than presenting it as a complete strong match.
+            status = "REVIEW_REQUIRED"
+            score_band = (
+                "meets the strong-match threshold"
+                if overall >= thresholds.strong_match_score
+                else "meets the minimum screening threshold"
+                if overall >= thresholds.minimum_score
+                else "is below the minimum screening threshold"
+            )
+            explanation_parts = [
+                f"Provisional ATS score: {overall:.2f}/100. It is calculated from {assessed_weight:g}% "
+                f"of {applicable_weight:g}% applicable scoring weight ({coverage:g}% evidence coverage).",
+                f"The score {score_band}, but some weighted evidence is still pending. HR must verify the following before deciding: "
+                + "; ".join(pending_details) + ".",
             ]
         else:
             status = (
