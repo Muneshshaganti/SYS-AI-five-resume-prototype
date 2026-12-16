@@ -359,10 +359,13 @@ class CandidateATSFlowTests(unittest.TestCase):
                 headers=self.login(),
             )
         self.assertEqual(response.status_code, 422, response.text)
-        self.assertIn("Education has 10% weight", response.json()["detail"])
-        self.assertIn("Location has 5% weight", response.json()["detail"])
-        self.assertNotIn("Projects has 20% weight", response.json()["detail"])
-        self.assertIn("Certifications has 5% weight", response.json()["detail"])
+        validation_messages = " ".join(
+            item.get("msg", "") for item in response.json()["detail"]
+        )
+        self.assertIn("Education has 10% weight", validation_messages)
+        self.assertIn("Location has 5% weight", validation_messages)
+        self.assertNotIn("Projects has 20% weight", validation_messages)
+        self.assertIn("Certifications has 5% weight", validation_messages)
 
     def test_custom_weights_save_with_project_skill_fallback_and_zero_weight_optional_certifications(self):
         job_id = self.add_job(ats_config=None)
