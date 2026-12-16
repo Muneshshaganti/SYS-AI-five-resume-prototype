@@ -32,6 +32,7 @@ from app.services.ats_scoring import (  # noqa: E402
     calculate_ats_score as _calculate_ats_score,
     configuration_fingerprint,
     validate_criteria_against_jd,
+    validate_weighted_criteria_defined,
     experience_position_dates_are_evidence_backed,
 )
 
