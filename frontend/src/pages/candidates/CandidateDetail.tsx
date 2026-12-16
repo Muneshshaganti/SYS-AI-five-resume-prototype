@@ -179,9 +179,9 @@ const initialsFor = (value: string) => value.split(' ').filter(Boolean).slice(0,
 
 const statusTone = (value?: string | null) => {
   const normalized = (value || '').toUpperCase();
-  if (['STRONG_MATCH', 'COMPLETED', 'SHORTLISTED', 'SELECTED', 'APPLIED', 'SCORED'].includes(normalized)) return 'success';
-  if (['BELOW_THRESHOLD', 'REJECTED', 'FAILED', 'INVALID_EVIDENCE'].includes(normalized)) return 'danger';
-  if (['PENDING', 'PENDING_EVIDENCE', 'PROCESSING', 'HOLD', 'REVIEW_REQUIRED', 'MANUAL_REVIEW'].includes(normalized)) return 'warning';
+  if (['STRONG_MATCH', 'COMPLETED', 'SHORTLISTED', 'SELECTED', 'APPLIED', 'SCORED', 'MATCH'].includes(normalized)) return 'success';
+  if (['BELOW_THRESHOLD', 'REJECTED', 'FAILED', 'INVALID_EVIDENCE', 'NO_MATCH'].includes(normalized)) return 'danger';
+  if (['PENDING', 'PENDING_EVIDENCE', 'PROCESSING', 'HOLD', 'REVIEW_REQUIRED', 'MANUAL_REVIEW', 'PARTIAL', 'INSUFFICIENT_EVIDENCE'].includes(normalized)) return 'warning';
   return 'neutral';
 };
 
