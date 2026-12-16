@@ -1047,7 +1047,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
 
     def test_configured_criteria_can_have_zero_weight_when_another_category_is_active(self):
         config = ATSConfigUpdate(
-            weights=ATSWeights(skills=90, experience=0, education=0, projects=0, certifications=0, location=10),
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
             criteria=ATSJobCriteria(
                 jd_role="java_developer_intern",
                 required_skills=[SkillRequirement(name="Python")],
@@ -1057,8 +1057,21 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(config.weights.skills, 90)
         self.assertEqual(config.weights.education, 0)
 
+    def test_config_rejects_any_positive_weight_without_an_active_requirement(self):
+        with self.assertRaisesRegex(ValidationError, "Certifications has 10% weight"):
+            ATSConfigUpdate(
+                weights=ATSWeights(
+                    skills=90, experience=0, education=0, projects=0,
+                    certifications=10, location=0,
+                ),
+                criteria=ATSJobCriteria(
+                    jd_role="java_developer",
+                    required_skills=[SkillRequirement(name="Python")],
+                ),
+            )
+
     def test_at_least_one_configured_category_must_have_positive_weight(self):
-        with self.assertRaisesRegex(ValidationError, "positive scoring weight"):
+        with self.assertRaisesRegex(ValidationError, "Location has 100% weight"):
             ATSConfigUpdate(
                 weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
                 criteria=ATSJobCriteria(
