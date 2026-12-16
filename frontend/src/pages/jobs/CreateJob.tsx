@@ -184,7 +184,7 @@ export default function CreateJob() {
               <textarea id="job-description" value={description} onChange={(event) => setDescription(event.target.value)} rows={7} required placeholder="Describe responsibilities, qualifications and expectations…" />
               <div className="text-xs text-slate mt-6">{description.trim().length.toLocaleString('en-IN')} characters · Include role responsibilities, essential qualifications and expected outcomes.</div>
               <div className="text-xs text-slate mt-6">
-                This text is saved as the job-posting description. It does not create a versioned, HR-approved JD template. The current ATS flow uses a separate approved role template when screening resumes; select the matching role and level in ATS Configuration. This form currently accepts pasted text, not PDF/DOCX uploads.
+                This is the source job description. Its skills, experience, education and location are carried into ATS Configuration automatically. If this role has no approved JD yet, ATS Configuration can generate a job-specific JD draft from these saved details for one-time HR review and approval. You do not need to enter the requirements again. This form currently accepts pasted text, not PDF/DOCX uploads.
               </div>
             </div>
             <div className="field">
@@ -232,7 +232,7 @@ export default function CreateJob() {
                   : <span className="text-xs text-slate">No preferred skills added.</span>}
               </div>
               <div className="alert alert-indigo mt-16">
-                Newly created jobs stay in Draft. Complete ATS configuration, approve the JD and ATS rules, then publish the opening.
+                New jobs stay in Draft until the job-specific JD and ATS scoring configuration are approved. Your saved job details carry forward; you should not need to re-enter them.
               </div>
             </div>
             <div className="card card-pad">
