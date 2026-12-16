@@ -145,10 +145,15 @@ def extract_text(filename, raw_bytes):
 
 
 def parse_response(text, resume_text=None, jd_text=None):
-    """Parse only strict candidate evidence; Gemini-generated scores are rejected."""
+    """Parse strict factual evidence and require qualitative Gemini assessments."""
     if not isinstance(resume_text, str) or not resume_text.strip():
         raise ValueError("Original resume text is required to validate extraction evidence.")
-    return parse_evidence_response(text, resume_text, jd_text)
+    return parse_evidence_response(
+        text,
+        resume_text,
+        jd_text,
+        require_relevance_assessments=True,
+    )
 
 
 WEIGHTS = ATS_SCORING_WEIGHTS
