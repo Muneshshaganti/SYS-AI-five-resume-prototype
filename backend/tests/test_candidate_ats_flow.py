@@ -364,7 +364,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertNotIn("Projects has 20% weight", response.json()["detail"])
         self.assertNotIn("Certifications has 5% weight", response.json()["detail"])
 
-    def test_custom_weights_save_with_presence_scoring_for_blank_projects_and_certifications(self):
+    def test_custom_weights_save_with_project_skill_fallback_and_optional_certifications(self):
         job_id = self.add_job(ats_config=None)
         weights = {
             "skills": 40,
@@ -709,7 +709,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.5.0")
+            self.assertEqual(saved.scoring_version, "2.6.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
