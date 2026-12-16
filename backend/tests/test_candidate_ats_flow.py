@@ -507,11 +507,11 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(response.json()["criteria"]["allowed_locations"], [])
 
     def test_internal_result_sync_persists_all_gemini_evidence_with_zero_weight_categories(self):
-        jd_text = self.JD_TEXT + " Work location: Hyderabad."
+        jd_text = self.JD_TEXT + " Minimum education: B.Tech in Computer Science. Work location: Hyderabad."
         jd_hash = calculate_content_hash(jd_text)
         config = self.approved_config()
         config["weights"] = {
-            "skills": 90, "experience": 0, "education": 0,
+            "skills": 80, "experience": 0, "education": 10,
             "projects": 0, "certifications": 0, "location": 10,
         }
         config["criteria"] = ATSJobCriteria(
@@ -580,9 +580,15 @@ class CandidateATSFlowTests(unittest.TestCase):
         )
         category_scores = {
             "skills": {
-                "score": 100, "weight": 90, "weighted_points": 90,
+                "score": 100, "weight": 80, "weighted_points": 80,
                 "evidence_status": "SCORED", "explanation": "Python is supported.",
                 "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+            },
+            "education": {
+                "score": None, "weight": 10, "weighted_points": None,
+                "evidence_status": "INVALID_EVIDENCE",
+                "explanation": "No qualification value could be verified against its cited education record.",
+                "evidence": [],
             },
             "location": {
                 "score": 100, "weight": 10, "weighted_points": 10,
@@ -590,7 +596,7 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
             },
         }
-        for name in ("experience", "education", "projects", "certifications"):
+        for name in ("experience", "projects", "certifications"):
             category_scores[name] = {
                 "score": None, "weight": 0, "weighted_points": None,
                 "evidence_status": "NOT_APPLICABLE",
@@ -645,7 +651,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
             "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
             "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
-            "screening_status": "STRONG_MATCH", "coverage_weight_pct": 100, "applicable_weight_pct": 100,
+            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 90, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
             "explanation": "Deterministic score. Human review is required.",
@@ -670,7 +676,9 @@ class CandidateATSFlowTests(unittest.TestCase):
             application = db.query(Application).filter(Application.id == application_id).one()
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
-            self.assertEqual(application.processing_status, "COMPLETED")
+            self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
+            self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
+            self.assertEqual(application.processing_status, "MANUAL_REVIEW")
             self.assertIn("ATS_PROCESSING_STARTED", [event.event_type for event in events])
             self.assertIn("ATS_RESULT_SYNCHRONIZED", [event.event_type for event in events])
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
