@@ -93,9 +93,19 @@ class JobPublishingTests(unittest.TestCase):
     def approved_config(self):
         config = {
             "version": 1,
-            "weights": {"skills": 100},
+            "weights": {
+                "skills": 100,
+                "experience": 0,
+                "education": 0,
+                "projects": 0,
+                "certifications": 0,
+                "location": 0,
+            },
             "thresholds": {"minimum_score": 60},
-            "criteria": {"jd_role": "test_role"},
+            "criteria": {
+                "jd_role": "test_role",
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+            },
             "approval_status": "HR_APPROVED",
             "approved_by": self.hr_admin_id,
             "approved_at": "2026-12-04T00:00:00+00:00",
