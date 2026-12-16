@@ -28,6 +28,7 @@ from app.services.ats_scoring import (
     build_result_identity,
     calculate_ats_score,
     configuration_fingerprint,
+    is_hr_approved_config,
     validate_criteria_against_jd,
     validate_weighted_criteria_defined,
 )
@@ -54,6 +55,32 @@ class DeterministicATSScoringTests(unittest.TestCase):
         })
         with self.assertRaises(ValidationError):
             ATSWeights(skills=36)
+
+    def test_hr_approval_revalidates_current_weighted_criteria(self):
+        invalid_config = {
+            "approval_status": "HR_APPROVED",
+            "approved_by": 7,
+            "approved_at": "2026-12-16T10:00:00Z",
+            "weights": ATSWeights(
+                skills=95, experience=0, education=0, projects=0, certifications=5, location=0,
+            ).model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": ATSJobCriteria(
+                jd_role="java_developer",
+                required_skills=[SkillRequirement(name="Python")],
+            ).model_dump(),
+        }
+        invalid_config["fingerprint"] = configuration_fingerprint(invalid_config)
+        self.assertFalse(is_hr_approved_config(invalid_config))
+
+        valid_config = {
+            **invalid_config,
+            "weights": ATSWeights(
+                skills=100, experience=0, education=0, projects=0, certifications=0, location=0,
+            ).model_dump(),
+        }
+        valid_config["fingerprint"] = configuration_fingerprint(valid_config)
+        self.assertTrue(is_hr_approved_config(valid_config))
 
     def test_recruitment_profile_is_bound_to_new_config_fingerprints(self):
         base = {
@@ -745,6 +772,56 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(invalid["invalid_categories"], ["education"])
         self.assertIsNone(invalid["candidate_evidence"].education)
 
+    def test_semantic_assessment_quotes_are_verified_and_trusted_parser_flag_is_set(self):
+        resume = (
+            "Event Booking Service. Built FastAPI endpoints for booking and documented API routes."
+        )
+        project_quote = {
+            "source": "Resume",
+            "text": "Built FastAPI endpoints for booking and documented API routes.",
+            "page": None,
+            "section": "Projects",
+        }
+        payload = {
+            "candidate_evidence": {
+                "skills": [],
+                "experience": None,
+                "education": None,
+                "projects": [{
+                    "title": "Event Booking Service",
+                    "summary": "Backend API project.",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Event Booking Service.",
+                        "page": None,
+                        "section": "Projects",
+                    }, project_quote],
+                }],
+                "certifications": [],
+                "location": None,
+                "relevance_assessments": [{
+                    "category": "projects",
+                    "requirement": "Develop REST APIs",
+                    "match_level": "MATCH",
+                    "subject": "Event Booking Service",
+                    "reason": "The project contains implemented API endpoints.",
+                    "evidence": [project_quote],
+                }],
+            },
+        }
+        parsed = parse_evidence_response(
+            json.dumps(payload),
+            resume,
+            require_relevance_assessments=True,
+        )
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertTrue(parsed["candidate_evidence"].semantic_assessments_required)
+
+        payload["candidate_evidence"]["relevance_assessments"][0]["evidence"][0]["text"] = "Invented project excerpt"
+        invalid = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(invalid["invalid_categories"], ["projects"])
+        self.assertIsNone(invalid["candidate_evidence"].projects)
+
     def test_invalid_resume_quote_triggers_manual_review_without_publishing_evidence_or_score(self):
         response = {
             "candidate_evidence": {
@@ -954,6 +1031,23 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
         self.assertEqual(result["matched_skills"], ["REST API design"])
 
+    def test_live_semantic_mode_never_falls_back_to_literal_skill_matching(self):
+        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")])
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Python", evidence=[quote("Python developer")])],
+            semantic_assessments_required=True,
+            relevance_assessments=[],
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights=ATSWeights(skills=100, experience=0, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertIsNone(result["category_scores"]["skills"]["score"])
+        self.assertEqual(result["category_scores"]["skills"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(result["overall_score"])
+
     def test_gemini_project_relevance_uses_semantics_and_partial_matches(self):
         excerpt = quote("Built FastAPI endpoints for an event booking service and documented the routes.")
         criteria = ATSJobCriteria(project_keywords=["Develop REST APIs"])
@@ -1014,6 +1108,41 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
         self.assertEqual(result["category_scores"]["experience"]["score"], 100.0)
+
+    def test_partial_internship_relevance_contributes_half_experience_credit(self):
+        work_excerpt = quote("Created user journey maps and interaction wireframes.")
+        criteria = ATSJobCriteria(
+            jd_role="ui_ux_designer_intern",
+            minimum_relevant_experience_months=3,
+            counted_experience_types=["internship"],
+        )
+        evidence = CandidateEvidence(
+            experience=ExperienceEvidence(positions=[ExperienceRecord(
+                role_title="Product Design Intern",
+                experience_type="internship",
+                evidence=[
+                    quote("Product Design Intern at Design Lab"),
+                    work_excerpt,
+                    quote("Duration: 3 months"),
+                ],
+            )]),
+            relevance_assessments=[RequirementAssessment(
+                category="experience",
+                requirement="role_relevance",
+                match_level="PARTIAL",
+                subject="Product Design Intern",
+                reason="The candidate has some interaction design exposure, but the resume does not demonstrate the full role scope.",
+                evidence=[work_excerpt],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights=ATSWeights(skills=0, experience=100, education=0, projects=0, certifications=0, location=0),
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+        )
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 50.0)
 
     def test_missing_gemini_experience_assessment_is_pending_not_silently_irrelevant(self):
         criteria = ATSJobCriteria(
