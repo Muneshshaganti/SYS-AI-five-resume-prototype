@@ -4,7 +4,7 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.5.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.6.0`.
 
 - Gemini extracts evidence only. It does not return candidate scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
@@ -20,7 +20,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.5.0`.
+- `SCORING_VERSION` is `2.6.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -205,7 +205,7 @@ For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` f
 
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.5.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.6.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.

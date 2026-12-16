@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote
 
 
-SCORING_VERSION = "2.5.0"
+SCORING_VERSION = "2.6.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -247,12 +247,10 @@ def validate_weighted_criteria_defined(
 ) -> ATSJobCriteria:
     """Validate categories that need explicit targets before weighted scoring.
 
-    Projects and Certifications support a deliberate presence-only mode when
-    HR assigns a positive weight but leaves their target keywords/titles blank.
-    In that mode the scorer awards 100 for at least one evidence-backed item,
-    0 when extraction completed but found none, and PENDING when extraction is
-    not available. Skills, Experience, Education, and Location still require
-    explicit job criteria for positive weights.
+    Project scoring requires project keywords or falls back to the job's
+    configured required skills and aliases. Certifications are only scored
+    when the job specifies required certification titles; otherwise they remain
+    visible as candidate evidence but are excluded from the score.
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
@@ -270,6 +268,11 @@ def validate_weighted_criteria_defined(
             "education",
             bool(criteria.minimum_education_level or criteria.relevant_education_fields),
             "a minimum qualification or relevant education field",
+        ),
+        (
+            "projects",
+            bool(criteria.project_keywords or criteria.required_skills),
+            "project keywords or at least one required job skill for project-relevance matching",
         ),
         (
             "location",
@@ -819,94 +822,82 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
     }
 
 def _score_projects(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
-    requirements = criteria.project_keywords
-    if not requirements:
-        if weight <= 0:
-            return _empty_category(weight, "NOT_APPLICABLE", "No project requirements are configured."), [], []
-        if evidence.projects is None:
-            return _empty_category(
-                weight,
-                "PENDING_EVIDENCE",
-                "Project extraction has not supplied evidence for presence-based scoring.",
-            ), [], []
-        usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
-        citations = [
-            quote.model_dump()
-            for project in usable
-            for quote in project.evidence
-        ]
-        score = 100.0 if usable else 0.0
-        explanation = (
-            f"{len(usable)} evidence-backed project(s) found. No project keywords were configured, "
-            "so this HR-weighted category uses presence-only scoring, not project relevance matching."
-            if usable
-            else "No evidence-backed projects were found. No project keywords were configured, "
-            "so the presence-only score is 0."
-        )
-        return {
-            "score": score,
-            "weight": weight,
-            "weighted_points": None,
-            "evidence_status": "SCORED",
-            "explanation": explanation,
-            "evidence": citations,
-        }, [], []
-
+    """Score project evidence against job requirements, never project presence alone."""
+    if weight <= 0:
+        return _empty_category(weight, "NOT_APPLICABLE", "Projects are disabled at 0% weight."), [], []
     if evidence.projects is None:
-        return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction has not supplied evidence."), [], list(requirements)
-    usable = [p for p in evidence.projects if _has_evidence(p.evidence)]
-    matched = [
-        term for term in requirements
-        if any(_quotes_contain(project.evidence, term) for project in usable)
-    ]
-    missing = [term for term in requirements if term not in matched]
-    citations = [
-        {"requirement": term, "project": project.title, **quote.model_dump()}
-        for term in matched for project in usable
-        for quote in project.evidence if _phrase_in(quote.text, term)
-    ]
+        return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction has not supplied evidence."), [], []
+
+    if criteria.project_keywords:
+        requirements = [(term, [term], 1) for term in criteria.project_keywords]
+        basis = "configured project keywords"
+    elif criteria.required_skills:
+        requirements = [
+            (skill.name, [skill.name, *skill.aliases], skill.importance)
+            for skill in criteria.required_skills
+        ]
+        basis = "required job skills because no separate project keywords were configured"
+    else:
+        return _empty_category(
+            weight,
+            "MANUAL_REVIEW",
+            "Project scoring is enabled, but no project keywords or required skills are configured. "
+            "Project presence alone cannot earn points; HR must configure job-relevant project criteria.",
+        ), [], []
+
+    usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
+    total_importance = sum(importance for _label, _terms, importance in requirements)
+    matched, missing, citations = [], [], []
+    matched_importance = 0
+
+    for label, accepted_terms, importance in requirements:
+        supporting = []
+        for project in usable:
+            for quote in project.evidence:
+                for term in accepted_terms:
+                    if _phrase_in(quote.text, term):
+                        supporting.append((project, quote, term))
+        if supporting:
+            matched.append(label)
+            matched_importance += importance
+            citations.extend(
+                {
+                    "requirement": label,
+                    "project": project.title,
+                    "matched_term": term,
+                    **quote.model_dump(),
+                }
+                for project, quote, term in supporting
+            )
+        else:
+            missing.append(label)
+
+    score = round(matched_importance / total_importance * 100, 2) if total_importance else 0.0
     return {
-        "score": round(len(matched) / len(requirements) * 100, 2),
-        "weight": weight, "weighted_points": None, "evidence_status": "SCORED",
-        "explanation": f"{len(matched)} of {len(requirements)} project requirements appear in cited resume excerpts.",
+        "score": score,
+        "weight": weight,
+        "weighted_points": None,
+        "evidence_status": "SCORED",
+        "explanation": (
+            f"{len(matched)} of {len(requirements)} project relevance requirements are supported "
+            f"by cited project excerpts, using {basis}. Project existence without matching evidence "
+            "does not earn points."
+        ),
         "evidence": citations,
     }, matched, missing
 
-
 def _score_certifications(criteria: ATSJobCriteria, evidence: CandidateEvidence, weight: float):
+    """Score only named job-required credentials; retain other certificates as profile evidence."""
     requirements = criteria.required_certifications
+    if weight <= 0:
+        return _empty_category(weight, "NOT_APPLICABLE", "Certifications are disabled at 0% weight."), [], []
     if not requirements:
-        if weight <= 0:
-            return _empty_category(weight, "NOT_APPLICABLE", "No certification requirements are configured."), [], []
-        if evidence.certifications is None:
-            return _empty_category(
-                weight,
-                "PENDING_EVIDENCE",
-                "Certification extraction has not supplied evidence for presence-based scoring.",
-            ), [], []
-        usable = [item for item in evidence.certifications if _has_evidence(item.evidence)]
-        citations = [
-            quote.model_dump()
-            for item in usable
-            for quote in item.evidence
-        ]
-        score = 100.0 if usable else 0.0
-        explanation = (
-            f"{len(usable)} evidence-backed certification(s) found. No certification titles were configured, "
-            "so this HR-weighted category uses presence-only scoring, not title matching."
-            if usable
-            else "No evidence-backed certifications were found. No certification titles were configured, "
-            "so the presence-only score is 0."
-        )
-        return {
-            "score": score,
-            "weight": weight,
-            "weighted_points": None,
-            "evidence_status": "SCORED",
-            "explanation": explanation,
-            "evidence": citations,
-        }, [], []
-
+        return _empty_category(
+            weight,
+            "NOT_APPLICABLE",
+            "No required certification titles are configured for this job. Extracted certificates remain "
+            "visible in the candidate profile but are not scored as automatic bonus points.",
+        ), [], []
     if evidence.certifications is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Certification extraction has not supplied evidence."), [], list(requirements)
 
@@ -928,7 +919,9 @@ def _score_certifications(criteria: ATSJobCriteria, evidence: CandidateEvidence,
             missing.append(requirement)
     return {
         "score": round(len(matched) / len(requirements) * 100, 2),
-        "weight": weight, "weighted_points": None, "evidence_status": "SCORED",
+        "weight": weight,
+        "weighted_points": None,
+        "evidence_status": "SCORED",
         "explanation": f"{len(matched)} of {len(requirements)} required certifications are supported by verified resume excerpts.",
         "evidence": citations,
     }, matched, missing

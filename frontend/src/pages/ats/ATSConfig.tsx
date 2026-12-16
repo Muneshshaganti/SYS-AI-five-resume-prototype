@@ -538,7 +538,7 @@ export default function ATSConfig() {
     if (parseSkills(extracted.requiredSkills).length) activeKeys.push('skills');
     if (extracted.minimumExperience || extracted.minimumPracticalExperienceMonths) activeKeys.push('experience');
     if (extracted.minimumEducation || extracted.educationFields) activeKeys.push('education');
-    if (extracted.projectKeywords) activeKeys.push('projects');
+    if (extracted.projectKeywords || parseSkills(extracted.requiredSkills).length) activeKeys.push('projects');
     if (extracted.requiredCertifications) activeKeys.push('certifications');
     if (extracted.allowedLocations && !extracted.remoteAllowed) activeKeys.push('location');
 
@@ -560,7 +560,7 @@ export default function ATSConfig() {
     { key: 'skills', configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
     { key: 'experience', configured: minimumExperience.trim() !== '' || minimumPracticalExperienceMonths.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
-    { key: 'projects', configured: projectKeywords.trim() !== '' || weights.projects > 0, weight: weights.projects, label: 'Projects' },
+    { key: 'projects', configured: projectKeywords.trim() !== '' || parseSkills(requiredSkills).length > 0, weight: weights.projects, label: 'Projects' },
     { key: 'certifications', configured: requiredCertifications.trim() !== '' || weights.certifications > 0, weight: weights.certifications, label: 'Certifications' },
     { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
@@ -676,20 +676,23 @@ export default function ATSConfig() {
           ? minimumPracticalExperienceMonths.trim() + ' months of relevant practical experience; optional unless marked required'
           : '',
       education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
-      projects: splitList(projectKeywords).join(', ') || (weights.projects > 0 ? 'Evidence presence (no project keywords specified)' : ''),
-      certifications: splitList(requiredCertifications).join(', ') || (weights.certifications > 0 ? 'Evidence presence (no certification titles specified)' : ''),
+      projects: splitList(projectKeywords).join(', ') || (weights.projects > 0 && parseSkills(requiredSkills).length
+        ? 'Project relevance matched against required skills: ' + parseSkills(requiredSkills).map((skill) => skill.name).join(', ')
+        : ''),
+      certifications: splitList(requiredCertifications).join(', ') || '',
       location: remoteAllowed ? 'Remote — excluded from scoring' : splitList(allowedLocations).join(', '),
     };
-    const presenceOnly = item.weight > 0 && (
-      (item.key === 'projects' && !projectKeywords.trim())
-      || (item.key === 'certifications' && !requiredCertifications.trim())
-    );
-    let status = presenceOnly ? 'Evidence presence' : 'Ready';
-    let detail = presenceOnly
-      ? (item.key === 'projects'
-        ? 'Scores 100 when at least one project has source-backed resume evidence, or 0 when extraction finds none. Add project keywords for relevance matching.'
-        : 'Scores 100 when at least one certification has source-backed resume evidence, or 0 when extraction finds none. Add certification titles for exact matching.')
-      : 'Configured requirement is present in the selected approved JD.';
+    const projectFallback = item.key === 'projects'
+      && item.weight > 0
+      && !projectKeywords.trim()
+      && parseSkills(requiredSkills).length > 0;
+    const certificationNotScored = item.key === 'certifications' && !requiredCertifications.trim();
+    let status = certificationNotScored ? 'Not scored' : 'Ready';
+    let detail = certificationNotScored
+      ? 'Certificates remain visible in the candidate profile, but no job-required certification titles are configured, so this category is excluded from ranking.'
+      : projectFallback
+        ? 'Project evidence is matched against the configured required job skills. A project receives points only when its cited excerpts support those skills.'
+        : 'Configured requirement is present in the selected approved JD.';
     let tone = 'ready';
     if (item.weight === 0) {
       status = 'Not scored';
@@ -987,6 +990,15 @@ export default function ATSConfig() {
               ? 'Custom weights are retained for this job. Any manual slider change switches the profile to Custom.'
               : PROFILE_PRESETS[recruitmentProfile].description}
           </div>
+          {selectedJob
+            && /\b(intern|internship)\b/i.test([selectedJob.title, selectedJob.employment_type || ''].join(' '))
+            && weights.experience === 0 && (
+              <div role="status" className="text-xs mt-8" style={{ color: '#92400e' }}>
+                Experience scoring is disabled at 0%. Internships, trainee roles and apprenticeships will still be extracted,
+                but they will not contribute to this job's ATS score. To score relevant practical experience, configure an
+                approved experience target and assign it a positive weight.
+              </div>
+            )}
         </div>
         {selectedJob && (
           <div className="ats-job-summary" aria-label="Selected job details">

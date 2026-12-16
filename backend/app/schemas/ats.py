@@ -183,10 +183,6 @@ class ATSConfigUpdate(StrictSchema):
             criteria.project_keywords,
             criteria.required_certifications,
             (criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
-            # Positive Projects/Certifications weights may use evidence-presence mode
-            # even when HR has not supplied exact keywords or certification titles.
-            self.weights.projects > 0,
-            self.weights.certifications > 0,
         ))
         if not has_criteria:
             raise ValueError("Configure at least one applicable ATS criterion before approval.")
@@ -203,8 +199,8 @@ class ATSConfigUpdate(StrictSchema):
                 self.weights.experience,
             ),
             (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education),
-            (bool(criteria.project_keywords) or self.weights.projects > 0, self.weights.projects),
-            (bool(criteria.required_certifications) or self.weights.certifications > 0, self.weights.certifications),
+            (bool(criteria.project_keywords or criteria.required_skills), self.weights.projects),
+            (bool(criteria.required_certifications), self.weights.certifications),
             (bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed, self.weights.location),
         )
         if not any(configured and weight > 0 for configured, weight in weighted_criteria):
