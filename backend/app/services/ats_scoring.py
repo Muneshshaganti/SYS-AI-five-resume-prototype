@@ -193,6 +193,10 @@ def validate_criteria_against_jd(
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights) if weights is not None else None
+    if weights is not None:
+        # Screening workers must reject stale/legacy configurations that assign
+        # weight to a category with no approved requirement.
+        validate_weighted_criteria_defined(criteria, weights)
     active = lambda category: weights is None or getattr(weights, category) > 0
     if not isinstance(jd_text, str) or not jd_text.strip():
         raise ValueError("The approved Job Description is empty.")
