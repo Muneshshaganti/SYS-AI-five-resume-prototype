@@ -706,7 +706,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             )
         else:
             explanation = (
-                f"Verified role-relevant practical experience: at least {months:g} adjusted months from explicit duration excerpts; "
+                f"Verified role-relevant practical experience: at least {months:g} months (relevance-adjusted) from explicit duration excerpts; "
                 f"HR target: {target_months:g} months. Partial relevance receives half credit and duration ranges use their lower bound."
             )
         if kinds:
@@ -766,6 +766,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
     ]
     month_relevance: dict[int, float] = {}
     incomplete = 0
+    dated_role_count = 0
     position_quotes = []
     kinds: dict[str, int] = {}
     for position in relevant_positions:
@@ -778,6 +779,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             continue
         if end < start:
             return _empty_category(weight, "INVALID_EVIDENCE", "A role end date is earlier than its start date; HR verification is required.")
+        dated_role_count += 1
         factor = relevance_factors.get(id(position), 1.0)
         for month in range(start, end + 1):
             month_relevance[month] = max(month_relevance.get(month, 0.0), factor)
@@ -789,7 +791,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         months = sum(month_relevance.values())
         total_years = months / 12.0
         kind_summary = ", ".join(f"{kind}: {count}" for kind, count in sorted(kinds.items()))
-        explanation = f"Verified role-relevant experience: {total_years:g} years across {len(intervals)} dated role(s) ({kind_summary}). Overlapping periods are counted once."
+        explanation = f"Verified role-relevant experience: {total_years:g} years across {dated_role_count} dated role(s) ({kind_summary}). Direct matches receive full credit, partial matches half credit, and overlapping months are counted once."
         if incomplete:
             explanation += f" {incomplete} additional relevant role(s) had incomplete or year-only dates and were not counted."
         source_quotes = position_quotes
