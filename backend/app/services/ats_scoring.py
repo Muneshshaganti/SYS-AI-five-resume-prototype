@@ -726,6 +726,7 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         p for p in (item.positions or [])
         if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types
     ]
+    relevance_factors: dict[int, float] = {}
     if evidence.semantic_assessments_required or evidence.relevance_assessments:
         unresolved = [
             position.role_title for position in eligible_positions
@@ -735,15 +736,35 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             return _empty_category(
                 weight,
                 "PENDING_EVIDENCE",
-                "Gemini did not return exactly one role-relevance assessment for each qualifying experience entry: "
+                "Gemini did not return one source-linked role-relevance assessment for each qualifying experience entry: "
                 + ", ".join(unresolved)
                 + ". HR must not treat an unassessed role as irrelevant.",
             )
+        insufficient = [
+            position.role_title for position in eligible_positions
+            if _experience_assessment_for_position(evidence, position).match_level == "INSUFFICIENT_EVIDENCE"
+        ]
+        if insufficient:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Gemini could not determine the relevance of these experience entries: "
+                + ", ".join(insufficient)
+                + ". HR should verify the original resume.",
+            )
+        relevance_factors = {
+            id(position): (
+                1.0 if _experience_assessment_for_position(evidence, position).match_level == "MATCH"
+                else 0.5 if _experience_assessment_for_position(evidence, position).match_level == "PARTIAL"
+                else 0.0
+            )
+            for position in eligible_positions
+        }
     relevant_positions = [
         p for p in eligible_positions
         if _experience_record_is_relevant(criteria, p, evidence)
     ]
-    intervals: list[tuple[int, int]] = []
+    month_relevance: dict[int, float] = {}
     incomplete = 0
     position_quotes = []
     kinds: dict[str, int] = {}
@@ -757,13 +778,15 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             continue
         if end < start:
             return _empty_category(weight, "INVALID_EVIDENCE", "A role end date is earlier than its start date; HR verification is required.")
-        intervals.append((start, end))
+        factor = relevance_factors.get(id(position), 1.0)
+        for month in range(start, end + 1):
+            month_relevance[month] = max(month_relevance.get(month, 0.0), factor)
         position_quotes.extend(position.evidence)
         kind = _classify_experience_type(position)
         kinds[kind] = kinds.get(kind, 0) + 1
 
-    if intervals:
-        months = _merged_experience_months(intervals)
+    if month_relevance:
+        months = sum(month_relevance.values())
         total_years = months / 12.0
         kind_summary = ", ".join(f"{kind}: {count}" for kind, count in sorted(kinds.items()))
         explanation = f"Verified role-relevant experience: {total_years:g} years across {len(intervals)} dated role(s) ({kind_summary}). Overlapping periods are counted once."
