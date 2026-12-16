@@ -103,7 +103,7 @@ class JobPublishingTests(unittest.TestCase):
             },
             "thresholds": {"minimum_score": 60},
             "criteria": {
-                "jd_role": "test_role",
+                "jd_role": "java_developer",
                 "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
             },
             "approval_status": "HR_APPROVED",
