@@ -295,15 +295,18 @@ export default function CandidateDetail() {
   // Refresh only while the screening pipeline is pending or in flight.
   // Silent refreshes keep the candidate profile visible instead of flashing
   // the full-page loading state every few seconds.
+  const activeApplicationId = activeApplication?.id;
+  const activeProcessingStatus = (activeApplication?.processing_status || '').toUpperCase();
+
   useEffect(() => {
-    if (!activeApplication) return undefined;
-    const status = (activeApplication.processing_status || '').toUpperCase();
-    if (!['PENDING', 'PROCESSING'].includes(status)) return undefined;
+    if (!activeApplicationId || !['PENDING', 'PROCESSING'].includes(activeProcessingStatus)) {
+      return undefined;
+    }
     const timer = window.setInterval(() => {
       void loadCandidate({ silent: true });
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [activeApplication?.id, activeApplication?.processing_status, loadCandidate]);
+  }, [activeApplicationId, activeProcessingStatus, loadCandidate]);
 
   const result = activeApplication?.ats_score || null;
   const breakdown = result?.breakdown || {};
