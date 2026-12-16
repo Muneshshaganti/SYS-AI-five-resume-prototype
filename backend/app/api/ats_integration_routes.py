@@ -239,6 +239,11 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             if payload.candidate_evidence is not None
             else None
         ),
+        "job_fit_assessment": (
+            payload.job_fit_assessment.model_dump()
+            if payload.job_fit_assessment is not None
+            else None
+        ),
     }
     result = ATSResult(
         application_id=application.id,
