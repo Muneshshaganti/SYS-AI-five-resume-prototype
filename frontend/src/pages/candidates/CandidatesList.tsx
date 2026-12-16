@@ -48,7 +48,11 @@ function scoreLabel(result: ATSResult | null | undefined) {
 
 function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
   if (result?.total_score != null) {
-    return 'Evidence coverage: ' + (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
+    const coverage = (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
+    if ((result.screening_status || '').toUpperCase() === 'MANUAL_REVIEW') {
+      return 'Provisional score · ' + coverage + ' verified evidence · HR verification required';
+    }
+    return 'Evidence coverage: ' + coverage;
   }
   const status = (result?.screening_status || processingStatus || '').toUpperCase();
   if (status === 'PENDING') return 'Waiting for the resume-screening worker to claim this application.';
