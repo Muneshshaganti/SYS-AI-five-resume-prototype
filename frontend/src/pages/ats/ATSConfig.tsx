@@ -561,7 +561,7 @@ export default function ATSConfig() {
     { key: 'experience', configured: minimumExperience.trim() !== '' || minimumPracticalExperienceMonths.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
     { key: 'projects', configured: projectKeywords.trim() !== '' || parseSkills(requiredSkills).length > 0, weight: weights.projects, label: 'Projects' },
-    { key: 'certifications', configured: requiredCertifications.trim() !== '' || weights.certifications > 0, weight: weights.certifications, label: 'Certifications' },
+    { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
     { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
