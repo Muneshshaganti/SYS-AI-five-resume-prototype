@@ -291,6 +291,8 @@ export default function CandidateDetail() {
   const breakdown = result?.breakdown || {};
   const evidence = result?.candidate_evidence || null;
   const currentScore = result?.total_score;
+  const provisionalScore = result?.total_score != null
+    && result.screening_status === 'MANUAL_REVIEW';
   const normalizedScore = currentScore == null ? 0 : Math.max(0, Math.min(100, currentScore));
   const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
   const latestProcessingDetails = latestProcessingEvent?.details || {};
@@ -412,7 +414,7 @@ export default function CandidateDetail() {
             >
               <div className="cp-score-ring__inner">
                 <strong>{currentScore == null ? '—' : currentScore.toFixed(1)}</strong>
-                <span>/ 100</span>
+                <span>{provisionalScore ? 'Provisional / 100' : '/ 100'}</span>
               </div>
             </div>
             <div className="cp-score-facts">
@@ -430,7 +432,9 @@ export default function CandidateDetail() {
           </div>
           <div className="cp-recommendation-note">
             <ShieldAlert size={17} />
-            <p>ATS output supports HR review. It does not make an automatic hiring decision.</p>
+            <p>{provisionalScore
+              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Invalid Evidence are excluded from the score and require HR verification before a hiring decision.`
+              : 'ATS output supports HR review. It does not make an automatic hiring decision.'}</p>
           </div>
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
         </>
@@ -440,7 +444,13 @@ export default function CandidateDetail() {
 
   const renderCategoryScoring = () => (
     <section className="cp-card">
-      <SectionHeading icon={<Award size={17} />} title="Category-wise scoring" description="Each category shows its score, configured weight and evidence status." />
+      <SectionHeading
+        icon={<Award size={17} />}
+        title="Category-wise scoring"
+        description={provisionalScore
+          ? 'Verified categories are scored below. Categories requiring verification are excluded from the provisional total.'
+          : 'Each category shows its score, configured weight and evidence status.'}
+      />
       {result ? (
         <div className="cp-score-table-wrap">
           <table className="cp-score-table">
@@ -453,7 +463,15 @@ export default function CandidateDetail() {
                 return (
                   <tr key={key}>
                     <td>{label}</td>
-                    <td className="cp-score-table__number">{formatScore(category?.score)}</td>
+                    <td className="cp-score-table__number">
+                      {category?.score != null
+                        ? formatScore(category.score)
+                        : category?.evidence_status === 'INVALID_EVIDENCE' || category?.evidence_status === 'MANUAL_REVIEW'
+                          ? 'Verify evidence'
+                          : category?.evidence_status === 'PENDING_EVIDENCE'
+                            ? 'Awaiting evidence'
+                            : formatScore(category?.score)}
+                    </td>
                     <td>{category?.weight ?? 0}%</td>
                     <td>{category?.weighted_points == null ? '—' : category.weighted_points.toFixed(2)}</td>
                     <td><StatusPill value={category?.evidence_status} /></td>

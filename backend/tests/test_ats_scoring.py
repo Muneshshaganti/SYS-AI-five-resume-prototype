@@ -129,7 +129,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.3.0")
+        self.assertEqual(result["scoring_version"], "2.4.0")
 
     def test_optional_fresher_experience_is_excluded_not_scored_zero(self):
         criteria = ATSJobCriteria(
@@ -423,6 +423,101 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "PENDING_EVIDENCE")
         self.assertLess(result["coverage_weight_pct"], 80)
+
+    def test_invalid_category_keeps_provisional_score_when_verified_coverage_meets_threshold(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Figma")],
+            minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
+        )
+        weights = ATSWeights(
+            skills=40,
+            experience=0,
+            education=15,
+            projects=30,
+            certifications=5,
+            location=10,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Photoshop", evidence=[quote("Used Photoshop for design work")])],
+            education=EducationEvidence(
+                qualification="B.Tech",
+                evidence=[quote("B.Tech degree in Computer Science")],
+                records=[EducationRecord(
+                    qualification="B.Tech",
+                    field_of_study="Computer Science",
+                    evidence=[quote("B.Tech degree in Computer Science")],
+                )],
+            ),
+            projects=[ProjectEvidence(
+                title="Portfolio redesign",
+                evidence=[quote("Created a responsive UI portfolio redesign")],
+            )],
+            certifications=[],
+            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+        )
+
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            invalid_categories=["education"],
+        )
+
+        self.assertEqual(result["coverage_weight_pct"], 85.0)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertEqual(result["assessed_weight_pct"], 85.0)
+        self.assertEqual(result["category_scores"]["education"]["evidence_status"], "INVALID_EVIDENCE")
+        self.assertIsNone(result["category_scores"]["education"]["score"])
+        self.assertEqual(result["category_scores"]["skills"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
+        self.assertAlmostEqual(result["overall_score"], 47.06, places=2)
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertIn("Provisional ATS score", result["explanation"])
+        self.assertIn("Education", result["explanation"])
+        self.assertTrue(result["human_review_required"])
+
+    def test_invalid_category_still_withholds_score_when_verified_coverage_is_below_threshold(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Figma")],
+            minimum_education_level="Bachelor",
+        )
+        weights = ATSWeights(
+            skills=60,
+            experience=0,
+            education=40,
+            projects=0,
+            certifications=0,
+            location=0,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Photoshop", evidence=[quote("Used Photoshop for design work")])],
+            education=EducationEvidence(
+                qualification="B.Tech",
+                evidence=[quote("B.Tech degree in Computer Science")],
+                records=[EducationRecord(
+                    qualification="B.Tech",
+                    field_of_study="Computer Science",
+                    evidence=[quote("B.Tech degree in Computer Science")],
+                )],
+            ),
+        )
+
+        result = calculate_ats_score(
+            criteria,
+            evidence,
+            weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            invalid_categories=["education"],
+        )
+
+        self.assertEqual(result["coverage_weight_pct"], 60.0)
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertIn("provisional score is withheld", result["explanation"])
 
     def test_zero_weight_categories_are_neutral_but_all_evidence_is_retained(self):
         criteria = ATSJobCriteria(

@@ -334,8 +334,15 @@ class ATSResultSyncRequest(StrictSchema):
                     raise ValueError("Weighted points must match the deterministic category score and weight.")
             elif item.weighted_points is not None:
                 raise ValueError("Only scored categories may include weighted points.")
-        if self.overall_score is not None and self.screening_status in {"PENDING_EVIDENCE", "MANUAL_REVIEW"}:
-            raise ValueError("Pending or manual-review results cannot publish an overall score.")
+        if self.overall_score is not None and self.screening_status == "PENDING_EVIDENCE":
+            raise ValueError("Pending-evidence results cannot publish an overall score.")
+        if self.overall_score is not None and self.screening_status == "MANUAL_REVIEW":
+            has_invalid_category = any(
+                item.evidence_status in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}
+                for item in self.category_scores.values()
+            )
+            if not has_invalid_category:
+                raise ValueError("A provisional manual-review score requires at least one invalid evidence category.")
         if self.overall_score is None and self.screening_status not in {"PENDING_EVIDENCE", "MANUAL_REVIEW"}:
             raise ValueError("Scored screening outcomes must include an overall score.")
         try:
