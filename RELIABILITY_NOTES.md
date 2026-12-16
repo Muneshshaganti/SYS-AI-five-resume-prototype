@@ -62,13 +62,13 @@ Run `scripts/package_lambda.sh` from any directory to create a ZIP under a fresh
 
 Configure the Lambda handler as `lambda_function.lambda_handler`. For a ZIP above 50 MB, upload it to a private S3 bucket in the same Region and pass the bucket/key to `aws lambda update-function-code`; do not try to send a large package directly through the Lambda API.
 
-## Gemini evidence profile and ATS scorer 2.3.0
+## Gemini evidence profile and ATS scorer 2.4.0
 
 - Gemini is instructed to extract all six categories even when one or more ATS weights are 0%: technical skills, employment history, education records, projects, earned certifications, and explicitly stated location.
 - Experience positions and education records are persisted with verbatim excerpts. Relevant employment, internships, apprenticeships, contracts, freelance roles, and trainee roles count when their cited excerpts match the job requirements. Python calculates duration from month-level dates supported by that role's own excerpts; overlapping periods count once. Unrelated roles remain visible to HR but do not inflate relevant experience. Year-only dates remain pending rather than guessing months.
 - Zero-weight categories remain in the extracted candidate profile and appear as `NOT_APPLICABLE` in scoring. They do not block approved-JD validation, evidence coverage, or score publication.
 - Lambda sends `candidate_evidence` to the signed FastAPI result-sync endpoint. The PostgreSQL ATS result stores the extracted profile in its existing JSON evidence column, and Candidate Detail renders all six categories with source excerpts.
-- API and Lambda must run the same `SCORING_VERSION` (`2.3.0`). Deploy the matching FastAPI version and Lambda package as a coordinated release. A local API at `127.0.0.1` on a developer Mac is not reachable from AWS Lambda; `ATS_API_BASE_URL` must be the deployed HTTPS API endpoint.
+- API and Lambda must run the same `SCORING_VERSION` (`2.4.0`). Deploy the matching FastAPI version and Lambda package as a coordinated release. A local API at `127.0.0.1` on a developer Mac is not reachable from AWS Lambda; `ATS_API_BASE_URL` must be the deployed HTTPS API endpoint.
 
 ## Operational limitations
 
@@ -88,7 +88,7 @@ The assessment module now persists blueprints, sections, questions and question-
 - Validate IAM, existing table schemas, API routing/networking, secret configuration, SQS visibility/redrive settings, and one controlled end-to-end test before production rollout. This checklist does not indicate deployed AWS resources have been verified.
 
 
-## ATS practical experience and location preferences (2.3.0)
+## ATS practical experience and location preferences (2.4.0)
 
 - Fresher and internship profiles may use a practical-experience target in months instead of a full-time-years target. HR selects which role types qualify and whether experience is mandatory.
 - Internship, apprenticeship, trainee, employment, freelance and contract experience is credited only when the role type and role relevance are supported by verbatim resume excerpts.
