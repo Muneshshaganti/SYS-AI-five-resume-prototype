@@ -300,3 +300,20 @@
 @media (max-width: 620px) {
   .cp-fit-summary-grid { grid-template-columns: 1fr; }
 }
+
+
+.cp-gemini-assessments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 13px; }
+.cp-gemini-assessments > .cp-fit-summary-panel { align-self: start; }
+.cp-gemini-assessments__note { grid-column: 1 / -1; margin: 0; color: var(--cp-muted); font-size: 10px; line-height: 1.55; }
+.cp-requirement-list { display: flex; flex-direction: column; gap: 11px; margin: 0; padding: 0; list-style: none; }
+.cp-requirement-list > li { min-width: 0; padding-bottom: 10px; border-bottom: 1px solid #e9eef5; }
+.cp-requirement-list > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.cp-requirement-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cp-requirement-heading strong { color: #344b65; font-size: 10px; }
+.cp-requirement-list > li > p { margin: 5px 0; color: #66778b; font-size: 10px; line-height: 1.5; }
+.cp-requirement-list .cp-evidence-list { margin-top: 6px; }
+
+@media (max-width: 620px) {
+  .cp-gemini-assessments { grid-template-columns: 1fr; }
+  .cp-gemini-assessments__note { grid-column: auto; }
+}
