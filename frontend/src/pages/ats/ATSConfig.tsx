@@ -560,8 +560,8 @@ export default function ATSConfig() {
     { key: 'skills', configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
     { key: 'experience', configured: minimumExperience.trim() !== '' || minimumPracticalExperienceMonths.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
-    { key: 'projects', configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
-    { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
+    { key: 'projects', configured: projectKeywords.trim() !== '' || weights.projects > 0, weight: weights.projects, label: 'Projects' },
+    { key: 'certifications', configured: requiredCertifications.trim() !== '' || weights.certifications > 0, weight: weights.certifications, label: 'Certifications' },
     { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
@@ -676,12 +676,20 @@ export default function ATSConfig() {
           ? minimumPracticalExperienceMonths.trim() + ' months of relevant practical experience; optional unless marked required'
           : '',
       education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
-      projects: splitList(projectKeywords).join(', '),
-      certifications: splitList(requiredCertifications).join(', '),
+      projects: splitList(projectKeywords).join(', ') || (weights.projects > 0 ? 'Evidence presence (no project keywords specified)' : ''),
+      certifications: splitList(requiredCertifications).join(', ') || (weights.certifications > 0 ? 'Evidence presence (no certification titles specified)' : ''),
       location: remoteAllowed ? 'Remote — excluded from scoring' : splitList(allowedLocations).join(', '),
     };
-    let status = 'Ready';
-    let detail = 'Configured requirement is present in the selected approved JD.';
+    const presenceOnly = item.weight > 0 && (
+      (item.key === 'projects' && !projectKeywords.trim())
+      || (item.key === 'certifications' && !requiredCertifications.trim())
+    );
+    let status = presenceOnly ? 'Evidence presence' : 'Ready';
+    let detail = presenceOnly
+      ? (item.key === 'projects'
+        ? 'Scores 100 when at least one project has source-backed resume evidence, or 0 when extraction finds none. Add project keywords for relevance matching.'
+        : 'Scores 100 when at least one certification has source-backed resume evidence, or 0 when extraction finds none. Add certification titles for exact matching.')
+      : 'Configured requirement is present in the selected approved JD.';
     let tone = 'ready';
     if (item.weight === 0) {
       status = 'Not scored';
@@ -917,8 +925,8 @@ export default function ATSConfig() {
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
     { key: 'experience', label: 'Relevant Experience', description: "Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts" },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
-    { key: 'projects', label: 'Projects', description: 'Required project keywords in cited resume excerpts' },
-    { key: 'certifications', label: 'Certifications', description: 'Required certifications backed by resume evidence' },
+    { key: 'projects', label: 'Projects', description: 'Evidence-backed project presence, or relevance matching when keywords are specified' },
+    { key: 'certifications', label: 'Certifications', description: 'Evidence-backed certification presence, or title matching when names are specified' },
     { key: 'location', label: 'Location', description: 'Current or preferred work location and confirmed relocation preference; unknown suitability goes to HR review' },
   ];
 
@@ -1024,7 +1032,7 @@ export default function ATSConfig() {
             </div>
           </div>
           <p className="text-xs text-slate mt-12">
-            The approved JD is the source of screening requirements. Its explicit skills, experience, education, project, certification and location requirements are imported into ATS criteria automatically. Review scoring weights and thresholds; open Advanced overrides only when HR needs an intentional change.
+            The approved JD supplies role-specific requirements while HR controls scoring weights independently. Projects and Certifications use evidence-presence scoring when exact targets are not supplied; open Advanced overrides for exact keyword or title matching.
           </p>
         </details>
       )}
@@ -1339,7 +1347,7 @@ export default function ATSConfig() {
       <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
         <div className="section-title">ATS requirements linked to the job JD</div>
         <p className="text-xs text-slate mb-12">
-          The approved JD is the source of truth for screening requirements. Job details you already entered are used to prepare the JD; you do not need to copy them here. Categories not stated in the JD are left unscored, and their weights are redistributed across the requirements that are present.
+          The approved JD is the source of role-specific requirements. HR controls the weights independently. Projects and Certifications can use source-backed evidence-presence scoring when no keywords or certificate titles are specified; add exact targets in Advanced when relevance or title matching is required.
         </p>
         <div className="ats-jd-approval__notice" role="status">
           {approvedJD
