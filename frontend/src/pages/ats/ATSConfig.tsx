@@ -691,7 +691,7 @@ export default function ATSConfig() {
     let detail = certificationNotScored
       ? 'Certificates remain visible in the candidate profile, but no job-required certification titles are configured, so this category is excluded from ranking.'
       : projectFallback
-        ? 'Project evidence is matched against the configured required job skills. A project receives points only when its cited excerpts support those skills.'
+        ? 'Gemini semantically compares cited project work against the required job skills. Project presence or title alone never earns points.'
         : 'Configured requirement is present in the selected approved JD.';
     let tone = 'ready';
     if (item.weight === 0) {
@@ -850,32 +850,9 @@ export default function ATSConfig() {
       return;
     }
 
-    // A missing optional category must not force HR to invent a JD requirement.
-    // Automatically set unsupported positive-weight categories to 0% and
-    // redistribute their share across the categories with real requirements.
-    const activeWeightKeys = criterionCategories
-      .filter((item) => item.configured)
-      .map((item) => item.key);
-    const hasUnusedPositiveWeights = unusedWeightCategories.length > 0;
-    const saveWeights = hasUnusedPositiveWeights && activeWeightKeys.length
-      ? redistributeWeightsForCriteria(weights, activeWeightKeys)
-      : weights;
-    const saveProfile: RecruitmentProfile = hasUnusedPositiveWeights && activeWeightKeys.length
-      ? 'custom'
-      : recruitmentProfile;
-    const blockingErrors = hasUnusedPositiveWeights
-      ? validationErrors.filter((message) => !message.startsWith('Every positive weight must have an active requirement.'))
-      : validationErrors;
-
-    if (hasUnusedPositiveWeights && activeWeightKeys.length) {
-      setWeights(saveWeights);
-      setRecruitmentProfile('custom');
-    }
-
-    if (blockingErrors.length > 0 || (hasUnusedPositiveWeights && activeWeightKeys.length === 0) || !valid && !hasUnusedPositiveWeights) {
-      const message = blockingErrors[0]
-        || 'Add at least one requirement before allocating ATS scoring weight.';
-      setSaveError(blockingErrors.join(' ') || message);
+    if (!valid) {
+      const message = validationErrors[0] || 'Complete the ATS configuration before saving.';
+      setSaveError(validationErrors.join(' '));
       toast.error(message);
       return;
     }
@@ -884,8 +861,8 @@ export default function ATSConfig() {
     try {
       const skills = parseSkills(requiredSkills);
       await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
-        recruitment_profile: saveProfile,
-        weights: saveWeights,
+        recruitment_profile: recruitmentProfile,
+        weights,
         thresholds: {
           minimum_score: minimumScore,
           strong_match_score: strongMatchScore,
@@ -908,9 +885,7 @@ export default function ATSConfig() {
         },
       });
       setConfigured(true);
-      toast.success(hasUnusedPositiveWeights
-        ? 'Unused weight was redistributed across configured requirements. ATS configuration saved and approved.'
-        : 'ATS configuration saved and approved for this job.');
+      toast.success('ATS configuration saved and approved for this job.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
       const detail = error?.response?.data?.detail;
