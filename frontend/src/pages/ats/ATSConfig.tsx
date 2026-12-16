@@ -319,13 +319,14 @@ const makeJdDraftContent = (job: JobOption, values: {
   remoteAllowed: boolean;
 }) => {
   const skillNames = parseSkills(values.requiredSkills).map((item) => item.name);
+  const minimumQualification = values.minimumEducation.trim() || job.education?.trim() || '';
   const lines = [
     'Job title: ' + job.title,
     job.department ? 'Department: ' + job.department : '',
     job.employment_type ? 'Employment type: ' + job.employment_type : '',
     job.location ? 'Job location: ' + job.location : '',
     job.experience_min != null ? 'Experience range: ' + job.experience_min + (job.experience_max != null ? ' to ' + job.experience_max : '+') + ' years' : '',
-    job.education ? 'Minimum qualification: ' + job.education : '',
+    minimumQualification ? 'Minimum qualification: ' + minimumQualification : '',
     '',
     'Job description:',
     (job.description || '').trim(),
@@ -336,7 +337,7 @@ const makeJdDraftContent = (job: JobOption, values: {
     values.minimumPracticalExperienceMonths.trim()
       ? 'Relevant practical experience: internships, apprenticeships, trainee roles or other HR-approved hands-on work; target ' + values.minimumPracticalExperienceMonths.trim() + ' months.'
       : '',
-    values.minimumEducation.trim() ? 'Minimum qualification: ' + values.minimumEducation.trim() : '',
+
     splitList(values.educationFields).length ? 'Relevant education fields: ' + splitList(values.educationFields).join(', ') : '',
     splitList(values.projectKeywords).length ? 'Relevant project requirements: ' + splitList(values.projectKeywords).join(', ') : '',
     splitList(values.requiredCertifications).length ? 'Required certifications: ' + splitList(values.requiredCertifications).join(', ') : '',
@@ -1309,9 +1310,9 @@ export default function ATSConfig() {
       </div>
 
       <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
-        <div className="section-title">Requirements imported from approved JD</div>
+        <div className="section-title">ATS requirements linked to the job JD</div>
         <p className="text-xs text-slate mb-12">
-          The approved JD is the source of truth for job requirements. Criteria are loaded automatically from its content; you do not need to copy them into this page again. Categories not specified in the JD are left unscored and their weight is redistributed across the requirements that are present.
+          The approved JD is the source of truth for screening requirements. Job details you already entered are used to prepare the JD; you do not need to copy them here. Categories not stated in the JD are left unscored, and their weights are redistributed across the requirements that are present.
         </p>
         <div className="ats-jd-approval__notice" role="status">
           {approvedJD
