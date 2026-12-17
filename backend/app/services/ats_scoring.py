@@ -640,17 +640,33 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
             return _empty_category(weight, "PENDING_EVIDENCE", "Experience extraction is not available; HR review is required.")
         positions = item.positions or []
         if not positions:
-            if criteria.experience_required:
-                return {"score": 0.0, "weight": weight, "weighted_points": None, "evidence_status": "SCORED", "explanation": "No relevant practical experience record was found; this category is mandatory for the job.", "evidence": _quote_dicts(item.evidence)}
-            return _empty_category(weight, "NOT_APPLICABLE", "No practical work or internship history was listed. Experience is optional, so this category is excluded rather than scored as zero.")
+            return {
+                "score": 0.0,
+                "weight": weight,
+                "weighted_points": None,
+                "evidence_status": "SCORED",
+                "explanation": (
+                    "No source-verified employment, internship, apprenticeship or trainee history was found. "
+                    + ("This is a mandatory requirement." if criteria.experience_required else "Experience is optional for this job; the candidate receives zero experience points without being automatically disqualified.")
+                ),
+                "evidence": _quote_dicts(item.evidence),
+            }
 
         allowed_types = set(criteria.counted_experience_types)
         eligible = [p for p in positions if _has_evidence(p.evidence) and _classify_experience_type(p) in allowed_types]
         relevant = [p for p in eligible if _experience_record_is_relevant(criteria, p)]
         if not relevant:
-            if criteria.experience_required:
-                return {"score": 0.0, "weight": weight, "weighted_points": None, "evidence_status": "SCORED", "explanation": "No qualifying role-relevant practical experience was evidenced for this mandatory requirement. Unrelated internships and jobs are not credited.", "evidence": [q.model_dump() for p in eligible for q in p.evidence]}
-            return _empty_category(weight, "NOT_APPLICABLE", "No role-relevant qualifying practical experience was evidenced. Unrelated work remains visible to HR but is not credited and does not reduce an optional fresher score.")
+            return {
+                "score": 0.0,
+                "weight": weight,
+                "weighted_points": None,
+                "evidence_status": "SCORED",
+                "explanation": (
+                    "No role-relevant qualifying practical experience was evidenced. Unrelated work remains visible to HR but earns no experience points. "
+                    + ("This is a mandatory requirement." if criteria.experience_required else "Experience is optional; this zero contribution does not automatically disqualify the candidate.")
+                ),
+                "evidence": [quote.model_dump() for position in eligible for quote in position.evidence],
+            }
 
         dated_intervals: list[tuple[int, int]] = []
         explicit_durations: list[float] = []
