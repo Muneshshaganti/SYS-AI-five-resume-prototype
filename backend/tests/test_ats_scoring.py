@@ -1130,7 +1130,9 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
         self.assertEqual(category["score"], 50.0)
         self.assertEqual(category["weighted_points"], 50.0)
-        self.assertEqual(result["overall_score"], 50.0)
+        self.assertEqual(result["coverage_weight_pct"], 0.0)
+        self.assertEqual(result["assessed_weight_pct"], 0.0)
+        self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
         self.assertIn("zero provisional credit", category["explanation"])
 
