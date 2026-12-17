@@ -59,7 +59,8 @@ function scoreLabel(result: ATSResult | null | undefined) {
 }
 
 function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
-  if (result?.total_score == null && verifiedContribution(result) != null) {
+  const contribution = verifiedContribution(result);
+  if (result && result.total_score == null && contribution != null) {
     return 'Verified weighted contribution only · ' +
       (result.coverage_weight_pct ?? 0).toFixed(1) +
       '% evidence coverage · overall ATS score withheld pending HR verification';
