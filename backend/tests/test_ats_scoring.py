@@ -131,7 +131,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.8.0")
+        self.assertEqual(result["scoring_version"], "2.9.0")
 
     def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
         criteria = ATSJobCriteria(
@@ -1071,6 +1071,87 @@ class DeterministicATSScoringTests(unittest.TestCase):
         result = calculate_ats_score(criteria, evidence)
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertIsNone(result["overall_score"])
+
+    def test_pdf_unicode_punctuation_is_normalized_for_resume_citations(self):
+        resume = "Designed user flows – wireframes, prototypes • Figma."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{"name": "Figma", "evidence": [{
+                    "source": "Resume",
+                    "text": "Designed user flows - wireframes, prototypes Figma.",
+                    "page": 1,
+                    "section": "Skills",
+                }]}],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {"skills": [], "projects": [], "certifications": []},
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Figma")
+
+    def test_application_location_preferences_survive_invalid_resume_location_citation(self):
+        criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern", remote_allowed=True)
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=0,
+            certifications=0, location=100,
+        )
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(location=None),
+            weights,
+            invalid_categories=["location"],
+            candidate_work_preferences=CandidateWorkPreferences(
+                current_location="Vijayawada, Andhra Pradesh",
+                preferred_locations=["Hyderabad"],
+                willing_to_relocate=True,
+            ),
+        )
+        self.assertEqual(result["category_scores"]["location"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
+        self.assertEqual(result["coverage_weight_pct"], 100.0)
+
+    def test_project_fallback_is_assessed_separately_from_required_skills(self):
+        criteria = ATSJobCriteria(
+            jd_role="ui_ux_designer_intern",
+            required_skills=[SkillRequirement(name="Figma")],
+        )
+        weights = ATSWeights(
+            skills=50, experience=0, education=0, projects=50,
+            certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Figma", evidence=[quote("Designed prototypes in Figma")])],
+            projects=[ProjectEvidence(
+                title="Portfolio redesign",
+                summary="A responsive UI portfolio",
+                evidence=[quote("Created a responsive UI portfolio using Figma")],
+            )],
+        )
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma", status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed prototypes in Figma")],
+            )],
+            projects=[JobRequirementAssessment(
+                requirement="role-relevant project work", status="PARTIAL",
+                rationale="The project is role-relevant, but ownership, design rationale and validation outcomes are only briefly described.",
+                evidence=[quote("Created a responsive UI portfolio using Figma")],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
+        self.assertEqual(result["category_scores"]["projects"]["score"], 50.0)
+        self.assertEqual(result["category_scores"]["projects"]["weighted_points"], 25.0)
 
     def test_invalid_gemini_assessment_excerpt_is_removed_from_hr_result(self):
         resume = "Built a Python API for an internal reporting service."
