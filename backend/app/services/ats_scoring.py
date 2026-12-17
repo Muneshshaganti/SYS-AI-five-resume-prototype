@@ -10,6 +10,17 @@ from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, Candidate
 
 
 SCORING_VERSION = "2.9.0"
+
+# The project category is a five-dimension portfolio evaluation, distinct from
+# technical-skills scoring. Importance weights are internal to the project
+# category; HR's configured project percentage remains the outer weight.
+PROJECT_ASSESSMENT_DIMENSIONS: tuple[tuple[str, int], ...] = (
+    ("Role relevance", 25),
+    ("Individual contribution", 25),
+    ("Technical depth", 20),
+    ("Problem-solving", 15),
+    ("Outcomes", 15),
+)
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -1047,48 +1058,31 @@ def _score_projects(
         return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction has not supplied evidence."), [], []
 
     if job_fit_assessment is not None:
-        if criteria.project_keywords:
-            semantic_requirements = [(term, 1) for term in criteria.project_keywords]
-            semantic_basis = "the configured project-relevance requirements"
-        else:
-            # Skills and projects are separate scoring dimensions. When HR
-            # has not named project criteria, Gemini evaluates the candidate's
-            # actual project portfolio against the approved JD, including
-            # contribution, methods, depth, completion and evidenced outcomes.
-            semantic_requirements = [("role-relevant project work", 1)]
-            semantic_basis = "Gemini's holistic, evidence-backed assessment of actual project relevance, candidate contribution, execution depth and outcomes against the approved JD"
         return _score_semantic_requirements(
-            semantic_requirements,
+            list(PROJECT_ASSESSMENT_DIMENSIONS),
             job_fit_assessment.projects,
             weight,
-            "Project relevance",
-            semantic_basis,
+            "Project assessment",
+            (
+                "the five-dimension project rubric against the approved JD and any HR-configured "
+                "project focus terms; dimensions are weighted internally as role relevance 25%, "
+                "individual contribution 25%, technical depth 20%, problem-solving 15%, and "
+                "outcomes 15%, independently of the HR-configured project category percentage"
+            ),
         )
 
-    if criteria.project_keywords:
-        requirements = [(term, [term], 1) for term in criteria.project_keywords]
-        basis = "configured project keywords"
-    elif criteria.required_skills:
-        requirements = [
-            (skill.name, [skill.name, *skill.aliases], skill.importance)
-            for skill in criteria.required_skills
-        ]
-        basis = "required job skills because no separate project keywords were configured"
-    else:
-        if evidence.projects is None:
-            return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction is unavailable."), [], []
-        if not evidence.projects:
-            return {
-                "score": 0.0, "weight": weight, "weighted_points": None,
-                "evidence_status": "SCORED",
-                "explanation": "Profile-based project score: no source-backed project work was identified in the readable resume.",
-                "evidence": [],
-            }, [], []
-        return _empty_category(
-            weight,
-            "MANUAL_REVIEW",
-            "Project evidence was extracted, but no JD-fit assessment was supplied. Project presence alone is not enough; HR must verify project relevance.",
-        ), [], []
+    if not evidence.projects:
+        return {
+            "score": 0.0, "weight": weight, "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": "Profile-based project score: no source-backed project work was identified in the readable resume.",
+            "evidence": [],
+        }, [], []
+    return _empty_category(
+        weight,
+        "MANUAL_REVIEW",
+        "Project evidence was extracted, but the five-dimension JD-fit assessment is missing. Project presence alone is not enough; HR must verify relevance, contribution, technical depth, problem-solving and outcomes.",
+    ), [], []
 
     usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
     total_importance = sum(importance for _label, _terms, importance in requirements)
