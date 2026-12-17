@@ -564,7 +564,7 @@ export default function ATSConfig() {
     if (weights.location > 0 && !remoteAllowed) splitList(allowedLocations).forEach((item) => {
       if (!phraseInJd(approvedJD.content, item)) gaps.push('Location: ' + item);
     });
-    if (remoteAllowed && weights.location > 0) gaps.push('Remote roles must use 0% Location weight.');
+    // Positive HR Location weight remains active for remote roles; without a geographic constraint, scoring uses the candidate's explicit location profile.
     return gaps;
   })();
   const minimumExperienceValid = minimumExperience.trim() === ''
@@ -634,7 +634,7 @@ export default function ATSConfig() {
         ? 'Project relevance matched against required skills: ' + parseSkills(requiredSkills).map((skill) => skill.name).join(', ')
         : ''),
       certifications: splitList(requiredCertifications).join(', ') || '',
-      location: remoteAllowed ? 'Remote — excluded from scoring' : splitList(allowedLocations).join(', '),
+       location: remoteAllowed ? 'Remote — profile-based candidate location' : splitList(allowedLocations).join(', '),
     };
     const projectFallback = item.key === 'projects'
       && item.weight > 0
@@ -1206,7 +1206,7 @@ export default function ATSConfig() {
                 onChange={(event) => updateWeight(category.key, event.target.value)}
               />
               {category.key === 'location' && remoteAllowed && (
-                <div className="text-xs text-slate">Remote is enabled, so location must have 0% weight. The backend will reject a positive location weight for a remote role; explicitly redistribute it before saving.</div>
+                <div className="text-xs text-slate">Remote has no geographic restriction by default. Any positive HR-selected Location weight is retained and assessed from the candidate's explicitly supplied current or preferred location; missing information remains pending for HR.</div>
               )}
               <div className="text-xs text-slate">{category.description}</div>
             </div>
@@ -1305,7 +1305,7 @@ export default function ATSConfig() {
                   </label>
                 ))}
               </div>
-              <div className="text-xs text-slate mt-6">For a fresher, no qualifying record means Experience is excluded from the score when optional; it does not become zero.</div>
+              <div className="text-xs text-slate mt-6">When Experience has positive weight, no verified qualifying work or internship history contributes 0 points in this category. It does not automatically disqualify the candidate or remove the HR-selected weight.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-education">Minimum qualification</label>
@@ -1338,11 +1338,11 @@ export default function ATSConfig() {
                   if (enabled) setAllowedLocations('');
                 }}
               />
-              Remote role — exclude location from ATS scoring
+              Remote role — no default geographic restriction (HR-selected Location weight is retained)
             </label>
             {remoteAllowed && (
               <p className="text-xs text-slate mt-6">
-                Location must be 0% for a remote role. Reallocate the weight to another configured category before saving.
+                No geographic restriction is assumed for a remote role. A positive Location weight uses the candidate's explicitly supplied profile location; HR can set Location to 0% when it should not contribute.
               </p>
             )}
 
