@@ -81,6 +81,8 @@ class FresherATSProfileRepairTests(unittest.TestCase):
 
         self.assertEqual(payload["recruitment_profile"], "fresher_internship")
         self.assertEqual(payload["weights"], FRESHER_WEIGHTS)
+        self.assertEqual(payload["weights"]["certifications"], 10.0)
+        self.assertEqual(sum(payload["weights"].values()), 100.0)
         self.assertEqual(
             payload["criteria"]["jd_role"],
             "java_developer",
