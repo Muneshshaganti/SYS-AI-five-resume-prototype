@@ -1094,6 +1094,61 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["invalid_categories"], [])
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Figma")
 
+    def test_insufficient_requirement_keeps_a_conservative_provisional_category_score(self):
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Figma"),
+            SkillRequirement(name="Typography"),
+        ])
+        weights = ATSWeights(
+            skills=100, experience=0, education=0, projects=0,
+            certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="Figma", evidence=[quote("Designed prototypes in Figma")]),
+        ])
+        fit = JobFitAssessment(skills=[
+            JobRequirementAssessment(
+                requirement="Figma", status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed prototypes in Figma")],
+            ),
+            JobRequirementAssessment(
+                requirement="Typography", status="INSUFFICIENT_EVIDENCE",
+                rationale="The resume has limited evidence for typography as a standalone skill.",
+                evidence=[],
+            ),
+        ])
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            job_fit_assessment=fit,
+        )
+        category = result["category_scores"]["skills"]
+        self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
+        self.assertEqual(category["score"], 50.0)
+        self.assertEqual(category["weighted_points"], 50.0)
+        self.assertEqual(result["overall_score"], 50.0)
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertIn("zero provisional credit", category["explanation"])
+
+    def test_certification_entries_without_gemini_relevance_assessment_are_zero_and_reviewable(self):
+        criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern")
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=0,
+            certifications=100, location=0,
+        )
+        evidence = CandidateEvidence(certifications=[
+            CertificationEvidence(name="UI/UX Design", evidence=[quote("Certifications: UI/UX Design")]),
+            CertificationEvidence(name="2D & 3D Game Design", evidence=[quote("2D & 3D Game Design")]),
+        ])
+        result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=JobFitAssessment())
+        category = result["category_scores"]["certifications"]
+        self.assertEqual(category["score"], 0.0)
+        self.assertEqual(category["weighted_points"], 0.0)
+        self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
+        self.assertIn("Gemini did not supply a JD-relevance assessment", category["explanation"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+
     def test_application_location_preferences_survive_invalid_resume_location_citation(self):
         criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern", remote_allowed=True)
         weights = ATSWeights(
