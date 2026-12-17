@@ -1199,7 +1199,9 @@ def _score_location(
     # Remote roles do not have a geographic matching constraint unless HR
     # explicitly configures one. A positive HR location weight still remains
     # active and uses the submitted/resume location as profile evidence.
-    allowed = criteria.allowed_locations or ([criteria.location] if criteria.location else [])
+    allowed = [] if criteria.remote_allowed else (
+        criteria.allowed_locations or ([criteria.location] if criteria.location else [])
+    )
 
     preferences = (
         CandidateWorkPreferences.model_validate(candidate_work_preferences)
