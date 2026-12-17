@@ -255,7 +255,7 @@ def validate_weighted_criteria_defined(
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
     if criteria.remote_allowed and weights.location > 0:
-        raise ValueError("Remote roles must use 0% Location weight.")
+        raise ValueError("remote roles must use 0% Location weight.")
     return criteria
 
 
@@ -397,7 +397,7 @@ def _score_skills(
         )
     if not requirements:
         if evidence.skills is None:
-            return _empty_category(weight, "PENDING_EVIDENCE", "Skill extraction is unavailable.")
+            return _empty_category(weight, "PENDING_EVIDENCE", "Skill extraction is unavailable."), [], []
         if not evidence.skills:
             return {
                 "score": 0.0, "weight": weight, "weighted_points": None,
@@ -901,14 +901,11 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
     item = evidence.education
     if not minimum and not fields:
         if item is None:
-            return {
-                "score": 0.0,
-                "weight": weight,
-                "weighted_points": None,
-                "evidence_status": "SCORED",
-                "explanation": "Profile-based education score: no source-backed education qualification was identified in the readable resume.",
-                "evidence": [],
-            }
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE",
+                "Education extraction is unavailable; HR must verify this category.",
+            )
         profile_quotes = list(item.evidence or [])
         for record in item.records or []:
             profile_quotes.extend(record.evidence or [])
