@@ -278,8 +278,8 @@ class ATSCategoryEvaluation(StrictSchema):
     def score_matches_evidence_status(self):
         if self.evidence_status == "SCORED" and self.score is None:
             raise ValueError("SCORED categories must include a score.")
-        if self.evidence_status != "SCORED" and self.score is not None:
-            raise ValueError("Only SCORED categories may include a score.")
+        if self.evidence_status not in {"SCORED", "MANUAL_REVIEW"} and self.score is not None:
+            raise ValueError("Only scored or provisional manual-review categories may include a score.")
         return self
 
 
@@ -339,12 +339,12 @@ class ATSResultSyncRequest(StrictSchema):
         if abs(sum(item.weight for item in self.category_scores.values()) - 100) > 0.0001:
             raise ValueError("Category weights must total 100.")
         for item in self.category_scores.values():
-            if item.evidence_status == "SCORED":
-                expected_points = round((item.score or 0) * item.weight / 100, 2)
+            if item.score is not None:
+                expected_points = round(item.score * item.weight / 100, 2)
                 if item.weighted_points is None or abs(item.weighted_points - expected_points) > 0.02:
                     raise ValueError("Weighted points must match the deterministic category score and weight.")
             elif item.weighted_points is not None:
-                raise ValueError("Only scored categories may include weighted points.")
+                raise ValueError("Only categories with a numeric score may include weighted points.")
         if self.overall_score is not None and self.screening_status == "PENDING_EVIDENCE":
             raise ValueError("Pending-evidence results cannot publish an overall score.")
         if self.overall_score is not None and self.screening_status == "MANUAL_REVIEW":
