@@ -160,7 +160,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
     )
     assessed_weight = sum(
         item.weight for item in payload.category_scores.values()
-        if item.evidence_status == "SCORED"
+        if item.score is not None
     )
     expected_coverage = (assessed_weight / applicable_weight * 100) if applicable_weight else 0
     if abs(payload.applicable_weight_pct - applicable_weight) > 0.02 or abs(payload.coverage_weight_pct - expected_coverage) > 0.02:
@@ -172,7 +172,11 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
     if payload.overall_score is not None:
         if not assessed_weight:
             raise HTTPException(status_code=409, detail="A score cannot be published without assessed applicable criteria.")
-        points = sum((item.score or 0) * item.weight / 100 for item in payload.category_scores.values() if item.evidence_status == "SCORED")
+        points = sum(
+            (item.score or 0) * item.weight / 100
+            for item in payload.category_scores.values()
+            if item.score is not None
+        )
         expected_score = points / (assessed_weight / 100)
         if abs(payload.overall_score - expected_score) > 0.02:
             raise HTTPException(status_code=409, detail="The overall score does not match the deterministic category evaluations.")
