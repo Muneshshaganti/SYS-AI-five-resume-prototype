@@ -600,6 +600,57 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["applicable_weight_pct"], 100.0)
         self.assertEqual(result["overall_score"], 100.0)
 
+    def test_custom_weight_distribution_changes_score_for_the_same_candidate_evidence(self):
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Python")],
+            project_keywords=["RAG"],
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(
+                name="Python",
+                evidence=[quote("Built Python services")],
+            )],
+            projects=[ProjectEvidence(
+                title="Internal dashboard",
+                summary="Built an internal dashboard.",
+                evidence=[quote("Built an internal dashboard")],
+            )],
+        )
+        gemini_assessment = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Python",
+                status="MATCH",
+                rationale="The resume demonstrates Python service development.",
+                evidence=[quote("Built Python services")],
+            )],
+            projects=[JobRequirementAssessment(
+                requirement="RAG",
+                status="NO_MATCH",
+                rationale="The resume does not show a project demonstrating RAG.",
+                evidence=[],
+            )],
+        )
+
+        skills_focused = calculate_ats_score(
+            criteria,
+            evidence,
+            ATSWeights(skills=80, experience=0, education=0, projects=20, certifications=0, location=0),
+            job_fit_assessment=gemini_assessment,
+        )
+        projects_focused = calculate_ats_score(
+            criteria,
+            evidence,
+            ATSWeights(skills=20, experience=0, education=0, projects=80, certifications=0, location=0),
+            job_fit_assessment=gemini_assessment,
+        )
+
+        self.assertEqual(skills_focused["overall_score"], 80.0)
+        self.assertEqual(projects_focused["overall_score"], 20.0)
+        self.assertEqual(skills_focused["category_scores"]["skills"]["weighted_points"], 80.0)
+        self.assertEqual(skills_focused["category_scores"]["projects"]["weighted_points"], 0.0)
+        self.assertEqual(projects_focused["category_scores"]["skills"]["weighted_points"], 20.0)
+        self.assertEqual(projects_focused["category_scores"]["projects"]["weighted_points"], 0.0)
+
     def test_project_presence_without_relevance_does_not_earn_points(self):
         criteria = ATSJobCriteria(
             required_skills=[SkillRequirement(name="Figma")],
