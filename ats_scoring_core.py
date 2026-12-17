@@ -95,6 +95,7 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
         for category, assessments in (
             ("skills", fit_assessment.skills),
             ("projects", fit_assessment.projects),
+            ("certifications", fit_assessment.certifications),
         ):
             for assessment in assessments:
                 if assessment.status in {"MATCH", "PARTIAL"} and (
@@ -126,7 +127,7 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
             # Never retain an unsupported Gemini excerpt for display in HR's
             # candidate summary. The category remains explicitly review-only.
             for category in invalid_categories:
-                if category in {"skills", "projects"}:
+                if category in {"skills", "projects", "certifications"}:
                     fit_data[category] = []
             fit_assessment = JobFitAssessment.model_validate(fit_data)
     return {
