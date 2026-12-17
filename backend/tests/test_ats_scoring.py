@@ -850,19 +850,26 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["certifications"]["score"], 100)
         self.assertEqual(result["category_scores"]["location"]["score"], 100)
 
-    def test_remote_location_is_not_applicable_and_denominator_is_normalized(self):
+    def test_remote_location_weight_is_scored_from_explicit_candidate_profile(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], remote_allowed=True)
         weights = ATSWeights(
             skills=95, experience=0, education=0, projects=0,
             certifications=0, location=5,
         )
-        evidence = CandidateEvidence(skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])])
-        result = calculate_ats_score(criteria, evidence, weights)
-        self.assertEqual(result["category_scores"]["location"]["evidence_status"], "NOT_APPLICABLE")
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])],
+            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            candidate_work_preferences={"current_location": "Hyderabad"},
+        )
+        self.assertEqual(result["category_scores"]["location"]["evidence_status"], "SCORED")
         self.assertEqual(result["category_scores"]["location"]["weight"], 5)
-        self.assertEqual(result["applicable_weight_pct"], 95)
-        self.assertEqual(result["coverage_weight_pct"], 100)
-        self.assertEqual(result["overall_score"], 100)
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertEqual(result["coverage_weight_pct"], 100.0)
+        self.assertEqual(result["overall_score"], 100.0)
 
     def test_null_is_pending_but_empty_list_is_completed_without_matches(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")])
@@ -1221,7 +1228,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             "projects": 20, "certifications": 5, "location": 5,
         })
 
-    def test_remote_role_must_not_allocate_positive_weight_to_location(self):
+    def test_remote_role_preserves_hr_selected_positive_location_weight(self):
         criteria = ATSJobCriteria(
             jd_role="java_developer",
             required_skills=[SkillRequirement(name="Python")],
@@ -1231,8 +1238,9 @@ class DeterministicATSScoringTests(unittest.TestCase):
             skills=95, experience=0, education=0, projects=0,
             certifications=0, location=5,
         )
-        with self.assertRaisesRegex(ValueError, "remote roles"):
-            validate_weighted_criteria_defined(criteria, weights)
+        validated = validate_weighted_criteria_defined(criteria, weights)
+        self.assertTrue(validated.remote_allowed)
+        self.assertEqual(weights.location, 5)
 
 
     def test_zero_weight_requirements_are_not_checked_against_approved_jd(self):
