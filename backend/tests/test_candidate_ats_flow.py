@@ -700,9 +700,9 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
                 }],
                 "certifications": [{
-                    "requirement": "role-relevant certifications",
+                    "requirement": "AWS Certified Developer",
                     "status": "MATCH",
-                    "rationale": "The earned AWS Developer certification is relevant profile evidence.",
+                    "rationale": "The resume contains the HR-configured certification title.",
                     "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
                 }],
             },
