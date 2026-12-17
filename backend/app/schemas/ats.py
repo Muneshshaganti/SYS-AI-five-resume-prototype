@@ -142,8 +142,11 @@ class JobRequirementAssessment(StrictSchema):
 class JobFitAssessment(StrictSchema):
     # These are semantic classifications, not numeric scores. Python applies
     # HR-configured weights and keeps the final score deterministic.
+    # When HR has not named category-level criteria, Gemini assesses the
+    # candidate's evidence against the approved JD using fixed fallback labels.
     skills: list[JobRequirementAssessment] = Field(default_factory=list)
     projects: list[JobRequirementAssessment] = Field(default_factory=list)
+    certifications: list[JobRequirementAssessment] = Field(default_factory=list)
 
 
 class ATSJobCriteria(StrictSchema):
@@ -187,75 +190,23 @@ class ATSConfigUpdate(StrictSchema):
     criteria: ATSJobCriteria = Field(default_factory=ATSJobCriteria)
 
     @model_validator(mode="after")
-    def require_scoring_criteria(self):
+    def validate_optional_category_rules(self):
         criteria = self.criteria
         if (
             criteria.minimum_experience_years is not None
             and criteria.minimum_relevant_experience_months is not None
         ):
             raise ValueError("Choose either professional experience in years or practical experience in months.")
-        has_criteria = any((
-            criteria.required_skills,
-            criteria.minimum_experience_years is not None,
-            criteria.minimum_relevant_experience_months is not None,
-            criteria.minimum_education_level,
-            criteria.relevant_education_fields,
-            criteria.project_keywords,
-            criteria.required_certifications,
-            (criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
-        ))
-        if not has_criteria:
-            raise ValueError("Configure at least one applicable ATS criterion before approval.")
         if criteria.minimum_relevant_experience_months is not None and not criteria.counted_experience_types:
             raise ValueError("Select at least one experience type when practical-experience scoring is configured.")
         if criteria.experience_required and criteria.minimum_relevant_experience_months is None:
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
-
-        weighted_criteria = (
-            ("Technical skills", bool(criteria.required_skills), self.weights.skills, "at least one required skill"),
-            (
-                "Experience",
-                criteria.minimum_experience_years is not None
-                or criteria.minimum_relevant_experience_months is not None,
-                self.weights.experience,
-                "a minimum professional-experience target in years or practical-experience target in months",
-            ),
-            (
-                "Education",
-                bool(criteria.minimum_education_level or criteria.relevant_education_fields),
-                self.weights.education,
-                "a minimum qualification or relevant education field",
-            ),
-            (
-                "Projects",
-                bool(criteria.project_keywords or criteria.required_skills),
-                self.weights.projects,
-                "project requirements or required skills for project relevance",
-            ),
-            (
-                "Certifications",
-                bool(criteria.required_certifications),
-                self.weights.certifications,
-                "at least one required certification title",
-            ),
-            (
-                "Location",
-                bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
-                self.weights.location,
-                "at least one allowed work location (remote roles should use 0% location weight)",
-            ),
-        )
-        missing_weighted_criteria = [
-            f"{label} has {weight:g}% weight but is missing {requirement}."
-            for label, configured, weight, requirement in weighted_criteria
-            if weight > 0 and not configured
-        ]
-        if missing_weighted_criteria:
-            raise ValueError(
-                "Every category with a positive ATS weight must have explicit HR assessment criteria. "
-                + " ".join(missing_weighted_criteria)
-                + " Add the criteria to the job before approval, or set that category's weight to 0."
-            )
+        if criteria.remote_allowed and self.weights.location > 0:
+            raise ValueError("Remote roles must use 0% Location weight.")
+        # A positive weight does not require a manually entered target for
+        # every category. Categories without explicit criteria use a
+        # source-verified profile assessment against the approved JD.
+        # HR weights are preserved exactly and must still total 100%.
         return self
 
 
@@ -370,7 +321,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version == "2.7.0" and (
+        if self.scoring_version in {"2.7.0", "2.8.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
