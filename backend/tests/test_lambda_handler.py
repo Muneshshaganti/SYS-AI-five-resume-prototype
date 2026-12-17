@@ -58,6 +58,13 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("Copy each qualification label exactly as written", prompt)
         self.assertIn("do not expand abbreviations", prompt)
         self.assertIn("job_fit_assessment", prompt)
+        self.assertIn("Do not reuse required_skills as project criteria", prompt)
+        for dimension in ("Role relevance", "Individual contribution", "Technical depth", "Problem-solving", "Outcomes"):
+            self.assertIn(dimension, prompt)
+        self.assertIn("25/25/20/15/15", prompt)
+        self.assertIn("what did this candidate personally design", prompt)
+        self.assertIn("measurable improvement", prompt)
+        self.assertIn("additional works", prompt)
         self.assertIn("MATCH", prompt)
         self.assertIn("Python maps MATCH", prompt)
         schema = lambda_function._result_schema()
@@ -251,15 +258,38 @@ class TestLambdaHandler(unittest.TestCase):
                         "page": None, "section": "Skills",
                     }],
                 }],
-                "projects": [{
-                    "requirement": "RAG",
-                    "status": "MATCH",
-                    "rationale": "The project explicitly describes a RAG recruitment portal.",
-                    "evidence": [{
-                        "source": "Resume", "text": "Built a RAG Recruitment Portal.",
-                        "page": None, "section": "Projects",
-                    }],
-                }],
+                "projects": [
+                    {
+                        "requirement": "Role relevance",
+                        "status": "MATCH",
+                        "rationale": "The project is relevant to the role.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Individual contribution",
+                        "status": "MATCH",
+                        "rationale": "The candidate describes building the portal.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Technical depth",
+                        "status": "MATCH",
+                        "rationale": "The project description names a RAG portal.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Problem-solving",
+                        "status": "MATCH",
+                        "rationale": "The candidate describes the problem area as recruitment.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Outcomes",
+                        "status": "PARTIAL",
+                        "rationale": "A project was built, but no measured outcome is described.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                ],
             },
             "candidate_evidence": {
                 "skills": [{

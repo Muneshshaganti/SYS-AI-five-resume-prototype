@@ -41,6 +41,31 @@ def quote(text):
     return EvidenceQuote(source="Resume", text=text)
 
 
+PROJECT_DIMENSIONS = (
+    "Role relevance",
+    "Individual contribution",
+    "Technical depth",
+    "Problem-solving",
+    "Outcomes",
+)
+
+
+def project_assessments(statuses=None, evidence_text=None):
+    """Create the canonical five-dimension project rubric fixture."""
+    statuses = statuses or {}
+    items = []
+    for dimension in PROJECT_DIMENSIONS:
+        status = statuses.get(dimension, "NO_MATCH")
+        evidence = [quote(evidence_text)] if status in {"MATCH", "PARTIAL"} and evidence_text else []
+        items.append(JobRequirementAssessment(
+            requirement=dimension,
+            status=status,
+            rationale=f"Test assessment for {dimension}: {status}.",
+            evidence=evidence,
+        ))
+    return items
+
+
 class DeterministicATSScoringTests(unittest.TestCase):
     def test_default_weights_total_one_hundred_and_invalid_weights_are_rejected(self):
         weights = ATSWeights()
@@ -131,7 +156,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.8.0")
+        self.assertEqual(result["scoring_version"], "2.9.0")
 
     def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
         criteria = ATSJobCriteria(
@@ -165,12 +190,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume shows implementation of a Java REST API.",
                 evidence=[quote("Built a Java REST API")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="Java",
-                status="NO_MATCH",
-                rationale="No project evidence is being scored because project weight is zero.",
-                evidence=[],
-            )],
+            projects=project_assessments(),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -247,12 +267,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume describes Python data pipeline implementation.",
                 evidence=[quote("Implemented Python data pipelines")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="Recommendation engine",
-                status="MATCH",
-                rationale="The project uses user-item similarity to suggest books, which is semantically relevant to a recommendation engine.",
-                evidence=[quote("Built a book suggestion workflow using user-item similarity and Python embeddings")],
-            )],
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Built a book suggestion workflow using user-item similarity and Python embeddings",
+            ),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -261,7 +279,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
         self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
-        self.assertEqual(result["matched_project_requirements"], ["Recommendation engine"])
+        self.assertEqual(result["matched_project_requirements"], list(PROJECT_DIMENSIONS))
 
     def test_gemini_partial_skill_assessment_receives_half_credit(self):
         criteria = ATSJobCriteria(required_skills=[
@@ -319,11 +337,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 requirement="Python", status="MATCH", rationale="Explicit Python use.",
                 evidence=[quote("Used Python for data analysis")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="Cloud infrastructure automation", status="NO_MATCH",
-                rationale="The described portfolio project does not demonstrate cloud infrastructure automation.",
-                evidence=[],
-            )],
+            projects=project_assessments(),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -331,7 +345,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             job_fit_assessment=fit,
         )
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
-        self.assertEqual(result["missing_project_requirements"], ["Cloud infrastructure automation"])
+        self.assertEqual(result["missing_project_requirements"], list(PROJECT_DIMENSIONS))
 
     def test_incomplete_gemini_requirement_assessment_routes_to_manual_review(self):
         criteria = ATSJobCriteria(required_skills=[
@@ -427,11 +441,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The cited Python work supports the software-development role.",
                 evidence=[quote("Built Python APIs for the recruitment portal")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="role-relevant project work", status="MATCH",
-                rationale="The cited project demonstrates application development.",
-                evidence=[quote("Built a Java recruitment portal using Spring Boot")],
-            )],
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Built a Java recruitment portal using Spring Boot",
+            ),
             certifications=[JobRequirementAssessment(
                 requirement="role-relevant certifications", status="PARTIAL",
                 rationale="The earned cloud-development credential is adjacent to the software role.",
@@ -463,12 +476,15 @@ class DeterministicATSScoringTests(unittest.TestCase):
             summary="A generic portfolio page.",
             evidence=[quote("Created a personal portfolio page using HTML and CSS")],
         )])
-        fit = JobFitAssessment(projects=[JobRequirementAssessment(
-            requirement="role-relevant project work",
-            status="NO_MATCH",
-            rationale="The project evidence does not demonstrate work relevant to the approved Java developer role.",
-            evidence=[],
-        )])
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma",
+                status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed interfaces using Figma")],
+            )],
+            projects=project_assessments(),
+        )
         result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=fit)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
         self.assertEqual(result["overall_score"], 0.0)
@@ -688,16 +704,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             )],
             location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
         )
-        result = calculate_ats_score(
-            criteria,
-            evidence,
-            weights,
-            thresholds=ATSThresholds(minimum_evidence_coverage=80),
-        )
+        result = calculate_ats_score(criteria, evidence, weights)
         self.assertEqual(result["weights_used"], weights.model_dump())
-        self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
-        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
-        self.assertIn("required job skills", result["category_scores"]["projects"]["explanation"])
+        self.assertIsNone(result["category_scores"]["projects"]["score"])
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "MANUAL_REVIEW")
+        self.assertIn("five-dimension JD-fit assessment is missing", result["category_scores"]["projects"]["explanation"])
         self.assertIsNone(result["category_scores"]["certifications"]["score"])
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
         self.assertEqual(result["applicable_weight_pct"], 100.0)
@@ -726,12 +737,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume demonstrates Python service development.",
                 evidence=[quote("Built Python services")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="RAG",
-                status="NO_MATCH",
-                rationale="The resume does not show a project demonstrating RAG.",
-                evidence=[],
-            )],
+            projects=project_assessments(),
         )
 
         skills_focused = calculate_ats_score(
@@ -768,7 +774,16 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 evidence=[quote("Created a responsive portfolio website")],
             )],
         )
-        result = calculate_ats_score(criteria, evidence, weights)
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma",
+                status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed interfaces using Figma")],
+            )],
+            projects=project_assessments(),
+        )
+        result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=fit)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertEqual(result["overall_score"], 80.0)
@@ -845,7 +860,27 @@ class DeterministicATSScoringTests(unittest.TestCase):
             certifications=[CertificationEvidence(name="AWS Certified Developer", evidence=[quote("AWS Certified Developer")])],
             location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
         )
-        result = calculate_ats_score(criteria, evidence, thresholds=ATSThresholds(minimum_evidence_coverage=0))
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=50,
+            certifications=30, location=20,
+        )
+        fit = JobFitAssessment(
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Built a RAG search application",
+            ),
+            certifications=[JobRequirementAssessment(
+                requirement="AWS Certified Developer",
+                status="MATCH",
+                rationale="The candidate lists the exact required certification.",
+                evidence=[quote("AWS Certified Developer")],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+            job_fit_assessment=fit,
+        )
         self.assertEqual(result["category_scores"]["projects"]["score"], 100)
         self.assertEqual(result["category_scores"]["certifications"]["score"], 100)
         self.assertEqual(result["category_scores"]["location"]["score"], 100)
@@ -930,12 +965,21 @@ class DeterministicATSScoringTests(unittest.TestCase):
             location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
         )
 
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma", status="NO_MATCH",
+                rationale="The cited skills list does not show Figma use.",
+                evidence=[],
+            )],
+            projects=project_assessments(),
+        )
         result = calculate_ats_score(
             criteria,
             evidence,
             weights,
             thresholds=ATSThresholds(minimum_evidence_coverage=80),
             invalid_categories=["education"],
+            job_fit_assessment=fit,
         )
 
         self.assertAlmostEqual(result["coverage_weight_pct"], 85.0, places=2)
@@ -1071,6 +1115,149 @@ class DeterministicATSScoringTests(unittest.TestCase):
         result = calculate_ats_score(criteria, evidence)
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
         self.assertIsNone(result["overall_score"])
+
+    def test_pdf_unicode_punctuation_is_normalized_for_resume_citations(self):
+        resume = "Designed user flows – wireframes, prototypes • Figma."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{"name": "Figma", "evidence": [{
+                    "source": "Resume",
+                    "text": "Designed user flows - wireframes, prototypes Figma.",
+                    "page": 1,
+                    "section": "Skills",
+                }]}],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {"skills": [], "projects": [], "certifications": []},
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Figma")
+
+    def test_insufficient_requirement_keeps_a_conservative_provisional_category_score(self):
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Figma"),
+            SkillRequirement(name="Typography"),
+        ])
+        weights = ATSWeights(
+            skills=100, experience=0, education=0, projects=0,
+            certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="Figma", evidence=[quote("Designed prototypes in Figma")]),
+        ])
+        fit = JobFitAssessment(skills=[
+            JobRequirementAssessment(
+                requirement="Figma", status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed prototypes in Figma")],
+            ),
+            JobRequirementAssessment(
+                requirement="Typography", status="INSUFFICIENT_EVIDENCE",
+                rationale="The resume has limited evidence for typography as a standalone skill.",
+                evidence=[],
+            ),
+        ])
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            job_fit_assessment=fit,
+        )
+        category = result["category_scores"]["skills"]
+        self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
+        self.assertEqual(category["score"], 50.0)
+        self.assertEqual(category["weighted_points"], 50.0)
+        self.assertEqual(result["coverage_weight_pct"], 0.0)
+        self.assertEqual(result["assessed_weight_pct"], 0.0)
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertIn("zero provisional credit", category["explanation"])
+
+    def test_certification_entries_without_gemini_relevance_assessment_are_zero_and_reviewable(self):
+        criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern")
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=0,
+            certifications=100, location=0,
+        )
+        evidence = CandidateEvidence(certifications=[
+            CertificationEvidence(name="UI/UX Design", evidence=[quote("Certifications: UI/UX Design")]),
+            CertificationEvidence(name="2D & 3D Game Design", evidence=[quote("2D & 3D Game Design")]),
+        ])
+        result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=JobFitAssessment())
+        category = result["category_scores"]["certifications"]
+        self.assertEqual(category["score"], 0.0)
+        self.assertEqual(category["weighted_points"], 0.0)
+        self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
+        self.assertIn("Gemini did not supply a JD-relevance assessment", category["explanation"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+
+    def test_application_location_preferences_survive_invalid_resume_location_citation(self):
+        criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern", remote_allowed=True)
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=0,
+            certifications=0, location=100,
+        )
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(location=None),
+            weights,
+            invalid_categories=["location"],
+            candidate_work_preferences=CandidateWorkPreferences(
+                current_location="Vijayawada, Andhra Pradesh",
+                preferred_locations=["Hyderabad"],
+                willing_to_relocate=True,
+            ),
+        )
+        self.assertEqual(result["category_scores"]["location"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
+        self.assertEqual(result["coverage_weight_pct"], 100.0)
+
+    def test_project_fallback_is_assessed_separately_from_required_skills(self):
+        criteria = ATSJobCriteria(
+            jd_role="ui_ux_designer_intern",
+            required_skills=[SkillRequirement(name="Figma")],
+        )
+        weights = ATSWeights(
+            skills=50, experience=0, education=0, projects=50,
+            certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(
+            skills=[SkillEvidence(name="Figma", evidence=[quote("Designed prototypes in Figma")])],
+            projects=[ProjectEvidence(
+                title="Portfolio redesign",
+                summary="A responsive UI portfolio",
+                evidence=[quote("Created a responsive UI portfolio using Figma")],
+            )],
+        )
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma", status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed prototypes in Figma")],
+            )],
+            projects=project_assessments(
+                {
+                    "Role relevance": "PARTIAL",
+                    "Individual contribution": "PARTIAL",
+                    "Technical depth": "PARTIAL",
+                    "Problem-solving": "NO_MATCH",
+                    "Outcomes": "NO_MATCH",
+                },
+                "Created a responsive UI portfolio using Figma",
+            ),
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            job_fit_assessment=fit,
+        )
+        self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
+        self.assertEqual(result["category_scores"]["projects"]["score"], 35.0)
+        self.assertEqual(result["category_scores"]["projects"]["weighted_points"], 17.5)
 
     def test_invalid_gemini_assessment_excerpt_is_removed_from_hr_result(self):
         resume = "Built a Python API for an internal reporting service."

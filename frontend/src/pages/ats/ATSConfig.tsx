@@ -518,7 +518,7 @@ export default function ATSConfig() {
     { key: 'skills', configured: parseSkills(requiredSkills).length > 0, weight: weights.skills, label: 'Technical Skills' },
     { key: 'experience', configured: minimumExperience.trim() !== '' || minimumPracticalExperienceMonths.trim() !== '', weight: weights.experience, label: 'Relevant Experience' },
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
-    { key: 'projects', configured: projectKeywords.trim() !== '' || parseSkills(requiredSkills).length > 0, weight: weights.projects, label: 'Projects' },
+    { key: 'projects', configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
     { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
     { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
@@ -630,16 +630,10 @@ export default function ATSConfig() {
           ? minimumPracticalExperienceMonths.trim() + ' months of relevant practical experience; optional unless marked required'
           : '',
       education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
-      projects: splitList(projectKeywords).join(', ') || (weights.projects > 0 && parseSkills(requiredSkills).length
-        ? 'Project relevance matched against required skills: ' + parseSkills(requiredSkills).map((skill) => skill.name).join(', ')
-        : ''),
+      projects: splitList(projectKeywords).join(', '),
       certifications: splitList(requiredCertifications).join(', ') || '',
        location: remoteAllowed ? 'Remote — profile-based candidate location' : splitList(allowedLocations).join(', '),
     };
-    const projectFallback = item.key === 'projects'
-      && item.weight > 0
-      && !projectKeywords.trim()
-      && parseSkills(requiredSkills).length > 0;
     const profileFallback = item.weight > 0 && !item.configured;
     let status = profileFallback ? 'Profile-based' : 'Ready';
     let detail = profileFallback
@@ -654,9 +648,7 @@ export default function ATSConfig() {
               : item.key === 'education'
                 ? 'No minimum qualification or field is specified. Source-backed education is assessed as profile evidence.'
                 : 'No location restriction is specified. The submitted candidate location is assessed as profile evidence.'
-      : projectFallback
-        ? 'Project evidence is matched against the configured required job skills. A project receives points only when its cited excerpts support those skills.'
-        : 'Configured requirement is present in the selected approved JD.';
+      : 'Configured requirement is present in the selected approved JD.';
     let tone = 'ready';
     if (item.weight === 0) {
       status = 'Not scored';

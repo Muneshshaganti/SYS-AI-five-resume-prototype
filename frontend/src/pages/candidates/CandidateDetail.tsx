@@ -157,6 +157,14 @@ type Candidate = {
 type TabKey = 'overview' | 'screening' | 'resume' | 'history' | 'assessments';
 type Decision = 'SHORTLISTED' | 'HOLD' | 'REJECTED' | 'SELECTED';
 
+const PROJECT_DIMENSION_WEIGHTS: Record<string, number> = {
+  'Role relevance': 25,
+  'Individual contribution': 25,
+  'Technical depth': 20,
+  'Problem-solving': 15,
+  Outcomes: 15,
+};
+
 const CATEGORIES: Array<{ key: string; label: string }> = [
   { key: 'skills', label: 'Technical skills' },
   { key: 'experience', label: 'Relevant experience' },
@@ -327,7 +335,16 @@ export default function CandidateDetail() {
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
     && (result.screening_status === 'MANUAL_REVIEW' || result.coverage_weight_pct < 99.99);
-  const normalizedScore = currentScore == null ? 0 : Math.max(0, Math.min(100, currentScore));
+  const verifiedWeightedContribution = Object.values(breakdown).reduce(
+    (total, category) => total + (category?.weighted_points ?? 0),
+    0,
+  );
+  const hasVerifiedContribution = Object.values(breakdown).some(
+    (category) => category?.weighted_points != null,
+  );
+  const normalizedScore = currentScore == null
+    ? Math.max(0, Math.min(100, verifiedWeightedContribution))
+    : Math.max(0, Math.min(100, currentScore));
   const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
   const latestProcessingDetails = latestProcessingEvent?.details || {};
   const processingStatus = (activeApplication?.processing_status || 'PENDING').toUpperCase();
@@ -503,11 +520,17 @@ export default function CandidateDetail() {
             <div
               className="cp-score-ring"
               style={{ background: `conic-gradient(from -90deg, var(--cp-score-color) ${normalizedScore * 3.6}deg, #e8edf4 ${normalizedScore * 3.6}deg 360deg)` }}
-              aria-label={`ATS score ${currentScore?.toFixed(1)} out of 100`}
+              aria-label={currentScore == null
+                ? `Verified weighted contribution ${verifiedWeightedContribution.toFixed(1)} out of 100; overall ATS score withheld`
+                : `ATS score ${currentScore.toFixed(1)} out of 100`}
             >
               <div className="cp-score-ring__inner">
-                <strong>{currentScore == null ? '—' : currentScore.toFixed(1)}</strong>
-                <span>{provisionalScore ? 'Provisional / 100' : '/ 100'}</span>
+                <strong>{currentScore == null
+                  ? hasVerifiedContribution ? verifiedWeightedContribution.toFixed(1) : '—'
+                  : currentScore.toFixed(1)}</strong>
+                <span>{currentScore == null
+                  ? hasVerifiedContribution ? 'Verified points / 100' : 'Score withheld'
+                  : provisionalScore ? 'Provisional / 100' : '/ 100'}</span>
               </div>
             </div>
             <div className="cp-score-facts">
@@ -525,9 +548,11 @@ export default function CandidateDetail() {
           </div>
           <div className="cp-human-review-note">
             <ShieldAlert size={17} />
-            <p>{provisionalScore
-              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
-              : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
+            <p>{currentScore == null && hasVerifiedContribution
+              ? `The overall ATS score is withheld because only ${result.coverage_weight_pct.toFixed(1)}% of applicable weight has verified evidence. The ring shows ${verifiedWeightedContribution.toFixed(2)} weighted contribution points only; this is not an overall ATS score. HR must verify unresolved categories.`
+              : provisionalScore
+                ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
+                : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
           </div>
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
         </>
@@ -612,13 +637,16 @@ export default function CandidateDetail() {
                 ) : <p className="cp-muted cp-small">No required skills were configured for Gemini assessment.</p>}
               </div>
               <div className="cp-fit-summary-panel">
-                <h3>Gemini assessment — project relevance</h3>
+                <h3>Gemini project assessment — five dimensions</h3>
                 {result.job_fit_assessment.projects.length ? (
                   <ul className="cp-requirement-list">
                     {result.job_fit_assessment.projects.map((item) => (
                       <li key={item.requirement}>
                         <div className="cp-requirement-heading">
                           <strong>{item.requirement}</strong>
+                          {PROJECT_DIMENSION_WEIGHTS[item.requirement] != null && (
+                            <span className="cp-muted cp-small">{PROJECT_DIMENSION_WEIGHTS[item.requirement]}% of project score</span>
+                          )}
                           <StatusPill value={item.status} />
                         </div>
                         <p>{item.rationale}</p>
@@ -629,7 +657,7 @@ export default function CandidateDetail() {
                 ) : <p className="cp-muted cp-small">No project requirements were configured for Gemini assessment.</p>}
               </div>
               <p className="cp-gemini-assessments__note">
-                Gemini classifies evidence as Match, Partial, No Match or Insufficient Evidence. Python applies the approved HR weights: full credit for Match, half credit for Partial and zero for No Match. Insufficient Evidence is sent to HR verification.
+                Project scoring is separate from technical-skills scoring. Python applies internal project importance weights of 25% role relevance, 25% individual contribution, 20% technical depth, 15% problem-solving and 15% outcomes, then applies the HR-configured Projects category weight. Match earns full credit, Partial earns half credit and No Match earns zero. Insufficient Evidence receives zero provisional credit and remains flagged for HR verification.
               </p>
             </div>
           )}

@@ -9,7 +9,18 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote, JobFitAssessment
 
 
-SCORING_VERSION = "2.8.0"
+SCORING_VERSION = "2.9.0"
+
+# The project category is a five-dimension portfolio evaluation, distinct from
+# technical-skills scoring. Importance weights are internal to the project
+# category; HR's configured project percentage remains the outer weight.
+PROJECT_ASSESSMENT_DIMENSIONS: tuple[tuple[str, int], ...] = (
+    ("Role relevance", 25),
+    ("Individual contribution", 25),
+    ("Technical depth", 20),
+    ("Problem-solving", 15),
+    ("Outcomes", 15),
+)
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -317,21 +328,21 @@ def _score_semantic_requirements(
     missing: list[str] = []
     citations: list[dict[str, Any]] = []
     partial: list[str] = []
+    insufficient: list[str] = []
     rationales: list[str] = []
 
     for key, (label, importance) in expected_by_key.items():
         item = received[key]
         status = item.status
         if status == "INSUFFICIENT_EVIDENCE":
-            return (
-                _empty_category(
-                    weight,
-                    "MANUAL_REVIEW",
-                    f"Gemini could not establish whether the resume satisfies the configured {category_label.lower()} requirement '{label}'. HR must verify the candidate evidence.",
-                ),
-                matched,
-                missing,
+            # Keep the other verified requirement assessments. An uncertain
+            # item earns no provisional points, but should not erase matches
+            # for the rest of the category.
+            insufficient.append(label)
+            rationales.append(
+                f"{label}: insufficient evidence — {item.rationale}; provisionally assigned zero pending HR verification"
             )
+            continue
         earned += values[status] * importance
         if status == "MATCH":
             matched.append(label)
@@ -353,17 +364,22 @@ def _score_semantic_requirements(
 
     score = round(earned / total_importance * 100, 2) if total_importance else 0.0
     full_matches = len([item for item in received.values() if item.status == "MATCH"])
+    review_note = (
+        f" {len(insufficient)} item(s) received zero provisional credit and require HR verification: "
+        + ", ".join(insufficient) + "."
+        if insufficient else ""
+    )
     return (
         {
             "score": score,
             "weight": weight,
             "weighted_points": None,
-            "evidence_status": "SCORED",
+            "evidence_status": "MANUAL_REVIEW" if insufficient else "SCORED",
             "explanation": (
                 f"Gemini assessed {len(expected)} configured {category_label.lower()} requirements against the resume. "
                 f"{full_matches} full match(es), {len(partial)} partial match(es), and {len(missing)} no-match(es). "
-                f"Python applied the HR importance weights using {basis}. "
-                + " ".join(rationales)
+                f"Python applied the HR importance weights using {basis}."
+                + review_note + " " + " ".join(rationales)
             )[:2000],
             "evidence": citations,
         },
@@ -1042,88 +1058,32 @@ def _score_projects(
         return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction has not supplied evidence."), [], []
 
     if job_fit_assessment is not None:
-        if criteria.project_keywords:
-            semantic_requirements = [(term, 1) for term in criteria.project_keywords]
-            semantic_basis = "the configured project-relevance requirements"
-        elif criteria.required_skills:
-            semantic_requirements = [(item.name, item.importance) for item in criteria.required_skills]
-            semantic_basis = "the HR-approved required skills as the fallback because no separate project requirements were entered"
-        else:
-            semantic_requirements = [("role-relevant project work", 1)]
-            semantic_basis = "Gemini's evidence-backed assessment of the candidate's actual project work against the approved JD because HR did not enter project keywords or a skills fallback"
         return _score_semantic_requirements(
-            semantic_requirements,
+            list(PROJECT_ASSESSMENT_DIMENSIONS),
             job_fit_assessment.projects,
             weight,
-            "Project relevance",
-            semantic_basis,
+            "Project assessment",
+            (
+                "the five-dimension project rubric against the approved JD and any HR-configured "
+                "project focus terms; dimensions are weighted internally as role relevance 25%, "
+                "individual contribution 25%, technical depth 20%, problem-solving 15%, and "
+                "outcomes 15%, independently of the HR-configured project category percentage"
+            ),
         )
 
-    if criteria.project_keywords:
-        requirements = [(term, [term], 1) for term in criteria.project_keywords]
-        basis = "configured project keywords"
-    elif criteria.required_skills:
-        requirements = [
-            (skill.name, [skill.name, *skill.aliases], skill.importance)
-            for skill in criteria.required_skills
-        ]
-        basis = "required job skills because no separate project keywords were configured"
-    else:
-        if evidence.projects is None:
-            return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction is unavailable."), [], []
-        if not evidence.projects:
-            return {
-                "score": 0.0, "weight": weight, "weighted_points": None,
-                "evidence_status": "SCORED",
-                "explanation": "Profile-based project score: no source-backed project work was identified in the readable resume.",
-                "evidence": [],
-            }, [], []
-        return _empty_category(
-            weight,
-            "MANUAL_REVIEW",
-            "Project evidence was extracted, but no JD-fit assessment was supplied. Project presence alone is not enough; HR must verify project relevance.",
-        ), [], []
+    if not evidence.projects:
+        return {
+            "score": 0.0, "weight": weight, "weighted_points": None,
+            "evidence_status": "SCORED",
+            "explanation": "Profile-based project score: no source-backed project work was identified in the readable resume.",
+            "evidence": [],
+        }, [], []
+    return _empty_category(
+        weight,
+        "MANUAL_REVIEW",
+        "Project evidence was extracted, but the five-dimension JD-fit assessment is missing. Project presence alone is not enough; HR must verify relevance, contribution, technical depth, problem-solving and outcomes.",
+    ), [], []
 
-    usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
-    total_importance = sum(importance for _label, _terms, importance in requirements)
-    matched, missing, citations = [], [], []
-    matched_importance = 0
-
-    for label, accepted_terms, importance in requirements:
-        supporting = []
-        for project in usable:
-            for quote in project.evidence:
-                for term in accepted_terms:
-                    if _phrase_in(quote.text, term):
-                        supporting.append((project, quote, term))
-        if supporting:
-            matched.append(label)
-            matched_importance += importance
-            citations.extend(
-                {
-                    "requirement": label,
-                    "project": project.title,
-                    "matched_term": term,
-                    **quote.model_dump(),
-                }
-                for project, quote, term in supporting
-            )
-        else:
-            missing.append(label)
-
-    score = round(matched_importance / total_importance * 100, 2) if total_importance else 0.0
-    return {
-        "score": score,
-        "weight": weight,
-        "weighted_points": None,
-        "evidence_status": "SCORED",
-        "explanation": (
-            f"{len(matched)} of {len(requirements)} project relevance requirements are supported "
-            f"by cited project excerpts, using {basis}. Project existence without matching evidence "
-            "does not earn points."
-        ),
-        "evidence": citations,
-    }, matched, missing
 
 def _score_certifications(
     criteria: ATSJobCriteria,
@@ -1151,11 +1111,22 @@ def _score_certifications(
                     "explanation": "Profile-based certification score: no source-backed earned certifications were found in the readable resume.",
                     "evidence": [],
                 }, [], []
-            return _empty_category(
-                weight,
-                "MANUAL_REVIEW",
-                "Earned certifications were extracted, but no JD-relevance assessment was supplied. HR must verify whether these credentials support the role.",
-            ), [], []
+            return {
+                "score": 0.0,
+                "weight": weight,
+                "weighted_points": None,
+                "evidence_status": "MANUAL_REVIEW",
+                "explanation": (
+                    "Earned certification entries are present in the resume, but Gemini did not supply a "
+                    "JD-relevance assessment. They receive zero provisional points until HR verifies their "
+                    "authenticity and role relevance."
+                ),
+                "evidence": [
+                    {"certification": item.name, **quote.model_dump()}
+                    for item in evidence.certifications
+                    for quote in item.evidence
+                ],
+            }, [], []
         return _score_semantic_requirements(
             [("role-relevant certifications", 1)],
             job_fit_assessment.certifications,
@@ -1315,6 +1286,17 @@ def calculate_ats_score(
             )
 
     invalid_names = set(invalid_categories or ())
+    preferences = (
+        CandidateWorkPreferences.model_validate(candidate_work_preferences)
+        if candidate_work_preferences is not None
+        else CandidateWorkPreferences()
+    )
+    # Application-form work preferences are a separate, explicit source. A
+    # bad or unrelated resume-location citation must not invalidate them.
+    if "location" in invalid_names and (
+        preferences.current_location or preferences.preferred_locations
+    ):
+        invalid_names.discard("location")
     unknown_invalid_names = invalid_names.difference(categories)
     if unknown_invalid_names:
         raise ValueError("Invalid evidence category names: " + ", ".join(sorted(unknown_invalid_names)))
@@ -1337,7 +1319,15 @@ def calculate_ats_score(
         category["weight"] for category in categories.values()
         if category["evidence_status"] != "NOT_APPLICABLE"
     )
+    # Coverage counts only fully source-verified category scores. A
+    # MANUAL_REVIEW category may carry a conservative provisional score (for
+    # example, matches plus zero credit for one uncertain project dimension),
+    # but it must not be reported as fully verified coverage.
     assessed_weight = sum(
+        category["weight"] for category in categories.values()
+        if category["evidence_status"] == "SCORED"
+    )
+    score_weight = sum(
         category["weight"] for category in categories.values()
         if category["score"] is not None
     )
@@ -1367,7 +1357,7 @@ def calculate_ats_score(
     if applicable_weight == 0:
         overall, status = None, "MANUAL_REVIEW"
         explanation = "No job-specific ATS criteria are configured. HR must configure at least one scoring criterion before screening."
-    elif coverage < thresholds.minimum_evidence_coverage or assessed_weight == 0:
+    elif coverage < thresholds.minimum_evidence_coverage or score_weight == 0:
         overall = None
         if invalid:
             status = "MANUAL_REVIEW"
@@ -1385,7 +1375,7 @@ def calculate_ats_score(
             )
     else:
         points = sum(category["weighted_points"] or 0 for category in categories.values())
-        overall = round(points / (assessed_weight / 100.0), 2)
+        overall = round(points / (score_weight / 100.0), 2)
 
         if invalid:
             # Keep a numeric, explicitly provisional score when the verified
@@ -1394,8 +1384,8 @@ def calculate_ats_score(
             # denominator; the result still requires human review.
             status = "MANUAL_REVIEW"
             explanation_parts = [
-                f"Provisional ATS score: {overall:.2f}/100. It is calculated from {assessed_weight:g}% "
-                f"of {applicable_weight:g}% applicable scoring weight ({coverage:g}% evidence coverage).",
+                f"Provisional ATS score: {overall:.2f}/100. It includes {score_weight:g}% scoring weight with numeric "
+                f"evaluations out of {applicable_weight:g}% applicable weight ({coverage:g}% fully verified evidence coverage).",
                 "Manual review is required for the following categories: " + "; ".join(invalid_details) + ".",
                 "Invalid categories are excluded from this provisional score. HR must verify them before making a hiring decision.",
             ]

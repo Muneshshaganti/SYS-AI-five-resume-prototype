@@ -6,13 +6,14 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 HR may configure any weight distribution for each job across the six supported ATS categories. The weights must total 100%, and the saved distribution is preserved exactly; the UI and backend never silently redistribute a percentage. A positive weight does not require HR to invent a mandatory title or keyword for every category. When explicit HR criteria exist, they are assessed first. When they do not, Gemini performs a source-backed profile-fit assessment against the approved JD for skills, projects and certifications, while Python applies deterministic profile rules for experience, education and location. Only a 0% weight disables a category. The scoring service uses the approved configuration version and fingerprint for each candidate result.
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.8.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.9.0`.
 
 - Gemini extracts the full candidate profile and semantically assesses configured skill/project/certification requirements. For categories with no named criteria, it uses the exact fallback labels `role-relevant technical skills`, `role-relevant project work`, and `role-relevant certifications`. Gemini does not return numeric scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
 - Every reported item must include a verbatim resume excerpt. Unsupported citations invalidate that category and are not published as evidence.
 - A category at 0% weight is retained in the extracted candidate profile but marked `NOT_APPLICABLE` in scoring. It cannot make the candidate score pending or invalid.
 - Relevant employment, internships, apprenticeships, contracts, freelance roles, and trainee roles count toward experience when the role evidence matches the job. Python calculates duration only from month-level dates supported by that role's verbatim excerpt; overlapping periods count once. Unrelated roles remain visible to HR but do not inflate role-relevant experience. A fresher with no work history receives 0 experience points, not an automatic rejection. Year-only dates remain pending for HR review rather than guessing months.
+- Project fit must contain exactly five named assessments: Role relevance (25%), Individual contribution (25%), Technical depth (20%), Problem-solving (15%), and Outcomes (15%). When HR has configured project keywords, Gemini considers them within these five dimensions rather than turning technical-skill matches into project credit. Python applies the dimension weights first and then the HR Projects category weight.
 - Python validates exact resume excerpts and calculates the score from HR-approved weights: MATCH receives full credit, PARTIAL receives half credit, NO_MATCH receives zero, and INSUFFICIENT_EVIDENCE requires HR verification. When no experience duration target is specified, source-backed role-relevant work or internships are assessed as profile evidence; no relevant experience earns zero points rather than removing the HR weight. With no education target, only verified education presence is scored; with no location restriction, candidate location is shown as profile evidence rather than inferred suitability. Gemini never returns numeric scores or makes hiring decisions.
 - The ATS result contains evidence, category scores, overall score and screening status only. It does not generate or persist a hiring recommendation. ATS synchronization updates `processing_status` only and must never change `Application.status`; only the HR Admin/Recruiter decision endpoint records a hiring decision.
 - Scanned/image-only PDFs are not OCR-processed by this worker. They remain a processing failure until a separately tested OCR path is deployed.
@@ -23,7 +24,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.8.0`.
+- `SCORING_VERSION` is `2.9.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -208,7 +209,7 @@ For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` f
 
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.8.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.9.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.

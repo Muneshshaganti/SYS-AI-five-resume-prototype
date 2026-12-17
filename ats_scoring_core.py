@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +76,17 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
         if "job_fit_assessment" in data and data["job_fit_assessment"] is not None
         else None
     )
-    source = re.sub(r"\s+", " ", resume_text).strip().casefold()
+    def normalize_excerpt(value: str) -> str:
+        """Normalize PDF typography and wrapping without relaxing source matching."""
+        normalized = unicodedata.normalize("NFKC", value or "").casefold()
+        normalized = normalized.replace("\u00ad", "")
+        normalized = re.sub(r"[\u2010-\u2015\u2212]", "-", normalized)
+        normalized = re.sub(r"[\u2018\u2019\u02bc]", "'", normalized)
+        normalized = re.sub(r"[\u201c\u201d]", '"', normalized)
+        normalized = normalized.replace("\u2022", " ")
+        return re.sub(r"\s+", " ", normalized).strip()
+
+    source = normalize_excerpt(resume_text)
     invalid_categories: list[str] = []
     for category in ("skills", "experience", "education", "projects", "certifications", "location"):
         value = getattr(evidence, category)
@@ -88,12 +99,12 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
             for nested_name in ("positions", "records"):
                 for nested_item in getattr(item, nested_name, []) or []:
                     quotes.extend(nested_item.evidence)
-        if any(re.sub(r"\s+", " ", quote.text).strip().casefold() not in source for quote in quotes):
+        if any(normalize_excerpt(quote.text) not in source for quote in quotes):
             invalid_categories.append(category)
 
     if fit_assessment is not None:
         certification_source_quotes = {
-            re.sub(r"\s+", " ", quote.text).strip().casefold()
+            normalize_excerpt(quote.text)
             for item in (evidence.certifications or [])
             for quote in item.evidence
         }
@@ -108,14 +119,14 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
                 unsupported_resume_quote = (
                     not assessment.evidence
                     or any(
-                        re.sub(r"\s+", " ", quote.text).strip().casefold() not in source
+                        normalize_excerpt(quote.text) not in source
                         for quote in assessment.evidence
                     )
                 )
                 unsupported_certification_quote = (
                     category == "certifications"
                     and any(
-                        re.sub(r"\s+", " ", quote.text).strip().casefold()
+                        normalize_excerpt(quote.text)
                         not in certification_source_quotes
                         for quote in assessment.evidence
                     )
