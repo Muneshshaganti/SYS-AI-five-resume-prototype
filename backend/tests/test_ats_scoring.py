@@ -696,16 +696,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             )],
             location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
         )
-        result = calculate_ats_score(
-            criteria,
-            evidence,
-            weights,
-            thresholds=ATSThresholds(minimum_evidence_coverage=80),
-        )
+        result = calculate_ats_score(criteria, evidence, weights)
         self.assertEqual(result["weights_used"], weights.model_dump())
-        self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
-        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
-        self.assertIn("five-dimension project rubric", result["category_scores"]["projects"]["explanation"])
+        self.assertIsNone(result["category_scores"]["projects"]["score"])
+        self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "MANUAL_REVIEW")
+        self.assertIn("five-dimension JD-fit assessment is missing", result["category_scores"]["projects"]["explanation"])
         self.assertIsNone(result["category_scores"]["certifications"]["score"])
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
         self.assertEqual(result["applicable_weight_pct"], 100.0)
@@ -771,7 +766,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 evidence=[quote("Created a responsive portfolio website")],
             )],
         )
-        result = calculate_ats_score(criteria, evidence, weights)
+        fit = JobFitAssessment(projects=project_assessments())
+        result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=fit)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertEqual(result["overall_score"], 80.0)
@@ -848,7 +844,27 @@ class DeterministicATSScoringTests(unittest.TestCase):
             certifications=[CertificationEvidence(name="AWS Certified Developer", evidence=[quote("AWS Certified Developer")])],
             location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
         )
-        result = calculate_ats_score(criteria, evidence, thresholds=ATSThresholds(minimum_evidence_coverage=0))
+        weights = ATSWeights(
+            skills=0, experience=0, education=0, projects=50,
+            certifications=30, location=20,
+        )
+        fit = JobFitAssessment(
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Built a RAG search application",
+            ),
+            certifications=[JobRequirementAssessment(
+                requirement="AWS Certified Developer",
+                status="MATCH",
+                rationale="The candidate lists the exact required certification.",
+                evidence=[quote("AWS Certified Developer")],
+            )],
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=0),
+            job_fit_assessment=fit,
+        )
         self.assertEqual(result["category_scores"]["projects"]["score"], 100)
         self.assertEqual(result["category_scores"]["certifications"]["score"], 100)
         self.assertEqual(result["category_scores"]["location"]["score"], 100)
@@ -933,12 +949,24 @@ class DeterministicATSScoringTests(unittest.TestCase):
             location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
         )
 
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma", status="NO_MATCH",
+                rationale="The cited skills list does not show Figma use.",
+                evidence=[],
+            )],
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Created a responsive UI portfolio redesign",
+            ),
+        )
         result = calculate_ats_score(
             criteria,
             evidence,
             weights,
             thresholds=ATSThresholds(minimum_evidence_coverage=80),
             invalid_categories=["education"],
+            job_fit_assessment=fit,
         )
 
         self.assertAlmostEqual(result["coverage_weight_pct"], 85.0, places=2)
