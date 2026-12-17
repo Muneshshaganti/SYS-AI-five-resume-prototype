@@ -182,7 +182,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["screening_status"], "REVIEW_REQUIRED")
         self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "PENDING_EVIDENCE")
 
-    def test_optional_fresher_experience_is_excluded_not_scored_zero(self):
+    def test_optional_fresher_experience_keeps_hr_weight_and_scores_zero_when_absent(self):
         criteria = ATSJobCriteria(
             required_skills=[SkillRequirement(name="Java")],
             minimum_relevant_experience_months=3,
@@ -197,10 +197,12 @@ class DeterministicATSScoringTests(unittest.TestCase):
             criteria, evidence, weights,
             thresholds=ATSThresholds(minimum_evidence_coverage=80),
         )
-        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertIsNone(result["category_scores"]["experience"]["score"])
-        self.assertEqual(result["applicable_weight_pct"], 85.0)
-        self.assertEqual(result["overall_score"], 100.0)
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["experience"]["weight"], 15)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertEqual(result["coverage_weight_pct"], 100.0)
+        self.assertEqual(result["overall_score"], 85.0)
 
     def test_relevant_internship_without_explicit_duration_requires_review(self):
         criteria = ATSJobCriteria(
