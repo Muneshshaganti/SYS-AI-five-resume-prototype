@@ -62,7 +62,7 @@ Run `scripts/package_lambda.sh` from any directory to create a ZIP under a fresh
 
 Configure the Lambda handler as `lambda_function.lambda_handler`. For a ZIP above 50 MB, upload it to a private S3 bucket in the same Region and pass the bucket/key to `aws lambda update-function-code`; do not try to send a large package directly through the Lambda API.
 
-## Education evidence and scorer 2.7.0
+## Education evidence (retained in ATS scorer 2.8.0)
 
 - Education scoring uses source-validated resume excerpts. Recognized degree abbreviations (for example B.Des, B.Tech, B.Sc, M.Tech and MCA) may be mapped to a qualification band only when the abbreviation appears in a verbatim, validated resume excerpt.
 - Composite minimum qualifications written as alternatives (for example "Any Graduate / Diploma / Degree") are interpreted as the lowest explicitly listed acceptable level, not the highest option.
@@ -97,11 +97,11 @@ The assessment module now persists blueprints, sections, questions and question-
 - Validate IAM, existing table schemas, API routing/networking, secret configuration, SQS visibility/redrive settings, and one controlled end-to-end test before production rollout. This checklist does not indicate deployed AWS resources have been verified.
 
 
-## ATS practical experience and location preferences (2.7.0)
+## ATS practical experience and location preferences (2.8.0)
 
 - Fresher and internship profiles may use a practical-experience target in months instead of a full-time-years target. HR selects which role types qualify and whether experience is mandatory.
 - Internship, apprenticeship, trainee, employment, freelance and contract experience is credited only when the role type and role relevance are supported by verbatim resume excerpts.
 - Python calculates experience from cited month-level date ranges, merges overlapping periods once, and uses the lower bound of an explicitly cited duration range when dates are unavailable. Year-only dates remain pending for HR review.
-- Unrelated roles remain visible to HR but do not inflate role-relevant experience. When practical experience is optional and no relevant role is evidenced, the Experience category is excluded from the applicable-weight denominator.
+- Unrelated roles remain visible to HR but do not inflate role-relevant experience. When practical experience has a positive HR-selected weight and no relevant role is evidenced, the Experience category receives 0 points and keeps its weight in the denominator; optional experience does not automatically disqualify the candidate.
 - Each application may include current location, preferred work locations and willingness to relocate. An unknown relocation answer remains pending HR confirmation; an explicit refusal with no location match scores zero. Remote roles have no geographic restriction by default, but any positive HR-selected Location weight remains active and uses the candidate's explicitly supplied location profile; missing location evidence remains pending for HR.
 - The Candidate Detail view exposes the six category results, experience-type evidence and application work preferences. Human review remains required for all recommendations.
