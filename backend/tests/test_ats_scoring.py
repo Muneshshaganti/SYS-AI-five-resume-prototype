@@ -476,7 +476,15 @@ class DeterministicATSScoringTests(unittest.TestCase):
             summary="A generic portfolio page.",
             evidence=[quote("Created a personal portfolio page using HTML and CSS")],
         )])
-        fit = JobFitAssessment(projects=project_assessments())
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma",
+                status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed interfaces using Figma")],
+            )],
+            projects=project_assessments(),
+        )
         result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=fit)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
         self.assertEqual(result["overall_score"], 0.0)
@@ -955,10 +963,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The cited skills list does not show Figma use.",
                 evidence=[],
             )],
-            projects=project_assessments(
-                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
-                "Created a responsive UI portfolio redesign",
-            ),
+            projects=project_assessments(),
         )
         result = calculate_ats_score(
             criteria,
