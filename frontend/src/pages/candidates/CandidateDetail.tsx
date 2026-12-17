@@ -640,7 +640,7 @@ export default function CandidateDetail() {
                 ) : <p className="cp-muted cp-small">No project requirements were configured for Gemini assessment.</p>}
               </div>
               <p className="cp-gemini-assessments__note">
-                Gemini classifies evidence as Match, Partial, No Match or Insufficient Evidence. Python applies the approved HR weights: full credit for Match, half credit for Partial and zero for No Match. Insufficient Evidence is sent to HR verification.
+                Project scoring is separate from technical-skills scoring. Python applies internal project importance weights of 25% role relevance, 25% individual contribution, 20% technical depth, 15% problem-solving and 15% outcomes, then applies the HR-configured Projects category weight. Match earns full credit, Partial earns half credit and No Match earns zero. Insufficient Evidence receives zero provisional credit and remains flagged for HR verification.
               </p>
             </div>
           )}
