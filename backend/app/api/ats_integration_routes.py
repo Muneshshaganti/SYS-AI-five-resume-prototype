@@ -220,22 +220,35 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
 
     if payload.scoring_version == SCORING_VERSION:
         fit = payload.job_fit_assessment
-        expected_skills = [item.name for item in criteria.required_skills]
+        if fit is None:
+            raise HTTPException(status_code=409, detail="The Gemini profile-fit assessments are missing.")
+        expected_skills = (
+            [item.name for item in criteria.required_skills]
+            if criteria.required_skills else ["role-relevant technical skills"]
+        )
         expected_projects = (
             criteria.project_keywords
             if criteria.project_keywords
             else [item.name for item in criteria.required_skills]
+            if criteria.required_skills
+            else ["role-relevant project work"]
+        )
+        expected_certifications = (
+            criteria.required_certifications
+            if criteria.required_certifications
+            else ["role-relevant certifications"]
         )
         for label, expected, received in (
-            ("skills", expected_skills, [item.requirement for item in fit.skills] if fit else []),
-            ("projects", expected_projects, [item.requirement for item in fit.projects] if fit else []),
+            ("skills", expected_skills, [item.requirement for item in fit.skills]),
+            ("projects", expected_projects, [item.requirement for item in fit.projects]),
+            ("certifications", expected_certifications, [item.requirement for item in fit.certifications]),
         ):
             expected_keys = [normalize(item) for item in expected]
             received_keys = [normalize(item) for item in received]
             if sorted(expected_keys) != sorted(received_keys) or len(received_keys) != len(set(received_keys)):
                 raise HTTPException(
                     status_code=409,
-                    detail=f"The Gemini {label} assessments do not exactly cover the HR-approved requirements.",
+                    detail=f"The Gemini {label} assessments do not exactly cover the expected HR criteria or profile fallback.",
                 )
     current_hash = jd.get("content_sha256")
     if payload.jd_version_number != int(jd["version_number"]) or payload.jd_content_sha256 != current_hash:
