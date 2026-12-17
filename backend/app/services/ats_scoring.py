@@ -317,21 +317,21 @@ def _score_semantic_requirements(
     missing: list[str] = []
     citations: list[dict[str, Any]] = []
     partial: list[str] = []
+    insufficient: list[str] = []
     rationales: list[str] = []
 
     for key, (label, importance) in expected_by_key.items():
         item = received[key]
         status = item.status
         if status == "INSUFFICIENT_EVIDENCE":
-            return (
-                _empty_category(
-                    weight,
-                    "MANUAL_REVIEW",
-                    f"Gemini could not establish whether the resume satisfies the configured {category_label.lower()} requirement '{label}'. HR must verify the candidate evidence.",
-                ),
-                matched,
-                missing,
+            # Keep the other verified requirement assessments. An uncertain
+            # item earns no provisional points, but should not erase matches
+            # for the rest of the category.
+            insufficient.append(label)
+            rationales.append(
+                f"{label}: insufficient evidence — {item.rationale}; provisionally assigned zero pending HR verification"
             )
+            continue
         earned += values[status] * importance
         if status == "MATCH":
             matched.append(label)
@@ -353,17 +353,22 @@ def _score_semantic_requirements(
 
     score = round(earned / total_importance * 100, 2) if total_importance else 0.0
     full_matches = len([item for item in received.values() if item.status == "MATCH"])
+    review_note = (
+        f" {len(insufficient)} item(s) received zero provisional credit and require HR verification: "
+        + ", ".join(insufficient) + "."
+        if insufficient else ""
+    )
     return (
         {
             "score": score,
             "weight": weight,
             "weighted_points": None,
-            "evidence_status": "SCORED",
+            "evidence_status": "MANUAL_REVIEW" if insufficient else "SCORED",
             "explanation": (
                 f"Gemini assessed {len(expected)} configured {category_label.lower()} requirements against the resume. "
                 f"{full_matches} full match(es), {len(partial)} partial match(es), and {len(missing)} no-match(es). "
-                f"Python applied the HR importance weights using {basis}. "
-                + " ".join(rationales)
+                f"Python applied the HR importance weights using {basis}."
+                + review_note + " " + " ".join(rationales)
             )[:2000],
             "evidence": citations,
         },
@@ -1152,11 +1157,22 @@ def _score_certifications(
                     "explanation": "Profile-based certification score: no source-backed earned certifications were found in the readable resume.",
                     "evidence": [],
                 }, [], []
-            return _empty_category(
-                weight,
-                "MANUAL_REVIEW",
-                "Earned certifications were extracted, but no JD-relevance assessment was supplied. HR must verify whether these credentials support the role.",
-            ), [], []
+            return {
+                "score": 0.0,
+                "weight": weight,
+                "weighted_points": None,
+                "evidence_status": "MANUAL_REVIEW",
+                "explanation": (
+                    "Earned certification entries are present in the resume, but Gemini did not supply a "
+                    "JD-relevance assessment. They receive zero provisional points until HR verifies their "
+                    "authenticity and role relevance."
+                ),
+                "evidence": [
+                    {"certification": item.name, **quote.model_dump()}
+                    for item in evidence.certifications
+                    for quote in item.evidence
+                ],
+            }, [], []
         return _score_semantic_requirements(
             [("role-relevant certifications", 1)],
             job_fit_assessment.certifications,
