@@ -1084,46 +1084,6 @@ def _score_projects(
         "Project evidence was extracted, but the five-dimension JD-fit assessment is missing. Project presence alone is not enough; HR must verify relevance, contribution, technical depth, problem-solving and outcomes.",
     ), [], []
 
-    usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
-    total_importance = sum(importance for _label, _terms, importance in requirements)
-    matched, missing, citations = [], [], []
-    matched_importance = 0
-
-    for label, accepted_terms, importance in requirements:
-        supporting = []
-        for project in usable:
-            for quote in project.evidence:
-                for term in accepted_terms:
-                    if _phrase_in(quote.text, term):
-                        supporting.append((project, quote, term))
-        if supporting:
-            matched.append(label)
-            matched_importance += importance
-            citations.extend(
-                {
-                    "requirement": label,
-                    "project": project.title,
-                    "matched_term": term,
-                    **quote.model_dump(),
-                }
-                for project, quote, term in supporting
-            )
-        else:
-            missing.append(label)
-
-    score = round(matched_importance / total_importance * 100, 2) if total_importance else 0.0
-    return {
-        "score": score,
-        "weight": weight,
-        "weighted_points": None,
-        "evidence_status": "SCORED",
-        "explanation": (
-            f"{len(matched)} of {len(requirements)} project relevance requirements are supported "
-            f"by cited project excerpts, using {basis}. Project existence without matching evidence "
-            "does not earn points."
-        ),
-        "evidence": citations,
-    }, matched, missing
 
 def _score_certifications(
     criteria: ATSJobCriteria,
