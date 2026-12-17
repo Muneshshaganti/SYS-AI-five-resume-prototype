@@ -329,7 +329,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             "employment", "internship", "apprenticeship", "trainee",
         ])
 
-    def test_ats_configuration_rejects_positive_weights_without_requirements(self):
+    def test_ats_configuration_preserves_positive_weights_without_named_category_requirements(self):
         job_id = self.add_job(ats_config=None)
         payload = {
             "weights": ATSWeights().model_dump(),
@@ -347,25 +347,22 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "remote_allowed": False,
             },
         }
+        approved_jd = self.JD_TEXT + " 2+ years of Java experience."
         with patch("jd_routes.get_latest_approved_jd", return_value={
             "role": self.JD_ROLE,
             "version_number": "1",
-            "content": self.JD_TEXT + " 2+ years of Java experience.",
-            "content_sha256": calculate_content_hash(self.JD_TEXT + " 2+ years of Java experience."),
+            "content": approved_jd,
+            "content_sha256": calculate_content_hash(approved_jd),
         }):
             response = self.client.put(
                 f"/api/v1/jobs/{job_id}/ats-config",
                 json=payload,
                 headers=self.login(),
             )
-        self.assertEqual(response.status_code, 422, response.text)
-        validation_messages = " ".join(
-            item.get("msg", "") for item in response.json()["detail"]
-        )
-        self.assertIn("Education has 10% weight", validation_messages)
-        self.assertIn("Location has 5% weight", validation_messages)
-        self.assertNotIn("Projects has 20% weight", validation_messages)
-        self.assertIn("Certifications has 5% weight", validation_messages)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["weights"], payload["weights"])
+        self.assertEqual(response.json()["criteria"]["required_certifications"], [])
+        self.assertEqual(response.json()["approval_status"], "HR_APPROVED")
 
     def test_custom_weights_save_with_project_skill_fallback_and_zero_weight_optional_certifications(self):
         job_id = self.add_job(ats_config=None)
@@ -702,6 +699,12 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "rationale": "The project description identifies a retrieval-augmented recruitment portal.",
                     "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
                 }],
+                "certifications": [{
+                    "requirement": "AWS Certified Developer",
+                    "status": "MATCH",
+                    "rationale": "The resume contains the HR-configured certification title.",
+                    "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
+                }],
             },
             "explanation": "Deterministic score. Human review is required.",
             "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
@@ -726,7 +729,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.7.0")
+            self.assertEqual(saved.scoring_version, "2.8.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
@@ -749,6 +752,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
         saved_fit = candidate_payload["applications"][0]["ats_score"]["job_fit_assessment"]
         self.assertEqual(saved_fit["projects"][0]["status"], "MATCH")
+        self.assertEqual(saved_fit["certifications"][0]["status"], "MATCH")
         self.assertNotIn("recommendation", candidate_payload["applications"][0]["ats_score"])
 
     def test_processing_failure_updates_dashboard_state_and_application_history(self):

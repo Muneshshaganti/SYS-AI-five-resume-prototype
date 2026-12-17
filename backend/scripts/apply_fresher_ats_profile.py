@@ -24,11 +24,11 @@ from urllib.request import Request, urlopen
 
 
 FRESHER_WEIGHTS = {
-    "skills": 35.0,
+    "skills": 30.0,
     "experience": 10.0,
     "education": 15.0,
     "projects": 25.0,
-    "certifications": 5.0,
+    "certifications": 10.0,
     "location": 10.0,
 }
 COUNTED_EXPERIENCE_TYPES = [
@@ -81,28 +81,29 @@ def build_fresher_payload(
     criteria["counted_experience_types"] = list(COUNTED_EXPERIENCE_TYPES)
 
     employment_descriptor = (employment_type or "").casefold()
-    if criteria.get("remote_allowed") or "remote" in employment_descriptor:
-        raise ValueError(
-            "The 10% Location weight is intended for on-site/hybrid roles. "
-            "This job is configured as remote; review the work arrangement first."
-        )
+    is_remote = bool(criteria.get("remote_allowed")) or "remote" in employment_descriptor
 
-    locations = criteria.get("allowed_locations")
-    if not isinstance(locations, list):
-        locations = []
-    locations = [str(item).strip() for item in locations if str(item).strip()]
-    if not locations:
-        fallback_location = criteria.get("location") or job_location
-        if fallback_location:
-            locations = [str(fallback_location).strip()]
-    if not locations:
-        raise ValueError(
-            "No job location is configured. Set the Java job's location before "
-            "applying the fresher profile."
-        )
-    criteria["allowed_locations"] = locations
-    criteria["location"] = locations[0]
-    criteria["remote_allowed"] = False
+    if is_remote:
+        criteria["allowed_locations"] = []
+        criteria["location"] = None
+        criteria["remote_allowed"] = True
+    else:
+        locations = criteria.get("allowed_locations")
+        if not isinstance(locations, list):
+            locations = []
+        locations = [str(item).strip() for item in locations if str(item).strip()]
+        if not locations:
+            fallback_location = criteria.get("location") or job_location
+            if fallback_location:
+                locations = [str(fallback_location).strip()]
+        if not locations:
+            raise ValueError(
+                "No job location is configured. Set the Java job's location before "
+                "applying the fresher profile."
+            )
+        criteria["allowed_locations"] = locations
+        criteria["location"] = locations[0]
+        criteria["remote_allowed"] = False
 
     payload = {
         "recruitment_profile": "fresher_internship",

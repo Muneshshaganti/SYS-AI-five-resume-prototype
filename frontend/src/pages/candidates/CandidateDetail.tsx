@@ -80,6 +80,7 @@ type RequirementAssessment = {
 type JobFitAssessment = {
   skills: RequirementAssessment[];
   projects: RequirementAssessment[];
+  certifications: RequirementAssessment[];
 };
 
 type CategoryScore = {
@@ -355,6 +356,7 @@ export default function CandidateDetail() {
   const fitRequirements = [
     ...(result?.job_fit_assessment?.skills || []),
     ...(result?.job_fit_assessment?.projects || []),
+    ...(result?.job_fit_assessment?.certifications || []),
   ];
   const fitRequirementCounts = {
     matched: fitRequirements.filter((item) => item.status === 'MATCH').length,
@@ -387,7 +389,7 @@ export default function CandidateDetail() {
         ? `No overall ATS score is published yet because verified evidence covers ${result.coverage_weight_pct.toFixed(1)}% of the applicable criteria.`
         : `Python calculated ${result.total_score.toFixed(1)}/100 for ${activeApplication?.job_title || 'this role'} using HR's configured category weights.`,
       fitRequirements.length
-        ? `Gemini assessed ${fitRequirements.length} configured skill and project requirements: ${fitRequirementCounts.matched} full matches, ${fitRequirementCounts.partial} partial matches, ${fitRequirementCounts.missing} unmatched and ${fitRequirementCounts.insufficient} requiring more evidence.`
+        ? `Gemini assessed ${fitRequirements.length} skill, project and certification fit item(s): ${fitRequirementCounts.matched} full matches, ${fitRequirementCounts.partial} partial matches, ${fitRequirementCounts.missing} unmatched and ${fitRequirementCounts.insufficient} requiring more evidence. Categories without named HR sub-criteria use profile-based assessment against the approved JD.`
         : 'No requirement-level Gemini skill or project assessment is available for this result.',
       strongestWeightedCategories.length
         ? `The largest verified weighted contributions are ${strongestWeightedCategories.map(({ label, category }) => `${label} (${category?.weighted_points?.toFixed(2)} points from ${category?.weight}% weight)`).join(' and ')}.`

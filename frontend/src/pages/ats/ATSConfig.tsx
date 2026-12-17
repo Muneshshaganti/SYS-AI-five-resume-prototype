@@ -35,8 +35,8 @@ const PROFILE_PRESETS: Record<PresetProfile, ProfilePreset> = {
   },
   fresher_internship: {
     label: 'Fresher / Internship',
-    description: 'Prioritizes skills and projects while counting relevant internships, apprenticeships, and trainee roles. Location is scored for on-site or hybrid jobs; no full-time history is required.',
-    weights: { skills: 35, experience: 10, education: 15, projects: 25, certifications: 5, location: 10 },
+    description: 'Prioritizes skills and projects, gives 10% to verified role-relevant certifications, and counts relevant internships, apprenticeships, and trainee roles. No full-time history is required.',
+    weights: { skills: 30, experience: 10, education: 15, projects: 25, certifications: 10, location: 10 },
   },
   junior_developer: {
     label: 'Junior developer',
@@ -281,32 +281,6 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
   };
 };
 
-const redistributeWeightsForCriteria = (
-  source: Record<WeightKey, number>,
-  activeKeys: WeightKey[],
-): Record<WeightKey, number> => {
-  if (!activeKeys.length) return source;
-  const next = Object.fromEntries(
-    (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0]),
-  ) as Record<WeightKey, number>;
-  const sourceTotal = activeKeys.reduce((sum, key) => sum + Number(source[key] || 0), 0);
-  const basisTotal = sourceTotal > 0 ? sourceTotal : activeKeys.length;
-  const allocations = activeKeys.map((key, index) => {
-    const basis = sourceTotal > 0 ? Number(source[key] || 0) : 1;
-    const exact = basis / basisTotal * 100;
-    const whole = Math.floor(exact);
-    next[key] = whole;
-    return { key, remainder: exact - whole, index };
-  });
-  const remaining = 100 - Object.values(next).reduce((sum, value) => sum + value, 0);
-  allocations.sort((left, right) => right.remainder - left.remainder || left.index - right.index);
-  for (let index = 0; index < remaining; index += 1) {
-    next[allocations[index % allocations.length].key] += 1;
-  }
-  return next;
-};
-
-
 const makeJdDraftContent = (job: JobOption, values: {
   requiredSkills: string;
   minimumExperience: string;
@@ -439,10 +413,9 @@ export default function ATSConfig() {
         setJdDraft(null);
         const loadedWeights = { ...DEFAULT_WEIGHTS, ...(config.weights || {}) } as Record<WeightKey, number>;
         const loadedProfile = inferRecruitmentProfile(config.recruitment_profile, loadedWeights);
-        const legacyFresherPreset = loadedProfile === 'fresher_internship'
-          && config.criteria?.minimum_relevant_experience_months == null
-          && Number(loadedWeights.experience) === 0;
-        setWeights(legacyFresherPreset ? { ...PROFILE_PRESETS.fresher_internship.weights } : loadedWeights);
+        // Never infer or rewrite saved weights from a preset. HR's persisted
+        // per-job allocation is authoritative, including custom and zero values.
+        setWeights(loadedWeights);
         setRecruitmentProfile(loadedProfile);
         setMinimumScore(Number(config.thresholds?.minimum_score ?? 60));
         setStrongMatchScore(Number(config.thresholds?.strong_match_score ?? 80));
@@ -450,13 +423,11 @@ export default function ATSConfig() {
         const criteria = config.criteria || {};
         setRequiredSkills(formatSkills(criteria.required_skills));
         setMinimumExperience(
-          legacyFresherPreset || criteria.minimum_experience_years == null
-            ? ''
-            : String(criteria.minimum_experience_years),
+          criteria.minimum_experience_years == null ? '' : String(criteria.minimum_experience_years),
         );
         setMinimumPracticalExperienceMonths(
           criteria.minimum_relevant_experience_months == null
-            ? (legacyFresherPreset ? '3' : '')
+            ? ''
             : String(criteria.minimum_relevant_experience_months),
         );
         setExperienceRequired(Boolean(criteria.experience_required));
@@ -534,21 +505,8 @@ export default function ATSConfig() {
     setAllowedLocations(extracted.allowedLocations);
     setRemoteAllowed(extracted.remoteAllowed);
 
-    const activeKeys: WeightKey[] = [];
-    if (parseSkills(extracted.requiredSkills).length) activeKeys.push('skills');
-    if (extracted.minimumExperience || extracted.minimumPracticalExperienceMonths) activeKeys.push('experience');
-    if (extracted.minimumEducation || extracted.educationFields) activeKeys.push('education');
-    if (extracted.projectKeywords || parseSkills(extracted.requiredSkills).length) activeKeys.push('projects');
-    if (extracted.requiredCertifications) activeKeys.push('certifications');
-    if (extracted.allowedLocations && !extracted.remoteAllowed) activeKeys.push('location');
-
-    const redistributed = redistributeWeightsForCriteria(weights, activeKeys);
-    const removedWeightedCategories = (Object.keys(DEFAULT_WEIGHTS) as WeightKey[])
-      .some((key) => !activeKeys.includes(key) && Number(weights[key]) > 0);
-    if (activeKeys.length && removedWeightedCategories) {
-      setWeights(redistributed);
-      setRecruitmentProfile('custom');
-    }
+    // Import job-specific criteria from the approved JD, but never redistribute
+    // or rewrite HR's selected weights when a category has no named criterion.
     autoAppliedJdRef.current = sourceKey;
   }, [approvedJD, configured, loadingConfig, selectedJob, selectedJobId, jdRole, weights]);
 
@@ -565,8 +523,6 @@ export default function ATSConfig() {
     { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
-  const unusedWeightCategories = criterionCategories.filter((item) => !item.configured && item.weight > 0);
-  const hasWeightedCriterion = criterionCategories.some((item) => item.configured && item.weight > 0);
   const jdRequirementGaps = (() => {
     if (!approvedJD?.content || jdRoleMismatch) return [] as string[];
     const gaps: string[] = [];
@@ -608,7 +564,7 @@ export default function ATSConfig() {
     if (weights.location > 0 && !remoteAllowed) splitList(allowedLocations).forEach((item) => {
       if (!phraseInJd(approvedJD.content, item)) gaps.push('Location: ' + item);
     });
-    if (remoteAllowed && weights.location > 0) gaps.push('Remote roles must use 0% Location weight.');
+    // Positive HR Location weight remains active for remote roles; without a geographic constraint, scoring uses the candidate's explicit location profile.
     return gaps;
   })();
   const minimumExperienceValid = minimumExperience.trim() === ''
@@ -644,11 +600,9 @@ export default function ATSConfig() {
     if (minimumScore < 0 || minimumScore > 100) errors.push('Minimum screening score must be between 0 and 100.');
     if (strongMatchScore < minimumScore || strongMatchScore > 100) errors.push('Strong match score must be at least the minimum screening score and no more than 100.');
     if (minimumCoverage < 0 || minimumCoverage > 100) errors.push('Minimum evidence coverage must be between 0 and 100.');
-    if (!hasWeightedCriterion) errors.push('Configure at least one requirement with a positive scoring weight.');
-    if (!criterionCategories.some((item) => item.configured)) errors.push('Add at least one job-specific requirement.');
-    if (unusedWeightCategories.length) {
-      errors.push('Every positive weight must have an active requirement. Add requirements for ' + unusedWeightCategories.map((item) => item.label).join(', ') + ', or rebalance the weights across configured categories.');
-    }
+    // HR weights apply to all six profile categories. When no explicit
+    // category target is entered, Gemini assesses the evidence against the
+    // approved JD and Python applies a deterministic profile fallback.
     if (jdRequirementGaps.length) {
       errors.push('The approved JD does not contain these active scoring requirements: ' + jdRequirementGaps.join('; ') + '. Update the approved JD or remove these requirements before saving.');
     }
@@ -680,16 +634,26 @@ export default function ATSConfig() {
         ? 'Project relevance matched against required skills: ' + parseSkills(requiredSkills).map((skill) => skill.name).join(', ')
         : ''),
       certifications: splitList(requiredCertifications).join(', ') || '',
-      location: remoteAllowed ? 'Remote — excluded from scoring' : splitList(allowedLocations).join(', '),
+       location: remoteAllowed ? 'Remote — profile-based candidate location' : splitList(allowedLocations).join(', '),
     };
     const projectFallback = item.key === 'projects'
       && item.weight > 0
       && !projectKeywords.trim()
       && parseSkills(requiredSkills).length > 0;
-    const certificationNotScored = item.key === 'certifications' && !requiredCertifications.trim();
-    let status = certificationNotScored ? 'Not scored' : 'Ready';
-    let detail = certificationNotScored
-      ? 'Certificates remain visible in the candidate profile, but no job-required certification titles are configured, so this category is excluded from ranking.'
+    const profileFallback = item.weight > 0 && !item.configured;
+    let status = profileFallback ? 'Profile-based' : 'Ready';
+    let detail = profileFallback
+      ? item.key === 'certifications'
+        ? 'No mandatory certificate titles are specified. Gemini checks earned certification evidence for relevance to the approved JD; absence or irrelevance is scored transparently.'
+        : item.key === 'projects'
+          ? 'No project keywords are specified. Gemini assesses actual project contributions against the approved JD; project presence alone does not earn full credit.'
+          : item.key === 'skills'
+            ? 'No explicit skill list is specified. Gemini assesses source-backed candidate skills against the approved JD.'
+            : item.key === 'experience'
+              ? 'No minimum duration is specified. Verified role-relevant employment, internships, apprenticeships and trainee work are assessed as profile evidence.'
+              : item.key === 'education'
+                ? 'No minimum qualification or field is specified. Source-backed education is assessed as profile evidence.'
+                : 'No location restriction is specified. The submitted candidate location is assessed as profile evidence.'
       : projectFallback
         ? 'Project evidence is matched against the configured required job skills. A project receives points only when its cited excerpts support those skills.'
         : 'Configured requirement is present in the selected approved JD.';
@@ -699,9 +663,8 @@ export default function ATSConfig() {
       detail = item.configured ? 'Requirement is retained as evidence context but has 0% scoring weight.' : 'This category is inactive at 0% weight.';
       tone = 'inactive';
     } else if (!item.configured) {
-      status = 'Requirement missing';
-      detail = 'Add a real job requirement or explicitly rebalance this category to 0%.';
-      tone = 'blocked';
+      status = 'Profile-based';
+      tone = 'ready';
     } else if (jdRoleMismatch) {
       status = 'Wrong JD role';
       detail = 'The job and selected JD template have different role or seniority levels.';
@@ -752,32 +715,6 @@ export default function ATSConfig() {
     setMinimumScore(60);
     setStrongMatchScore(80);
     setMinimumCoverage(80);
-  };
-
-  const rebalanceUnusedWeights = () => {
-    const active = criterionCategories.filter((item) => item.configured);
-    const sourceTotal = active.reduce((sum, item) => sum + item.weight, 0);
-    if (!active.length || sourceTotal <= 0) {
-      toast.error('Add at least one requirement and assign it a positive weight before rebalancing.');
-      return;
-    }
-    const next = Object.fromEntries(
-      (Object.keys(DEFAULT_WEIGHTS) as WeightKey[]).map((key) => [key, 0]),
-    ) as Record<WeightKey, number>;
-    const allocations = active.map((item, index) => {
-      const exact = item.weight / sourceTotal * 100;
-      const whole = Math.floor(exact);
-      next[item.key] = whole;
-      return { key: item.key, remainder: exact - whole, index };
-    });
-    const remaining = 100 - Object.values(next).reduce((sum, amount) => sum + amount, 0);
-    allocations.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
-    for (let index = 0; index < remaining; index += 1) {
-      next[allocations[index % allocations.length].key] += 1;
-    }
-    setWeights(next);
-    setRecruitmentProfile('custom');
-    toast.success('Unused weight redistributed across configured categories.');
   };
 
   const createJdDraftFromJob = async () => {
@@ -849,33 +786,9 @@ export default function ATSConfig() {
       toast.error('Select a job before saving ATS configuration.');
       return;
     }
-
-    // A missing optional category must not force HR to invent a JD requirement.
-    // Automatically set unsupported positive-weight categories to 0% and
-    // redistribute their share across the categories with real requirements.
-    const activeWeightKeys = criterionCategories
-      .filter((item) => item.configured)
-      .map((item) => item.key);
-    const hasUnusedPositiveWeights = unusedWeightCategories.length > 0;
-    const saveWeights = hasUnusedPositiveWeights && activeWeightKeys.length
-      ? redistributeWeightsForCriteria(weights, activeWeightKeys)
-      : weights;
-    const saveProfile: RecruitmentProfile = hasUnusedPositiveWeights && activeWeightKeys.length
-      ? 'custom'
-      : recruitmentProfile;
-    const blockingErrors = hasUnusedPositiveWeights
-      ? validationErrors.filter((message) => !message.startsWith('Every positive weight must have an active requirement.'))
-      : validationErrors;
-
-    if (hasUnusedPositiveWeights && activeWeightKeys.length) {
-      setWeights(saveWeights);
-      setRecruitmentProfile('custom');
-    }
-
-    if (blockingErrors.length > 0 || (hasUnusedPositiveWeights && activeWeightKeys.length === 0) || !valid && !hasUnusedPositiveWeights) {
-      const message = blockingErrors[0]
-        || 'Add at least one requirement before allocating ATS scoring weight.';
-      setSaveError(blockingErrors.join(' ') || message);
+    if (validationErrors.length > 0) {
+      const message = validationErrors[0];
+      setSaveError(validationErrors.join(' '));
       toast.error(message);
       return;
     }
@@ -884,8 +797,8 @@ export default function ATSConfig() {
     try {
       const skills = parseSkills(requiredSkills);
       await api.put('/jobs/' + encodeURIComponent(selectedJobId) + '/ats-config', {
-        recruitment_profile: saveProfile,
-        weights: saveWeights,
+        recruitment_profile: recruitmentProfile,
+        weights,
         thresholds: {
           minimum_score: minimumScore,
           strong_match_score: strongMatchScore,
@@ -908,9 +821,7 @@ export default function ATSConfig() {
         },
       });
       setConfigured(true);
-      toast.success(hasUnusedPositiveWeights
-        ? 'Unused weight was redistributed across configured requirements. ATS configuration saved and approved.'
-        : 'ATS configuration saved and approved for this job.');
+      toast.success('ATS configuration saved and approved. HR-selected weights were preserved exactly.');
     } catch (error: any) {
       console.error('Failed to save ATS configuration', error);
       const detail = error?.response?.data?.detail;
@@ -1239,18 +1150,9 @@ export default function ATSConfig() {
             ))}
           </div>
 
-          {unusedWeightCategories.length > 0 && (
-            <div className="ats-readiness__action">
-              <div>
-                <strong>Unassigned scoring weight</strong>
-                <p>{unusedWeightCategories.map((item) => item.label + ' (' + item.weight + '%)').join(', ')} have positive weight but no requirement. Add real requirements or redistribute these percentages.</p>
-              </div>
-              <button className="btn btn-outline btn-sm" type="button" onClick={rebalanceUnusedWeights}
-                disabled={saving || loadingConfig}>
-                Rebalance across configured categories
-              </button>
-            </div>
-          )}
+          <p className="ats-readiness__note">
+            HR-selected weights are preserved exactly. A category with no manually entered criterion is still assessed from source-verified resume evidence against the approved JD; only a 0% weight disables its contribution.
+          </p>
 
           {jdRequirementGaps.length > 0 && approvedJD && (
             <details className="ats-readiness__details">
@@ -1304,7 +1206,7 @@ export default function ATSConfig() {
                 onChange={(event) => updateWeight(category.key, event.target.value)}
               />
               {category.key === 'location' && remoteAllowed && (
-                <div className="text-xs text-slate">Remote is enabled, so location must have 0% weight. The backend will reject a positive location weight for a remote role; explicitly redistribute it before saving.</div>
+                <div className="text-xs text-slate">Remote has no geographic restriction by default. Any positive HR-selected Location weight is retained and assessed from the candidate's explicitly supplied current or preferred location; missing information remains pending for HR.</div>
               )}
               <div className="text-xs text-slate">{category.description}</div>
             </div>
@@ -1403,7 +1305,7 @@ export default function ATSConfig() {
                   </label>
                 ))}
               </div>
-              <div className="text-xs text-slate mt-6">For a fresher, no qualifying record means Experience is excluded from the score when optional; it does not become zero.</div>
+              <div className="text-xs text-slate mt-6">When Experience has positive weight, no verified qualifying work or internship history contributes 0 points in this category. It does not automatically disqualify the candidate or remove the HR-selected weight.</div>
             </div>
             <div className="field">
               <label htmlFor="minimum-education">Minimum qualification</label>
@@ -1436,11 +1338,11 @@ export default function ATSConfig() {
                   if (enabled) setAllowedLocations('');
                 }}
               />
-              Remote role — exclude location from ATS scoring
+              Remote role — no default geographic restriction (HR-selected Location weight is retained)
             </label>
             {remoteAllowed && (
               <p className="text-xs text-slate mt-6">
-                Location must be 0% for a remote role. Reallocate the weight to another configured category before saving.
+                No geographic restriction is assumed for a remote role. A positive Location weight uses the candidate's explicitly supplied profile location; HR can set Location to 0% when it should not contribute.
               </p>
             )}
 

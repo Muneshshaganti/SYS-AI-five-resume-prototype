@@ -152,6 +152,7 @@ def process_application(application_id: int) -> int:
         if jd_hash != config.get("jd_content_sha256"):
             raise ValueError("The approved JD version no longer matches the saved ATS configuration fingerprint.")
 
+        stage = "VALIDATE_ATS_CONFIGURATION"
         # The saved HR-approved configuration describes criteria, weights and
         # thresholds; it is not tied to the scorer implementation version.
         # Re-score older approved configurations with the current deterministic
