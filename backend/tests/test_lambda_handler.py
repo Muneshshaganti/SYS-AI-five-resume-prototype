@@ -59,8 +59,11 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("do not expand abbreviations", prompt)
         self.assertIn("job_fit_assessment", prompt)
         self.assertIn("Do not reuse required_skills as project criteria", prompt)
+        for dimension in ("Role relevance", "Individual contribution", "Technical depth", "Problem-solving", "Outcomes"):
+            self.assertIn(dimension, prompt)
+        self.assertIn("25/25/20/15/15", prompt)
         self.assertIn("candidate's own contribution and ownership", prompt)
-        self.assertIn("outcomes or validation", prompt)
+        self.assertIn("measurable improvement", prompt)
         self.assertIn("additional works", prompt)
         self.assertIn("MATCH", prompt)
         self.assertIn("Python maps MATCH", prompt)
