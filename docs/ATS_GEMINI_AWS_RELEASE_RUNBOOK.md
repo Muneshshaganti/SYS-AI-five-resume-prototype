@@ -6,7 +6,7 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 HR may configure any weight distribution for each job across the six supported ATS categories. The weights must total 100%, and the saved distribution is preserved exactly; the UI and backend never silently redistribute a percentage. A positive weight does not require HR to invent a mandatory title or keyword for every category. When explicit HR criteria exist, they are assessed first. When they do not, Gemini performs a source-backed profile-fit assessment against the approved JD for skills, projects and certifications, while Python applies deterministic profile rules for experience, education and location. Only a 0% weight disables a category. The scoring service uses the approved configuration version and fingerprint for each candidate result.
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.8.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.9.0`.
 
 - Gemini extracts the full candidate profile and semantically assesses configured skill/project/certification requirements. For categories with no named criteria, it uses the exact fallback labels `role-relevant technical skills`, `role-relevant project work`, and `role-relevant certifications`. Gemini does not return numeric scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
@@ -23,7 +23,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.8.0`.
+- `SCORING_VERSION` is `2.9.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -208,7 +208,7 @@ For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` f
 
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.8.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.9.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.
