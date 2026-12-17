@@ -392,7 +392,7 @@ export default function CandidateDetail() {
         : '',
       manualReviewCategories.length || pendingEvidenceCategories.length
         ? `HR should verify ${[...manualReviewCategories, ...pendingEvidenceCategories].map(({ label }) => label).filter((label, index, all) => all.indexOf(label) === index).join(', ')} before relying on the result.`
-        : missingProjectRequirements.length || incompleteRequirements.length || fitGaps.length
+        : missingProjectRequirements.length || incompleteRequirements.length || fitRequirementCounts.missing > 0 || result.missing_skills?.length || fitGaps.length
           ? 'Review the unmatched requirements and lower-scoring categories below before making a recruitment decision.'
           : 'No unresolved weighted evidence categories are currently flagged.',
       'This is decision-support information; HR makes the final recruitment decision.',
@@ -661,7 +661,7 @@ export default function CandidateDetail() {
 
             <div className="cp-fit-summary-panel">
               <h3>Areas HR should examine</h3>
-              {result.missing_skills?.length || fitGaps.length ? (
+              {result.missing_skills?.length || missingProjectRequirements.length || incompleteRequirements.length || fitGaps.length ? (
                 <ul className="cp-fit-summary-list">
                   {result.missing_skills?.length > 0 && (
                     <li><strong>Missing required skills</strong><span>{result.missing_skills.join(', ')}</span></li>
