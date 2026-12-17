@@ -24,11 +24,11 @@ from urllib.request import Request, urlopen
 
 
 FRESHER_WEIGHTS = {
-    "skills": 35.0,
+    "skills": 30.0,
     "experience": 10.0,
     "education": 15.0,
     "projects": 25.0,
-    "certifications": 5.0,
+    "certifications": 10.0,
     "location": 10.0,
 }
 COUNTED_EXPERIENCE_TYPES = [
