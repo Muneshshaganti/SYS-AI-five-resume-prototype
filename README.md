@@ -4,12 +4,16 @@ The repository contains the React recruitment portal, FastAPI API, PostgreSQL mo
 
 ## ATS screening flow
 
+HR controls the scoring mix per job. The six supported categories are technical skills, relevant experience, education, projects, certifications and location. HR can choose a preset or set a custom percentage distribution; the total must equal 100%, and every positively weighted category must have an explicit job requirement. Presets are starting points, not fixed scoring rules. The score is calculated from the exact HR-approved configuration saved for that job.
+
 1. A candidate applies to a public open job with an explicitly HR-approved ATS configuration. The API stores a private resume at `applications/{application_id}/resumes/…` and stores identity-reference photos under a separate prefix.
 2. S3 sends object-created events through SQS. Lambda processes only application resume keys; identity photos and unlinked legacy uploads are not screened.
 3. Lambda retrieves the application, saved ATS configuration, and the approved JD version pinned to that configuration through the signed FastAPI integration.
 4. Gemini extracts candidate details and verbatim resume evidence. The response schema rejects scores, rankings, recommendations, and unexpected fields. Evidence excerpts and experience figures are checked against the extracted resume text.
 5. The shared Python scoring service calculates all six category results, weighted contributions, applicable weight, evidence coverage, and overall score. Pending or ambiguous evidence produces no overall score. Every outcome requires HR review.
 6. Lambda stores the result JSON in private S3 and the existing role-specific DynamoDB results table, then synchronizes it to PostgreSQL over a timestamped HMAC-authenticated API call. Results are idempotent across retries and scoring/configuration/JD changes.
+
+The decision boundary is strict: Gemini understands and classifies candidate evidence; Python validates the cited resume excerpts and computes the weighted ATS score; HR alone makes the final recruitment decision. ATS processing never changes the application hiring status or issues a hiring recommendation. Only the HR decision endpoints can change that status.
 
 The scorer handles PDF and DOCX text. Scanned/image-only PDFs require a separately configured OCR workflow and currently fail without a score.
 

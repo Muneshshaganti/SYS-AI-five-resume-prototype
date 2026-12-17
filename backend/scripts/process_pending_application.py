@@ -58,15 +58,6 @@ class ApplicationAlreadyProcessing(RuntimeError):
     """Raised when another worker already owns this application."""
 
 
-RECOMMENDATIONS = {
-    "STRONG_MATCH": "Strong match; HR review required",
-    "REVIEW_REQUIRED": "Review required by HR",
-    "BELOW_THRESHOLD": "Below threshold; HR review required",
-    "PENDING_EVIDENCE": "Evidence pending; HR review required",
-    "MANUAL_REVIEW": "Manual review required",
-}
-
-
 def _record_failure(db, application_id: int, stage: str, error: Exception) -> None:
     """Record a safe failure event without storing resume text or credentials."""
     try:
@@ -279,7 +270,6 @@ def process_application(application_id: int) -> int:
                 else None
             ),
             "evidence_based_reasoning": scored["explanation"],
-            "recommendation": RECOMMENDATIONS[scored["screening_status"]],
             "jd_role": jd_role,
             "jd_version_number": jd_version_number,
             "jd_content_sha256": jd_hash,
@@ -302,7 +292,6 @@ def process_application(application_id: int) -> int:
             jd_version_number=jd_version_number,
             jd_content_sha256=jd_hash,
             human_review_required=True,
-            recommendation=RECOMMENDATIONS[scored["screening_status"]],
             result_s3_key=None,
             category_scores=category_scores,
             matched_skills=scored["matched_skills"],

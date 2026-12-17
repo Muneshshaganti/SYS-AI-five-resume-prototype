@@ -215,7 +215,6 @@ def save_screening_result(resume_id, result_s3_key, output):
         "matched_skills": output.get("matched_skills", []),
         "missing_skills": output.get("missing_skills", []),
         "explanation": output.get("explanation"),
-        "recommendation": output.get("recommendation"),
     }
     item = {key: value for key, value in item.items() if value is not None}
     item = to_dynamodb_compatible(item)
@@ -306,7 +305,6 @@ def _sync_output_to_api(output):
         "job_fit_assessment": output.get("job_fit_assessment"),
         "explanation": output["explanation"],
         "evidence_based_reasoning": output["evidence_based_reasoning"],
-        "recommendation": output["recommendation"],
         "human_review_required": True,
         "result_s3_key": output["result_s3_key"],
         "created_at": output["created_at"],
@@ -486,16 +484,6 @@ def _result_schema():
     }
 
 
-def _recommendation(scoring_status):
-    return {
-        "STRONG_MATCH": "Strong match; HR review required",
-        "REVIEW_REQUIRED": "Review required by HR",
-        "BELOW_THRESHOLD": "Below threshold; HR review required",
-        "PENDING_EVIDENCE": "Evidence pending; HR review required",
-        "MANUAL_REVIEW": "Manual review required",
-    }[scoring_status]
-
-
 def _cached_result_is_current(cached, identity, context_data):
     config = context_data["ats_config"]
     jd = context_data["approved_jd"]
@@ -579,7 +567,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         ),
         # Kept as a Python-generated compatibility field for older API schemas.
         "evidence_based_reasoning": scored["explanation"],
-        "explanation": scored["explanation"], "recommendation": _recommendation(scored["screening_status"]), "model": MODEL,
+        "explanation": scored["explanation"], "model": MODEL,
         "input_tokens": getattr(usage, "prompt_token_count", None) if usage else None,
         "output_tokens": getattr(usage, "candidates_token_count", None) if usage else None,
         "created_at": now, "processing_timestamp": now,

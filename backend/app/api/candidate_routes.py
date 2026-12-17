@@ -113,7 +113,6 @@ def _serialize_result(result: ATSResult | None):
         "config_version": result.config_version,
         "applicable_weight_pct": result.applicable_weight_pct,
         "human_review_required": result.human_review_required,
-        "recommendation": result.recommendation or result.evidence.get("recommendation"),
         "evidence_based_reasoning": result.evidence.get("evidence_based_reasoning"),
         "jd_role": result.jd_role,
         "jd_version_number": result.jd_version_number,

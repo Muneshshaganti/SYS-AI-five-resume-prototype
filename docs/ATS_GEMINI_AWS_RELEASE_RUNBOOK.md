@@ -4,6 +4,8 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
+HR may configure a different weight distribution for each job across the six supported ATS categories. A custom configuration must total 100%, and every category with a positive weight must have a job-specific requirement in the approved JD. The scoring service uses the approved configuration version and fingerprint for each candidate result; it does not substitute a built-in preset.
+
 The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.7.0`.
 
 - Gemini extracts the candidate profile and semantically assesses every configured skill and project requirement as MATCH, PARTIAL, NO_MATCH or INSUFFICIENT_EVIDENCE. It does not return numeric scores or hiring recommendations.
@@ -12,6 +14,7 @@ The FastAPI backend and Lambda worker must run the same ATS scoring version. Thi
 - A category at 0% weight is retained in the extracted candidate profile but marked `NOT_APPLICABLE` in scoring. It cannot make the candidate score pending or invalid.
 - Relevant employment, internships, apprenticeships, contracts, freelance roles, and trainee roles count toward experience when the role evidence matches the job. Python calculates duration only from month-level dates supported by that role's verbatim excerpt; overlapping periods count once. Unrelated roles remain visible to HR but do not inflate role-relevant experience. A fresher with no work history receives 0 experience points, not an automatic rejection. Year-only dates remain pending for HR review rather than guessing months.
 - Python validates exact resume excerpts and calculates the score from HR-approved weights: MATCH receives full credit, PARTIAL receives half credit, NO_MATCH receives zero, and INSUFFICIENT_EVIDENCE requires HR verification. Gemini never returns numeric scores or makes hiring decisions.
+- The ATS result contains evidence, category scores, overall score and screening status only. It does not generate or persist a hiring recommendation. ATS synchronization updates `processing_status` only and must never change `Application.status`; only the HR Admin/Recruiter decision endpoint records a hiring decision.
 - Scanned/image-only PDFs are not OCR-processed by this worker. They remain a processing failure until a separately tested OCR path is deployed.
 
 ## 1. Verify the FastAPI side first

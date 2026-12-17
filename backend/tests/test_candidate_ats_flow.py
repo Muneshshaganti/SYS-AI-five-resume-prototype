@@ -736,6 +736,9 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
             self.assertEqual(saved.evidence["job_fit_assessment"]["skills"][0]["status"], "MATCH")
+            self.assertIsNone(saved.recommendation)
+            self.assertNotIn("recommendation", saved.evidence)
+            self.assertEqual(application.status, "APPLIED")
             self.assertEqual(len(events), 2)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
@@ -746,6 +749,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
         saved_fit = candidate_payload["applications"][0]["ats_score"]["job_fit_assessment"]
         self.assertEqual(saved_fit["projects"][0]["status"], "MATCH")
+        self.assertNotIn("recommendation", candidate_payload["applications"][0]["ats_score"])
 
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()

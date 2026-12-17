@@ -355,13 +355,15 @@ class ATSResultSyncRequest(StrictSchema):
     evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
     candidate_evidence: CandidateEvidence | None = None
     job_fit_assessment: JobFitAssessment | None = None
+    # Rolling-deployment compatibility only. ATS no longer emits, stores, or
+    # exposes recommendations; any legacy Lambda value is deliberately ignored.
     recommendation: Literal[
         "Strong match; HR review required",
         "Review required by HR",
         "Below threshold; HR review required",
         "Evidence pending; HR review required",
         "Manual review required",
-    ]
+    ] | None = None
     human_review_required: Literal[True] = True
     result_s3_key: str = Field(min_length=1, max_length=1024)
     created_at: str = Field(min_length=1, max_length=64)

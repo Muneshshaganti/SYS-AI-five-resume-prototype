@@ -9,7 +9,6 @@ type ATSResult = {
   screening_status?: string | null;
   coverage_weight_pct?: number | null;
   explanation?: string | null;
-  recommendation?: string | null;
 };
 
 type ApplicationRow = {
