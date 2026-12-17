@@ -210,8 +210,11 @@ def validate_criteria_against_jd(
         requirements.extend((item, "project requirement") for item in criteria.project_keywords)
     if active("certifications"):
         requirements.extend((item, "certification requirement") for item in criteria.required_certifications)
-    # Remote roles explicitly exclude location from both scoring and JD checks.
-    if active("location") and not criteria.remote_allowed:
+    # Geographic constraints are checked only when explicitly configured.
+    # A positive location weight without a geographic target uses the
+    # candidate's explicitly supplied location as profile evidence, including
+    # for remote roles.
+    if active("location"):
         requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
         if criteria.location:
             requirements.append((criteria.location, "location requirement"))
@@ -254,8 +257,6 @@ def validate_weighted_criteria_defined(
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
-    if criteria.remote_allowed and weights.location > 0:
-        raise ValueError("remote roles must use 0% Location weight.")
     return criteria
 
 
@@ -1196,8 +1197,9 @@ def _score_location(
     weight: float,
     candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
 ):
-    if criteria.remote_allowed:
-        return _empty_category(weight, "NOT_APPLICABLE", "The role is remote; candidate location is not scored.")
+    # Remote roles do not have a geographic matching constraint unless HR
+    # explicitly configures one. A positive HR location weight still remains
+    # active and uses the submitted/resume location as profile evidence.
     allowed = criteria.allowed_locations or ([criteria.location] if criteria.location else [])
 
     preferences = (
