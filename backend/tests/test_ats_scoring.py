@@ -131,7 +131,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.7.0")
+        self.assertEqual(result["scoring_version"], "2.8.0")
 
     def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
         criteria = ATSJobCriteria(
@@ -698,10 +698,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertIn("required job skills", result["category_scores"]["projects"]["explanation"])
-        self.assertEqual(result["category_scores"]["certifications"]["score"], None)
-        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
+        self.assertIsNone(result["category_scores"]["certifications"]["score"])
+        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "MANUAL_REVIEW")
         self.assertEqual(result["applicable_weight_pct"], 100.0)
         self.assertEqual(result["overall_score"], 100.0)
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
 
     def test_custom_weight_distribution_changes_score_for_the_same_candidate_evidence(self):
         criteria = ATSJobCriteria(
@@ -773,13 +774,14 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertEqual(result["overall_score"], 80.0)
 
-    def test_weighted_project_scoring_requires_project_keywords_or_required_skills(self):
-        criteria = ATSJobCriteria()
+    def test_weighted_project_scoring_accepts_profile_fallback_without_named_keywords(self):
+        criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern")
         weights = ATSWeights(
             skills=0, experience=0, education=0, projects=100, certifications=0, location=0,
         )
-        with self.assertRaisesRegex(ValueError, "Projects has 100% weight"):
-            validate_weighted_criteria_defined(criteria, weights)
+        validated = validate_weighted_criteria_defined(criteria, weights)
+        self.assertEqual(validated.jd_role, "ui_ux_designer_intern")
+        self.assertEqual(weights.projects, 100)
     def test_unmatched_projects_score_zero_and_unconfigured_certifications_are_excluded(self):
         criteria = ATSJobCriteria(
             required_skills=[SkillRequirement(name="Figma")],
@@ -925,17 +927,18 @@ class DeterministicATSScoringTests(unittest.TestCase):
             invalid_categories=["education"],
         )
 
-        self.assertAlmostEqual(result["coverage_weight_pct"], 84.21, places=2)
-        self.assertEqual(result["applicable_weight_pct"], 95.0)
-        self.assertEqual(result["assessed_weight_pct"], 80.0)
+        self.assertAlmostEqual(result["coverage_weight_pct"], 85.0, places=2)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertEqual(result["assessed_weight_pct"], 85.0)
         self.assertEqual(result["category_scores"]["education"]["evidence_status"], "INVALID_EVIDENCE")
         self.assertIsNone(result["category_scores"]["education"]["score"])
         self.assertEqual(result["category_scores"]["skills"]["score"], 0.0)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
-        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertIsNone(result["category_scores"]["certifications"]["score"])
+        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["certifications"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["certifications"]["weight"], 5)
         self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
-        self.assertAlmostEqual(result["overall_score"], 12.5, places=2)
+        self.assertAlmostEqual(result["overall_score"], 11.76, places=2)
         self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
         self.assertIn("Provisional ATS score", result["explanation"])
         self.assertIn("Education", result["explanation"])
@@ -1304,15 +1307,16 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(config.weights.skills, 100)
         self.assertEqual(config.weights.education, 0)
 
-    def test_at_least_one_configured_category_must_have_positive_weight(self):
-        with self.assertRaisesRegex(ValidationError, "Location has 100% weight"):
-            ATSConfigUpdate(
-                weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
-                criteria=ATSJobCriteria(
-                    jd_role="java_developer_intern",
-                    required_skills=[SkillRequirement(name="Python")],
-                ),
-            )
+    def test_positive_location_weight_is_preserved_without_manual_location_criteria(self):
+        config = ATSConfigUpdate(
+            weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
+            criteria=ATSJobCriteria(
+                jd_role="java_developer_intern",
+                required_skills=[SkillRequirement(name="Python")],
+            ),
+        )
+        self.assertEqual(config.weights.location, 100)
+        self.assertEqual(config.weights.model_dump()["location"], 100)
 
     def test_generic_database_requirement_matches_a_named_database_engine(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Database")])
@@ -1647,8 +1651,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
             )],
         ))
         result = calculate_ats_score(criteria, evidence, weights)
-        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "NOT_APPLICABLE")
-        self.assertIsNone(result["category_scores"]["experience"]["score"])
+        self.assertEqual(result["category_scores"]["experience"]["evidence_status"], "SCORED")
+        self.assertEqual(result["category_scores"]["experience"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["experience"]["weight"], 100)
+        self.assertEqual(result["applicable_weight_pct"], 100.0)
+        self.assertEqual(result["overall_score"], 0.0)
 
     def test_unsupported_month_level_practical_experience_dates_are_invalid(self):
         criteria = ATSJobCriteria(
