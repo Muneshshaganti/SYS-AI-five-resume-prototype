@@ -348,7 +348,9 @@ export default function CandidateDetail() {
   const scoredCategories = CATEGORIES
     .map(({ key, label }) => ({ key, label, category: breakdown[key] }))
     .filter(({ category }) => category?.weight > 0 && category.score !== null && category.score !== undefined);
-  const fitStrengths = scoredCategories.filter(({ category }) => (category?.score ?? 0) >= 80);
+  const fitStrengths = [...scoredCategories]
+    .sort((left, right) => (right.category?.score ?? -1) - (left.category?.score ?? -1))
+    .slice(0, 2);
   const fitGaps = scoredCategories.filter(({ category }) => (category?.score ?? 100) < 60);
   const fitRequirements = [
     ...(result?.job_fit_assessment?.skills || []),
@@ -386,7 +388,7 @@ export default function CandidateDetail() {
         : `Python calculated ${result.total_score.toFixed(1)}/100 for ${activeApplication?.job_title || 'this role'} using HR's configured category weights.`,
       fitRequirements.length
         ? `Gemini assessed ${fitRequirements.length} configured skill and project requirements: ${fitRequirementCounts.matched} full matches, ${fitRequirementCounts.partial} partial matches, ${fitRequirementCounts.missing} unmatched and ${fitRequirementCounts.insufficient} requiring more evidence.`
-        : 'Gemini extracted the candidate profile; no separate skill or project requirements were configured for requirement-level assessment.',
+        : 'No requirement-level Gemini skill or project assessment is available for this result.',
       strongestWeightedCategories.length
         ? `The largest verified weighted contributions are ${strongestWeightedCategories.map(({ label, category }) => `${label} (${category?.weighted_points?.toFixed(2)} points from ${category?.weight}% weight)`).join(' and ')}.`
         : '',
@@ -646,7 +648,7 @@ export default function CandidateDetail() {
             </div>
 
             <div className="cp-fit-summary-panel">
-              <h3>Strongest assessed areas</h3>
+              <h3>Highest-scoring areas</h3>
               {fitStrengths.length ? (
                 <ul className="cp-fit-summary-list">
                   {fitStrengths.map(({ key, label, category }) => (
@@ -656,7 +658,7 @@ export default function CandidateDetail() {
                     </li>
                   ))}
                 </ul>
-              ) : <p className="cp-muted cp-small">No positively weighted category has reached 80% yet.</p>}
+              ) : <p className="cp-muted cp-small">No positively weighted category has a verified score yet.</p>}
             </div>
 
             <div className="cp-fit-summary-panel">
