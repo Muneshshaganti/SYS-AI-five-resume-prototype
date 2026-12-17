@@ -145,9 +145,9 @@
 .cp-metric span { color: var(--cp-muted); font-size: 10px; font-weight: 600; }
 .cp-metric strong { color: #243a54; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 14px; font-weight: 700; }
 .cp-metric small { color: var(--cp-muted); font-size: 10px; }
-.cp-recommendation-note { display: flex; align-items: flex-start; gap: 9px; border: 1px solid #f4dfb5; border-radius: 9px; padding: 10px 12px; background: #fff9ed; color: #8c5816; }
-.cp-recommendation-note svg { flex: 0 0 17px; margin-top: 1px; }
-.cp-recommendation-note p { margin: 0; font-size: 11px; line-height: 1.45; }
+.cp-human-review-note { display: flex; align-items: flex-start; gap: 9px; border: 1px solid #f4dfb5; border-radius: 9px; padding: 10px 12px; background: #fff9ed; color: #8c5816; }
+.cp-human-review-note svg { flex: 0 0 17px; margin-top: 1px; }
+.cp-human-review-note p { margin: 0; font-size: 11px; line-height: 1.45; }
 .cp-pending-state { display: flex; align-items: flex-start; gap: 12px; padding: 18px; border: 1px dashed #e9d5a9; border-radius: 10px; background: #fffbf1; color: #926018; }
 .cp-pending-state > svg { flex: 0 0 22px; margin-top: 1px; }
 .cp-pending-state strong { display: block; font-size: 12px; }
