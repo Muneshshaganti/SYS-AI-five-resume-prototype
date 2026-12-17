@@ -1,4 +1,5 @@
 import re
+import unicodedata
 from typing import Literal
 from datetime import datetime
 
@@ -209,7 +210,14 @@ class ATSConfigUpdate(StrictSchema):
 
 
 def _normalize_source(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip().casefold()
+    """Normalize PDF line wrapping and equivalent Unicode punctuation."""
+    normalized = unicodedata.normalize("NFKC", value or "").casefold()
+    normalized = normalized.replace("\u00ad", "")
+    normalized = re.sub(r"[\u2010-\u2015\u2212]", "-", normalized)
+    normalized = re.sub(r"[\u2018\u2019\u02bc]", "'", normalized)
+    normalized = re.sub(r"[\u201c\u201d]", '"', normalized)
+    normalized = normalized.replace("\u2022", " ")
+    return re.sub(r"\s+", " ", normalized).strip()
 
 
 class ATSEvaluateApplicationRequest(StrictSchema):
@@ -319,7 +327,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version in {"2.7.0", "2.8.0"} and (
+        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
