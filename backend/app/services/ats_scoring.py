@@ -1319,7 +1319,15 @@ def calculate_ats_score(
         category["weight"] for category in categories.values()
         if category["evidence_status"] != "NOT_APPLICABLE"
     )
+    # Coverage counts only fully source-verified category scores. A
+    # MANUAL_REVIEW category may carry a conservative provisional score (for
+    # example, matches plus zero credit for one uncertain project dimension),
+    # but it must not be reported as fully verified coverage.
     assessed_weight = sum(
+        category["weight"] for category in categories.values()
+        if category["evidence_status"] == "SCORED"
+    )
+    score_weight = sum(
         category["weight"] for category in categories.values()
         if category["score"] is not None
     )
@@ -1349,7 +1357,7 @@ def calculate_ats_score(
     if applicable_weight == 0:
         overall, status = None, "MANUAL_REVIEW"
         explanation = "No job-specific ATS criteria are configured. HR must configure at least one scoring criterion before screening."
-    elif coverage < thresholds.minimum_evidence_coverage or assessed_weight == 0:
+    elif coverage < thresholds.minimum_evidence_coverage or score_weight == 0:
         overall = None
         if invalid:
             status = "MANUAL_REVIEW"
@@ -1367,7 +1375,7 @@ def calculate_ats_score(
             )
     else:
         points = sum(category["weighted_points"] or 0 for category in categories.values())
-        overall = round(points / (assessed_weight / 100.0), 2)
+        overall = round(points / (score_weight / 100.0), 2)
 
         if invalid:
             # Keep a numeric, explicitly provisional score when the verified
@@ -1376,8 +1384,8 @@ def calculate_ats_score(
             # denominator; the result still requires human review.
             status = "MANUAL_REVIEW"
             explanation_parts = [
-                f"Provisional ATS score: {overall:.2f}/100. It is calculated from {assessed_weight:g}% "
-                f"of {applicable_weight:g}% applicable scoring weight ({coverage:g}% evidence coverage).",
+                f"Provisional ATS score: {overall:.2f}/100. It includes {score_weight:g}% scoring weight with numeric "
+                f"evaluations out of {applicable_weight:g}% applicable weight ({coverage:g}% fully verified evidence coverage).",
                 "Manual review is required for the following categories: " + "; ".join(invalid_details) + ".",
                 "Invalid categories are excluded from this provisional score. HR must verify them before making a hiring decision.",
             ]
