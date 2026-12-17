@@ -851,7 +851,12 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["location"]["score"], 100)
 
     def test_remote_location_weight_is_scored_from_explicit_candidate_profile(self):
-        criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Python")], remote_allowed=True)
+        criteria = ATSJobCriteria(
+            required_skills=[SkillRequirement(name="Python")],
+            location="Old Office Location",
+            allowed_locations=["Old Office Location"],
+            remote_allowed=True,
+        )
         weights = ATSWeights(
             skills=95, experience=0, education=0, projects=0,
             certifications=0, location=5,
