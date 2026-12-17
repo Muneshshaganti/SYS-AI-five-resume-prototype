@@ -157,6 +157,14 @@ type Candidate = {
 type TabKey = 'overview' | 'screening' | 'resume' | 'history' | 'assessments';
 type Decision = 'SHORTLISTED' | 'HOLD' | 'REJECTED' | 'SELECTED';
 
+const PROJECT_DIMENSION_WEIGHTS: Record<string, number> = {
+  'Role relevance': 25,
+  'Individual contribution': 25,
+  'Technical depth': 20,
+  'Problem-solving': 15,
+  Outcomes: 15,
+};
+
 const CATEGORIES: Array<{ key: string; label: string }> = [
   { key: 'skills', label: 'Technical skills' },
   { key: 'experience', label: 'Relevant experience' },
@@ -612,13 +620,16 @@ export default function CandidateDetail() {
                 ) : <p className="cp-muted cp-small">No required skills were configured for Gemini assessment.</p>}
               </div>
               <div className="cp-fit-summary-panel">
-                <h3>Gemini assessment — project relevance</h3>
+                <h3>Gemini project assessment — five dimensions</h3>
                 {result.job_fit_assessment.projects.length ? (
                   <ul className="cp-requirement-list">
                     {result.job_fit_assessment.projects.map((item) => (
                       <li key={item.requirement}>
                         <div className="cp-requirement-heading">
                           <strong>{item.requirement}</strong>
+                          {PROJECT_DIMENSION_WEIGHTS[item.requirement] != null && (
+                            <span className="cp-muted cp-small">{PROJECT_DIMENSION_WEIGHTS[item.requirement]}% of project score</span>
+                          )}
                           <StatusPill value={item.status} />
                         </div>
                         <p>{item.rationale}</p>
