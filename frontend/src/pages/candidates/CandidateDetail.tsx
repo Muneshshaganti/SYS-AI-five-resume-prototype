@@ -335,7 +335,16 @@ export default function CandidateDetail() {
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
     && (result.screening_status === 'MANUAL_REVIEW' || result.coverage_weight_pct < 99.99);
-  const normalizedScore = currentScore == null ? 0 : Math.max(0, Math.min(100, currentScore));
+  const verifiedWeightedContribution = Object.values(breakdown).reduce(
+    (total, category) => total + (category?.weighted_points ?? 0),
+    0,
+  );
+  const hasVerifiedContribution = Object.values(breakdown).some(
+    (category) => category?.weighted_points != null,
+  );
+  const normalizedScore = currentScore == null
+    ? Math.max(0, Math.min(100, verifiedWeightedContribution))
+    : Math.max(0, Math.min(100, currentScore));
   const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
   const latestProcessingDetails = latestProcessingEvent?.details || {};
   const processingStatus = (activeApplication?.processing_status || 'PENDING').toUpperCase();
@@ -511,11 +520,17 @@ export default function CandidateDetail() {
             <div
               className="cp-score-ring"
               style={{ background: `conic-gradient(from -90deg, var(--cp-score-color) ${normalizedScore * 3.6}deg, #e8edf4 ${normalizedScore * 3.6}deg 360deg)` }}
-              aria-label={`ATS score ${currentScore?.toFixed(1)} out of 100`}
+              aria-label={currentScore == null
+                ? `Verified weighted contribution ${verifiedWeightedContribution.toFixed(1)} out of 100; overall ATS score withheld`
+                : `ATS score ${currentScore.toFixed(1)} out of 100`}
             >
               <div className="cp-score-ring__inner">
-                <strong>{currentScore == null ? '—' : currentScore.toFixed(1)}</strong>
-                <span>{provisionalScore ? 'Provisional / 100' : '/ 100'}</span>
+                <strong>{currentScore == null
+                  ? hasVerifiedContribution ? verifiedWeightedContribution.toFixed(1) : '—'
+                  : currentScore.toFixed(1)}</strong>
+                <span>{currentScore == null
+                  ? hasVerifiedContribution ? 'Verified points / 100' : 'Score withheld'
+                  : provisionalScore ? 'Provisional / 100' : '/ 100'}</span>
               </div>
             </div>
             <div className="cp-score-facts">
@@ -533,9 +548,11 @@ export default function CandidateDetail() {
           </div>
           <div className="cp-human-review-note">
             <ShieldAlert size={17} />
-            <p>{provisionalScore
-              ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
-              : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
+            <p>{currentScore == null && hasVerifiedContribution
+              ? `The overall ATS score is withheld because only ${result.coverage_weight_pct.toFixed(1)}% of applicable weight has verified evidence. The ring shows ${verifiedWeightedContribution.toFixed(2)} weighted contribution points only; this is not an overall ATS score. HR must verify unresolved categories.`
+              : provisionalScore
+                ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
+                : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
           </div>
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
         </>
