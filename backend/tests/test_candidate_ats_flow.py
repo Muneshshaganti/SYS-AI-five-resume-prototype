@@ -699,6 +699,12 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "rationale": "The project description identifies a retrieval-augmented recruitment portal.",
                     "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
                 }],
+                "certifications": [{
+                    "requirement": "role-relevant certifications",
+                    "status": "MATCH",
+                    "rationale": "The earned AWS Developer certification is relevant profile evidence.",
+                    "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
+                }],
             },
             "explanation": "Deterministic score. Human review is required.",
             "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
@@ -723,7 +729,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.7.0")
+            self.assertEqual(saved.scoring_version, "2.8.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
@@ -746,6 +752,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
         saved_fit = candidate_payload["applications"][0]["ats_score"]["job_fit_assessment"]
         self.assertEqual(saved_fit["projects"][0]["status"], "MATCH")
+        self.assertEqual(saved_fit["certifications"][0]["status"], "MATCH")
         self.assertNotIn("recommendation", candidate_payload["applications"][0]["ats_score"])
 
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
