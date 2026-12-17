@@ -60,7 +60,7 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("job_fit_assessment", prompt)
         self.assertIn("Do not reuse required_skills as project criteria", prompt)
         self.assertIn("candidate's own contribution and ownership", prompt)
-        self.assertIn("validation or outcomes", prompt)
+        self.assertIn("outcomes or validation", prompt)
         self.assertIn("additional works", prompt)
         self.assertIn("MATCH", prompt)
         self.assertIn("Python maps MATCH", prompt)
