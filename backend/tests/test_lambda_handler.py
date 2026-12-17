@@ -64,6 +64,7 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertEqual(set(schema["properties"]), {"candidate_evidence", "job_fit_assessment"})
         self.assertIn("skills", schema["properties"]["job_fit_assessment"]["properties"])
         self.assertIn("projects", schema["properties"]["job_fit_assessment"]["properties"])
+        self.assertIn("certifications", schema["properties"]["job_fit_assessment"]["properties"])
         position_schema = schema["properties"]["candidate_evidence"]["properties"]["experience"]["properties"]["positions"]["items"]
         experience_type = position_schema["properties"]["experience_type"]
         self.assertIn("internship", experience_type["enum"])
@@ -375,6 +376,7 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertEqual(set(schema["properties"]), {"candidate_evidence", "job_fit_assessment"})
         self.assertIn("skills", schema["properties"]["job_fit_assessment"]["properties"])
         self.assertIn("projects", schema["properties"]["job_fit_assessment"]["properties"])
+        self.assertIn("certifications", schema["properties"]["job_fit_assessment"]["properties"])
         evidence_schema = schema["properties"]["candidate_evidence"]["properties"]
         self.assertIn("positions", evidence_schema["experience"]["properties"])
         self.assertIn("records", evidence_schema["education"]["properties"])
