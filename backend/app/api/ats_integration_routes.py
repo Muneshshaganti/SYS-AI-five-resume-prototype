@@ -230,11 +230,13 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             [item.name for item in criteria.required_skills]
             if criteria.required_skills else ["role-relevant technical skills"]
         )
-        expected_projects = (
-            criteria.project_keywords
-            if criteria.project_keywords
-            else ["role-relevant project work"]
-        )
+        expected_projects = [
+            "Role relevance",
+            "Individual contribution",
+            "Technical depth",
+            "Problem-solving",
+            "Outcomes",
+        ]
         expected_certifications = (
             criteria.required_certifications
             if criteria.required_certifications
