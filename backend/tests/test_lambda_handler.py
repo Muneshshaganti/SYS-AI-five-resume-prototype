@@ -255,15 +255,38 @@ class TestLambdaHandler(unittest.TestCase):
                         "page": None, "section": "Skills",
                     }],
                 }],
-                "projects": [{
-                    "requirement": "RAG",
-                    "status": "MATCH",
-                    "rationale": "The project explicitly describes a RAG recruitment portal.",
-                    "evidence": [{
-                        "source": "Resume", "text": "Built a RAG Recruitment Portal.",
-                        "page": None, "section": "Projects",
-                    }],
-                }],
+                "projects": [
+                    {
+                        "requirement": "Role relevance",
+                        "status": "MATCH",
+                        "rationale": "The project is relevant to the role.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Individual contribution",
+                        "status": "MATCH",
+                        "rationale": "The candidate describes building the portal.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Technical depth",
+                        "status": "MATCH",
+                        "rationale": "The project description names a RAG portal.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Problem-solving",
+                        "status": "MATCH",
+                        "rationale": "The candidate describes the problem area as recruitment.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                    {
+                        "requirement": "Outcomes",
+                        "status": "PARTIAL",
+                        "rationale": "A project was built, but no measured outcome is described.",
+                        "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal.", "page": None, "section": "Projects"}],
+                    },
+                ],
             },
             "candidate_evidence": {
                 "skills": [{
