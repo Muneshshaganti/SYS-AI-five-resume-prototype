@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote, JobFitAssessment
 
 
-SCORING_VERSION = "2.8.0"
+SCORING_VERSION = "2.9.0"
 QUALIFICATION_RANKS = {
     "secondary": 1, "high school": 1, "12th": 1, "diploma": 2,
     "associate": 3, "bachelor": 4, "bachelors": 4, "undergraduate": 4,
@@ -1045,12 +1045,13 @@ def _score_projects(
         if criteria.project_keywords:
             semantic_requirements = [(term, 1) for term in criteria.project_keywords]
             semantic_basis = "the configured project-relevance requirements"
-        elif criteria.required_skills:
-            semantic_requirements = [(item.name, item.importance) for item in criteria.required_skills]
-            semantic_basis = "the HR-approved required skills as the fallback because no separate project requirements were entered"
         else:
+            # Skills and projects are separate scoring dimensions. When HR
+            # has not named project criteria, Gemini evaluates the candidate's
+            # actual project portfolio against the approved JD, including
+            # contribution, methods, depth, completion and evidenced outcomes.
             semantic_requirements = [("role-relevant project work", 1)]
-            semantic_basis = "Gemini's evidence-backed assessment of the candidate's actual project work against the approved JD because HR did not enter project keywords or a skills fallback"
+            semantic_basis = "Gemini's holistic, evidence-backed assessment of actual project relevance, candidate contribution, execution depth and outcomes against the approved JD"
         return _score_semantic_requirements(
             semantic_requirements,
             job_fit_assessment.projects,
@@ -1315,6 +1316,17 @@ def calculate_ats_score(
             )
 
     invalid_names = set(invalid_categories or ())
+    preferences = (
+        CandidateWorkPreferences.model_validate(candidate_work_preferences)
+        if candidate_work_preferences is not None
+        else CandidateWorkPreferences()
+    )
+    # Application-form work preferences are a separate, explicit source. A
+    # bad or unrelated resume-location citation must not invalidate them.
+    if "location" in invalid_names and (
+        preferences.current_location or preferences.preferred_locations
+    ):
+        invalid_names.discard("location")
     unknown_invalid_names = invalid_names.difference(categories)
     if unknown_invalid_names:
         raise ValueError("Invalid evidence category names: " + ", ".join(sorted(unknown_invalid_names)))
