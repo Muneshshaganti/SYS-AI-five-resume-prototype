@@ -774,7 +774,15 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 evidence=[quote("Created a responsive portfolio website")],
             )],
         )
-        fit = JobFitAssessment(projects=project_assessments())
+        fit = JobFitAssessment(
+            skills=[JobRequirementAssessment(
+                requirement="Figma",
+                status="MATCH",
+                rationale="The resume explicitly describes Figma use.",
+                evidence=[quote("Designed interfaces using Figma")],
+            )],
+            projects=project_assessments(),
+        )
         result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=fit)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
