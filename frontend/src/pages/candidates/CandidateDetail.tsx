@@ -350,6 +350,23 @@ export default function CandidateDetail() {
     .filter(({ category }) => category?.weight > 0 && category.score !== null && category.score !== undefined);
   const fitStrengths = scoredCategories.filter(({ category }) => (category?.score ?? 0) >= 80);
   const fitGaps = scoredCategories.filter(({ category }) => (category?.score ?? 100) < 60);
+  const fitRequirements = [
+    ...(result?.job_fit_assessment?.skills || []),
+    ...(result?.job_fit_assessment?.projects || []),
+  ];
+  const fitRequirementCounts = {
+    matched: fitRequirements.filter((item) => item.status === 'MATCH').length,
+    partial: fitRequirements.filter((item) => item.status === 'PARTIAL').length,
+    missing: fitRequirements.filter((item) => item.status === 'NO_MATCH').length,
+    insufficient: fitRequirements.filter((item) => item.status === 'INSUFFICIENT_EVIDENCE').length,
+  };
+  const strongestWeightedCategories = [...scoredCategories]
+    .sort((left, right) => (right.category?.weighted_points ?? -1) - (left.category?.weighted_points ?? -1))
+    .slice(0, 2);
+  const missingProjectRequirements = (result?.job_fit_assessment?.projects || [])
+    .filter((item) => item.status === 'NO_MATCH');
+  const incompleteRequirements = fitRequirements
+    .filter((item) => item.status === 'PARTIAL' || item.status === 'INSUFFICIENT_EVIDENCE');
   const manualReviewCategories = CATEGORIES
     .map(({ key, label }) => ({ key, label, category: breakdown[key] }))
     .filter(({ category }) => ['INVALID_EVIDENCE', 'MANUAL_REVIEW'].includes(category?.evidence_status || ''));
@@ -361,6 +378,25 @@ export default function CandidateDetail() {
   const educationProfiles = evidence?.education?.records || [];
   const certificationProfiles = evidence?.certifications || [];
   const resumeLocation = evidence?.location?.location || '';
+  const fitSummary = !result
+    ? ''
+    : [
+      result.total_score == null
+        ? `No overall ATS score is published yet because verified evidence covers ${result.coverage_weight_pct.toFixed(1)}% of the applicable criteria.`
+        : `Python calculated ${result.total_score.toFixed(1)}/100 for ${activeApplication?.job_title || 'this role'} using HR's configured category weights.`,
+      fitRequirements.length
+        ? `Gemini assessed ${fitRequirements.length} configured skill and project requirements: ${fitRequirementCounts.matched} full matches, ${fitRequirementCounts.partial} partial matches, ${fitRequirementCounts.missing} unmatched and ${fitRequirementCounts.insufficient} requiring more evidence.`
+        : 'Gemini extracted the candidate profile; no separate skill or project requirements were configured for requirement-level assessment.',
+      strongestWeightedCategories.length
+        ? `The largest verified weighted contributions are ${strongestWeightedCategories.map(({ label, category }) => `${label} (${category?.weighted_points?.toFixed(2)} points from ${category?.weight}% weight)`).join(' and ')}.`
+        : '',
+      manualReviewCategories.length || pendingEvidenceCategories.length
+        ? `HR should verify ${[...manualReviewCategories, ...pendingEvidenceCategories].map(({ label }) => label).filter((label, index, all) => all.indexOf(label) === index).join(', ')} before relying on the result.`
+        : missingProjectRequirements.length || incompleteRequirements.length || fitGaps.length
+          ? 'Review the unmatched requirements and lower-scoring categories below before making a recruitment decision.'
+          : 'No unresolved weighted evidence categories are currently flagged.',
+      'This is decision-support information; HR makes the final recruitment decision.',
+    ].filter(Boolean).join(' ');
 
   const selectApplication = (nextId: number) => {
     setResumePreviewUrl('');
@@ -544,17 +580,13 @@ export default function CandidateDetail() {
       <SectionHeading
         icon={<Sparkles size={17} />}
         title="Candidate fit summary"
-        description="A factual HR summary built from Gemini-extracted resume evidence and the approved ATS evaluation."
+        description="Gemini's evidence-backed requirement analysis combined with Python's score using this job's custom HR weights."
       />
       {!result ? (
         <p className="cp-muted">The candidate summary will be available after ATS screening completes.</p>
       ) : (
         <>
-          <p className="cp-fit-summary__intro">
-            {result.total_score == null
-              ? `An overall score is currently withheld because only ${result.coverage_weight_pct.toFixed(1)}% of the applicable criteria has verified evidence. Review the evidence notes before comparing this application with scored candidates.`
-              : `${candidate.full_name} has an ATS score of ${result.total_score.toFixed(1)} / 100 for ${activeApplication?.job_title || 'this role'}. This is a ${result.screening_status === 'STRONG_MATCH' ? 'strong ATS match' : result.screening_status === 'REVIEW_REQUIRED' ? 'candidate result that needs HR review' : result.screening_status === 'BELOW_THRESHOLD' ? 'below-threshold result' : 'provisional result requiring evidence review'} based on the HR-approved scoring weights and verified resume evidence.`}
-          </p>
+          <p className="cp-fit-summary__intro">{fitSummary}</p>
 
           {result.job_fit_assessment && (
             <div className="cp-gemini-assessments">
@@ -619,7 +651,7 @@ export default function CandidateDetail() {
                 <ul className="cp-fit-summary-list">
                   {fitStrengths.map(({ key, label, category }) => (
                     <li key={key}>
-                      <strong>{label} · {category?.score?.toFixed(1)}%</strong>
+                      <strong>{label} · {category?.score?.toFixed(1)}% score · {category?.weight}% weight · {category?.weighted_points?.toFixed(2)} points</strong>
                       <span>{category?.explanation}</span>
                     </li>
                   ))}
@@ -634,9 +666,15 @@ export default function CandidateDetail() {
                   {result.missing_skills?.length > 0 && (
                     <li><strong>Missing required skills</strong><span>{result.missing_skills.join(', ')}</span></li>
                   )}
+                  {missingProjectRequirements.length > 0 && (
+                    <li><strong>Missing project requirements</strong><span>{missingProjectRequirements.map((item) => item.requirement).join(', ')}</span></li>
+                  )}
+                  {incompleteRequirements.length > 0 && (
+                    <li><strong>Partial matches / evidence to verify</strong><span>{incompleteRequirements.map((item) => `${item.requirement} (${formatStatus(item.status)})`).join(', ')}</span></li>
+                  )}
                   {fitGaps.map(({ key, label, category }) => (
                     <li key={key}>
-                      <strong>{label} · {category?.score?.toFixed(1)}%</strong>
+                      <strong>{label} · {category?.score?.toFixed(1)}% score · {category?.weight}% weight · {category?.weighted_points?.toFixed(2)} points</strong>
                       <span>{category?.explanation}</span>
                     </li>
                   ))}
