@@ -694,7 +694,7 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
                 }],
                 "projects": [
-                    {"requirement": "Role relevance", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
+                    {"requirement": "Role relevance", "status": "MATCH", "rationale": "The test resume identifies this project as relevant.", "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}]},
                     {"requirement": "Individual contribution", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
                     {"requirement": "Technical depth", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
                     {"requirement": "Problem-solving", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
