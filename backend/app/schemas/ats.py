@@ -325,7 +325,7 @@ class ATSResultSyncRequest(StrictSchema):
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
-                "ATS scorer 2.7.0 results must include the full Gemini candidate profile and job-fit assessment."
+                "Scored ATS results must include the full Gemini candidate profile and job-fit assessment."
             )
         required = {"skills", "experience", "education", "projects", "certifications", "location"}
         if set(self.category_scores) != required:
