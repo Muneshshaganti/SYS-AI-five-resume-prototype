@@ -353,6 +353,9 @@ class TestLambdaHandler(unittest.TestCase):
             )
 
         self.assertEqual(output["overall_score"], 100.0)
+        self.assertNotIn("recommendation", output)
+        stored_output = json.loads(put_object.call_args.kwargs["Body"].decode("utf-8"))
+        self.assertNotIn("recommendation", stored_output)
         self.assertEqual(output["category_scores"]["skills"]["weighted_points"], 90.0)
         self.assertEqual(output["category_scores"]["location"]["weighted_points"], 10.0)
         for category in ("experience", "education", "projects", "certifications"):
@@ -380,6 +383,7 @@ class TestLambdaHandler(unittest.TestCase):
         sync_result.assert_called_once()
         self.assertEqual(sync_result.call_args.args[0]["candidate_evidence"], output["candidate_evidence"])
         self.assertEqual(sync_result.call_args.args[0]["job_fit_assessment"], output["job_fit_assessment"])
+        self.assertNotIn("recommendation", sync_result.call_args.args[0])
 
     def test_sync_output_to_api_includes_full_candidate_evidence(self):
         evidence = {
@@ -396,12 +400,12 @@ class TestLambdaHandler(unittest.TestCase):
             "matched_skills": [], "missing_skills": [], "candidate_evidence": evidence,
             "job_fit_assessment": {"skills": [], "projects": []},
             "explanation": "Evidence pending.", "evidence_based_reasoning": "Evidence pending.",
-            "recommendation": "Evidence pending; HR review required",
             "result_s3_key": "screening-results/test.json", "created_at": "2026-12-09T00:00:00+00:00",
         }
         with patch.object(lambda_function, "_signed_api_request", return_value={"status": "synchronized"}) as signed:
             response = lambda_function._sync_output_to_api(output)
         self.assertEqual(response["status"], "synchronized")
+        self.assertNotIn("recommendation", signed.call_args.args[2])
         self.assertEqual(signed.call_args.args[2]["candidate_evidence"], evidence)
         self.assertEqual(signed.call_args.args[2]["job_fit_assessment"], output["job_fit_assessment"])
 
