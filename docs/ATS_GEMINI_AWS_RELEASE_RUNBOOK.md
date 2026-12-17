@@ -4,6 +4,8 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
+HR may configure a different weight distribution for each job across the six supported ATS categories. A custom configuration must total 100%, and every category with a positive weight must have a job-specific requirement in the approved JD. The scoring service uses the approved configuration version and fingerprint for each candidate result; it does not substitute a built-in preset.
+
 The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.7.0`.
 
 - Gemini extracts the candidate profile and semantically assesses every configured skill and project requirement as MATCH, PARTIAL, NO_MATCH or INSUFFICIENT_EVIDENCE. It does not return numeric scores or hiring recommendations.
