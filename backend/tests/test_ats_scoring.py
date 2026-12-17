@@ -41,6 +41,31 @@ def quote(text):
     return EvidenceQuote(source="Resume", text=text)
 
 
+PROJECT_DIMENSIONS = (
+    "Role relevance",
+    "Individual contribution",
+    "Technical depth",
+    "Problem-solving",
+    "Outcomes",
+)
+
+
+def project_assessments(statuses=None, evidence_text=None):
+    """Create the canonical five-dimension project rubric fixture."""
+    statuses = statuses or {}
+    items = []
+    for dimension in PROJECT_DIMENSIONS:
+        status = statuses.get(dimension, "NO_MATCH")
+        evidence = [quote(evidence_text)] if status in {"MATCH", "PARTIAL"} and evidence_text else []
+        items.append(JobRequirementAssessment(
+            requirement=dimension,
+            status=status,
+            rationale=f"Test assessment for {dimension}: {status}.",
+            evidence=evidence,
+        ))
+    return items
+
+
 class DeterministicATSScoringTests(unittest.TestCase):
     def test_default_weights_total_one_hundred_and_invalid_weights_are_rejected(self):
         weights = ATSWeights()
@@ -165,12 +190,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume shows implementation of a Java REST API.",
                 evidence=[quote("Built a Java REST API")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="Java",
-                status="NO_MATCH",
-                rationale="No project evidence is being scored because project weight is zero.",
-                evidence=[],
-            )],
+            projects=project_assessments(),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -247,12 +267,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume describes Python data pipeline implementation.",
                 evidence=[quote("Implemented Python data pipelines")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="Recommendation engine",
-                status="MATCH",
-                rationale="The project uses user-item similarity to suggest books, which is semantically relevant to a recommendation engine.",
-                evidence=[quote("Built a book suggestion workflow using user-item similarity and Python embeddings")],
-            )],
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Built a book suggestion workflow using user-item similarity and Python embeddings",
+            ),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -261,7 +279,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
         self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
-        self.assertEqual(result["matched_project_requirements"], ["Recommendation engine"])
+        self.assertEqual(result["matched_project_requirements"], list(PROJECT_DIMENSIONS))
 
     def test_gemini_partial_skill_assessment_receives_half_credit(self):
         criteria = ATSJobCriteria(required_skills=[
@@ -319,11 +337,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 requirement="Python", status="MATCH", rationale="Explicit Python use.",
                 evidence=[quote("Used Python for data analysis")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="Cloud infrastructure automation", status="NO_MATCH",
-                rationale="The described portfolio project does not demonstrate cloud infrastructure automation.",
-                evidence=[],
-            )],
+            projects=project_assessments(),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -331,7 +345,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             job_fit_assessment=fit,
         )
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
-        self.assertEqual(result["missing_project_requirements"], ["Cloud infrastructure automation"])
+        self.assertEqual(result["missing_project_requirements"], list(PROJECT_DIMENSIONS))
 
     def test_incomplete_gemini_requirement_assessment_routes_to_manual_review(self):
         criteria = ATSJobCriteria(required_skills=[
@@ -427,11 +441,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The cited Python work supports the software-development role.",
                 evidence=[quote("Built Python APIs for the recruitment portal")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="role-relevant project work", status="MATCH",
-                rationale="The cited project demonstrates application development.",
-                evidence=[quote("Built a Java recruitment portal using Spring Boot")],
-            )],
+            projects=project_assessments(
+                {dimension: "MATCH" for dimension in PROJECT_DIMENSIONS},
+                "Built a Java recruitment portal using Spring Boot",
+            ),
             certifications=[JobRequirementAssessment(
                 requirement="role-relevant certifications", status="PARTIAL",
                 rationale="The earned cloud-development credential is adjacent to the software role.",
@@ -463,12 +476,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             summary="A generic portfolio page.",
             evidence=[quote("Created a personal portfolio page using HTML and CSS")],
         )])
-        fit = JobFitAssessment(projects=[JobRequirementAssessment(
-            requirement="role-relevant project work",
-            status="NO_MATCH",
-            rationale="The project evidence does not demonstrate work relevant to the approved Java developer role.",
-            evidence=[],
-        )])
+        fit = JobFitAssessment(projects=project_assessments())
         result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=fit)
         self.assertEqual(result["category_scores"]["projects"]["score"], 0.0)
         self.assertEqual(result["overall_score"], 0.0)
@@ -697,7 +705,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["weights_used"], weights.model_dump())
         self.assertEqual(result["category_scores"]["projects"]["score"], 100.0)
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
-        self.assertIn("required job skills", result["category_scores"]["projects"]["explanation"])
+        self.assertIn("five-dimension project rubric", result["category_scores"]["projects"]["explanation"])
         self.assertIsNone(result["category_scores"]["certifications"]["score"])
         self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
         self.assertEqual(result["applicable_weight_pct"], 100.0)
@@ -726,12 +734,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume demonstrates Python service development.",
                 evidence=[quote("Built Python services")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="RAG",
-                status="NO_MATCH",
-                rationale="The resume does not show a project demonstrating RAG.",
-                evidence=[],
-            )],
+            projects=project_assessments(),
         )
 
         skills_focused = calculate_ats_score(
@@ -1193,11 +1196,16 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 rationale="The resume explicitly describes Figma use.",
                 evidence=[quote("Designed prototypes in Figma")],
             )],
-            projects=[JobRequirementAssessment(
-                requirement="role-relevant project work", status="PARTIAL",
-                rationale="The project is role-relevant, but ownership, design rationale and validation outcomes are only briefly described.",
-                evidence=[quote("Created a responsive UI portfolio using Figma")],
-            )],
+            projects=project_assessments(
+                {
+                    "Role relevance": "PARTIAL",
+                    "Individual contribution": "PARTIAL",
+                    "Technical depth": "PARTIAL",
+                    "Problem-solving": "NO_MATCH",
+                    "Outcomes": "NO_MATCH",
+                },
+                "Created a responsive UI portfolio using Figma",
+            ),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
@@ -1205,8 +1213,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
             job_fit_assessment=fit,
         )
         self.assertEqual(result["category_scores"]["skills"]["score"], 100.0)
-        self.assertEqual(result["category_scores"]["projects"]["score"], 50.0)
-        self.assertEqual(result["category_scores"]["projects"]["weighted_points"], 25.0)
+        self.assertEqual(result["category_scores"]["projects"]["score"], 35.0)
+        self.assertEqual(result["category_scores"]["projects"]["weighted_points"], 17.5)
 
     def test_invalid_gemini_assessment_excerpt_is_removed_from_hr_result(self):
         resume = "Built a Python API for an internal reporting service."
