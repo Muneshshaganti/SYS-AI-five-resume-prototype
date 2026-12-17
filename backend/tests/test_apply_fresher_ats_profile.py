@@ -109,15 +109,30 @@ class FresherATSProfileRepairTests(unittest.TestCase):
                 approved_jd=wrong_jd,
             )
 
-    def test_repair_rejects_remote_job_for_location_weighted_preset(self):
-        with self.assertRaisesRegex(ValueError, "10% Location weight"):
-            build_fresher_payload(
-                job_title="Java developer",
-                employment_type="remote",
-                job_location="Hyderabad",
-                current_config=self.current_config,
-                approved_jd=self.approved_jd,
-            )
+    def test_repair_preserves_fresher_location_weight_for_remote_job(self):
+        remote_config = {
+            **self.current_config,
+            "criteria": {
+                **self.current_config["criteria"],
+                "remote_allowed": True,
+                "location": None,
+                "allowed_locations": [],
+            },
+        }
+        remote_jd = {
+            **self.approved_jd,
+            "content": self.approved_jd["content"] + " Remote work is available.",
+        }
+        payload = build_fresher_payload(
+            job_title="Java developer",
+            employment_type="remote",
+            job_location=None,
+            current_config=remote_config,
+            approved_jd=remote_jd,
+        )
+        self.assertTrue(payload["criteria"]["remote_allowed"])
+        self.assertEqual(payload["criteria"]["allowed_locations"], [])
+        self.assertEqual(payload["weights"]["location"], 10.0)
 
     def test_repair_rejects_missing_location(self):
         config = {
