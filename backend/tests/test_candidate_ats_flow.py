@@ -693,12 +693,13 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "rationale": "The resume directly demonstrates Python API work.",
                     "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
                 }],
-                "projects": [{
-                    "requirement": "RAG",
-                    "status": "MATCH",
-                    "rationale": "The project description identifies a retrieval-augmented recruitment portal.",
-                    "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}],
-                }],
+                "projects": [
+                    {"requirement": "Role relevance", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
+                    {"requirement": "Individual contribution", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
+                    {"requirement": "Technical depth", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
+                    {"requirement": "Problem-solving", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
+                    {"requirement": "Outcomes", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
+                ],
                 "certifications": [{
                     "requirement": "AWS Certified Developer",
                     "status": "MATCH",
@@ -729,7 +730,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.8.0")
+            self.assertEqual(saved.scoring_version, "2.9.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
