@@ -107,7 +107,6 @@ type ATSResult = {
   config_version: number;
   applicable_weight_pct?: number | null;
   human_review_required?: boolean;
-  recommendation?: string | null;
   created_at: string;
 };
 
@@ -431,7 +430,7 @@ export default function CandidateDetail() {
       <SectionHeading
         icon={<Activity size={17} />}
         title="ATS screening result"
-        description="Evidence-based screening calculated by deterministic Python scoring."
+        description="Gemini assesses the resume evidence. Python validates cited excerpts and calculates the weighted score. HR makes the final recruitment decision."
         action={result && <StatusPill value={result.screening_status} />}
       />
       {!result ? (
@@ -474,7 +473,7 @@ export default function CandidateDetail() {
             <div className="cp-score-facts">
               <div className="cp-score-facts__status">
                 <StatusPill value={result.screening_status} />
-                <span>{result.recommendation || 'Human review required'}</span>
+                <span>Decision support only · HR review required</span>
               </div>
               <div className="cp-metric-grid">
                 <Metric label="Evidence coverage" value={`${result.coverage_weight_pct.toFixed(1)}%`} />
@@ -484,7 +483,7 @@ export default function CandidateDetail() {
               </div>
             </div>
           </div>
-          <div className="cp-recommendation-note">
+          <div className="cp-human-review-note">
             <ShieldAlert size={17} />
             <p>{provisionalScore
               ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
