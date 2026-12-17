@@ -201,8 +201,6 @@ class ATSConfigUpdate(StrictSchema):
             raise ValueError("Select at least one experience type when practical-experience scoring is configured.")
         if criteria.experience_required and criteria.minimum_relevant_experience_months is None:
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
-        if criteria.remote_allowed and self.weights.location > 0:
-            raise ValueError("Remote roles must use 0% Location weight.")
         # A positive weight does not require a manually entered target for
         # every category. Categories without explicit criteria use a
         # source-verified profile assessment against the approved JD.
