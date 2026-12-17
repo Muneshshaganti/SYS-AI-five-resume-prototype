@@ -216,7 +216,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             config.get("weights"),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD or contain a positively weighted category without criteria.") from exc
+        raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD or supported role constraints.") from exc
 
     if payload.scoring_version == SCORING_VERSION:
         fit = payload.job_fit_assessment
