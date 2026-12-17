@@ -126,6 +126,26 @@ class CandidateEvidence(StrictSchema):
     location: LocationEvidence | None = None
 
 
+class JobRequirementAssessment(StrictSchema):
+    requirement: str = Field(min_length=1, max_length=160)
+    status: Literal["MATCH", "PARTIAL", "NO_MATCH", "INSUFFICIENT_EVIDENCE"]
+    rationale: str = Field(min_length=1, max_length=1000)
+    evidence: list[EvidenceQuote] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def positive_matches_need_source_evidence(self):
+        if self.status in {"MATCH", "PARTIAL"} and not self.evidence:
+            raise ValueError("MATCH and PARTIAL assessments require at least one resume excerpt.")
+        return self
+
+
+class JobFitAssessment(StrictSchema):
+    # These are semantic classifications, not numeric scores. Python applies
+    # HR-configured weights and keeps the final score deterministic.
+    skills: list[JobRequirementAssessment] = Field(default_factory=list)
+    projects: list[JobRequirementAssessment] = Field(default_factory=list)
+
+
 class ATSJobCriteria(StrictSchema):
     jd_role: Literal[
         "devops_engineer_intern",
@@ -192,20 +212,49 @@ class ATSConfigUpdate(StrictSchema):
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
 
         weighted_criteria = (
-            (bool(criteria.required_skills), self.weights.skills),
+            ("Technical skills", bool(criteria.required_skills), self.weights.skills, "at least one required skill"),
             (
+                "Experience",
                 criteria.minimum_experience_years is not None
                 or criteria.minimum_relevant_experience_months is not None,
                 self.weights.experience,
+                "a minimum professional-experience target in years or practical-experience target in months",
             ),
-            (bool(criteria.minimum_education_level or criteria.relevant_education_fields), self.weights.education),
-            (bool(criteria.project_keywords or criteria.required_skills), self.weights.projects),
-            (bool(criteria.required_certifications), self.weights.certifications),
-            (bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed, self.weights.location),
+            (
+                "Education",
+                bool(criteria.minimum_education_level or criteria.relevant_education_fields),
+                self.weights.education,
+                "a minimum qualification or relevant education field",
+            ),
+            (
+                "Projects",
+                bool(criteria.project_keywords or criteria.required_skills),
+                self.weights.projects,
+                "project requirements or required skills for project relevance",
+            ),
+            (
+                "Certifications",
+                bool(criteria.required_certifications),
+                self.weights.certifications,
+                "at least one required certification title",
+            ),
+            (
+                "Location",
+                bool(criteria.location or criteria.allowed_locations) and not criteria.remote_allowed,
+                self.weights.location,
+                "at least one allowed work location (remote roles should use 0% location weight)",
+            ),
         )
-        if not any(configured and weight > 0 for configured, weight in weighted_criteria):
+        missing_weighted_criteria = [
+            f"{label} has {weight:g}% weight but is missing {requirement}."
+            for label, configured, weight, requirement in weighted_criteria
+            if weight > 0 and not configured
+        ]
+        if missing_weighted_criteria:
             raise ValueError(
-                "Assign a positive scoring weight to at least one configured ATS criterion before approval."
+                "Every category with a positive ATS weight must have explicit HR assessment criteria. "
+                + " ".join(missing_weighted_criteria)
+                + " Add the criteria to the job before approval, or set that category's weight to 0."
             )
         return self
 
@@ -305,6 +354,7 @@ class ATSResultSyncRequest(StrictSchema):
     explanation: str = Field(min_length=1, max_length=4000)
     evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
     candidate_evidence: CandidateEvidence | None = None
+    job_fit_assessment: JobFitAssessment | None = None
     recommendation: Literal[
         "Strong match; HR review required",
         "Review required by HR",
@@ -318,6 +368,12 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
+        if self.scoring_version == "2.7.0" and (
+            self.candidate_evidence is None or self.job_fit_assessment is None
+        ):
+            raise ValueError(
+                "ATS scorer 2.7.0 results must include the full Gemini candidate profile and job-fit assessment."
+            )
         required = {"skills", "experience", "education", "projects", "certifications", "location"}
         if set(self.category_scores) != required:
             raise ValueError("Exactly six canonical ATS categories are required.")

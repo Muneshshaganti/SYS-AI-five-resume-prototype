@@ -51,6 +51,7 @@ from app.services.ats_scoring import (  # noqa: E402
     configuration_fingerprint,
     is_hr_approved_config,
     validate_criteria_against_jd,
+    validate_weighted_criteria_defined,
 )
 
 class ApplicationAlreadyProcessing(RuntimeError):
@@ -171,6 +172,7 @@ def process_application(application_id: int) -> int:
         criteria = ATSJobCriteria.model_validate(criteria_data)
         weights = ATSWeights.model_validate(config.get("weights") or {})
         thresholds = ATSThresholds.model_validate(config.get("thresholds") or {})
+        validate_weighted_criteria_defined(criteria, weights)
         criteria = validate_criteria_against_jd(criteria, jd_text, weights)
 
         result_identity = build_result_identity(
@@ -182,11 +184,6 @@ def process_application(application_id: int) -> int:
             scoring_version=SCORING_VERSION,
             config_version=int(config["version"]),
             config_fingerprint=config["fingerprint"],
-            candidate_work_preferences=application.work_preferences or {
-                "current_location": application.candidate.location if application.candidate else None,
-                "willing_to_relocate": None,
-                "preferred_locations": [],
-            },
         )
         existing = (
             db.query(ATSResult)
@@ -251,6 +248,8 @@ def process_application(application_id: int) -> int:
 
         stage = "VALIDATE_EVIDENCE_AND_SCORE"
         extracted = parse_response(response_text, resume_text, jd_text)
+        if extracted.get("job_fit_assessment") is None:
+            raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
         scored = calculate_ats_score(
             criteria,
             extracted["candidate_evidence"],
@@ -262,6 +261,7 @@ def process_application(application_id: int) -> int:
                 "willing_to_relocate": None,
                 "preferred_locations": [],
             },
+            job_fit_assessment=extracted.get("job_fit_assessment"),
         )
         created_at = datetime.now(timezone.utc)
         candidate_evidence = extracted["candidate_evidence"].model_dump()
@@ -273,6 +273,11 @@ def process_application(application_id: int) -> int:
             },
             "category_evaluations": category_scores,
             "candidate_evidence": candidate_evidence,
+            "job_fit_assessment": (
+                extracted["job_fit_assessment"].model_dump()
+                if extracted.get("job_fit_assessment") is not None
+                else None
+            ),
             "evidence_based_reasoning": scored["explanation"],
             "recommendation": RECOMMENDATIONS[scored["screening_status"]],
             "jd_role": jd_role,

@@ -15,6 +15,8 @@ from app.services.ats_scoring import (
     build_result_identity,
     is_hr_approved_config,
     validate_criteria_against_jd,
+    validate_weighted_criteria_defined,
+    normalize,
 )
 
 
@@ -63,6 +65,7 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail="The approved ATS configuration has no JD role.")
     jd = _approved_jd_for_config(config)
     try:
+        validate_weighted_criteria_defined(config["criteria"], config.get("weights"))
         criteria = validate_criteria_against_jd(
             config["criteria"],
             jd["content"],
@@ -179,10 +182,18 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             else "REVIEW_REQUIRED" if expected_score >= float(thresholds.get("minimum_score", 60))
             else "BELOW_THRESHOLD"
         )
-        # A provisional score can be returned when enough valid categories
-        # meet the evidence threshold, but any invalid category keeps the
-        # overall screening status at MANUAL_REVIEW.
-        expected_status = "MANUAL_REVIEW" if category_needs_review else threshold_status
+        pending_category = any(
+            item.weight > 0 and item.evidence_status == "PENDING_EVIDENCE"
+            for item in payload.category_scores.values()
+        )
+        # A provisional score may be returned once evidence coverage meets
+        # the configured threshold. Invalid evidence uses MANUAL_REVIEW;
+        # unresolved but otherwise valid evidence uses REVIEW_REQUIRED.
+        expected_status = (
+            "MANUAL_REVIEW" if category_needs_review
+            else "REVIEW_REQUIRED" if pending_category
+            else threshold_status
+        )
         if payload.screening_status != expected_status:
             raise HTTPException(status_code=409, detail="The screening status does not match the verified evidence and HR-approved thresholds.")
         if payload.coverage_weight_pct < float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80)):
@@ -195,13 +206,37 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
 
     jd = _approved_jd_for_config(config)
     try:
-        validate_criteria_against_jd(
+        criteria = validate_weighted_criteria_defined(
             config["criteria"],
+            config.get("weights"),
+        )
+        validate_criteria_against_jd(
+            criteria,
             jd["content"],
             config.get("weights"),
         )
     except ValueError as exc:
-        raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD.") from exc
+        raise HTTPException(status_code=409, detail="The saved ATS criteria no longer match the approved JD or contain a positively weighted category without criteria.") from exc
+
+    if payload.scoring_version == SCORING_VERSION:
+        fit = payload.job_fit_assessment
+        expected_skills = [item.name for item in criteria.required_skills]
+        expected_projects = (
+            criteria.project_keywords
+            if criteria.project_keywords
+            else [item.name for item in criteria.required_skills]
+        )
+        for label, expected, received in (
+            ("skills", expected_skills, [item.requirement for item in fit.skills] if fit else []),
+            ("projects", expected_projects, [item.requirement for item in fit.projects] if fit else []),
+        ):
+            expected_keys = [normalize(item) for item in expected]
+            received_keys = [normalize(item) for item in received]
+            if sorted(expected_keys) != sorted(received_keys) or len(received_keys) != len(set(received_keys)):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"The Gemini {label} assessments do not exactly cover the HR-approved requirements.",
+                )
     current_hash = jd.get("content_sha256")
     if payload.jd_version_number != int(jd["version_number"]) or payload.jd_content_sha256 != current_hash:
         raise HTTPException(status_code=409, detail="The result was produced with a stale approved JD version.")
@@ -237,6 +272,11 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         "candidate_evidence": (
             payload.candidate_evidence.model_dump()
             if payload.candidate_evidence is not None
+            else None
+        ),
+        "job_fit_assessment": (
+            payload.job_fit_assessment.model_dump()
+            if payload.job_fit_assessment is not None
             else None
         ),
     }

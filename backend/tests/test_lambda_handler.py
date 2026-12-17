@@ -57,7 +57,13 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("Python calculates duration", prompt)
         self.assertIn("Copy each qualification label exactly as written", prompt)
         self.assertIn("do not expand abbreviations", prompt)
+        self.assertIn("job_fit_assessment", prompt)
+        self.assertIn("MATCH", prompt)
+        self.assertIn("Python maps MATCH", prompt)
         schema = lambda_function._result_schema()
+        self.assertEqual(set(schema["properties"]), {"candidate_evidence", "job_fit_assessment"})
+        self.assertIn("skills", schema["properties"]["job_fit_assessment"]["properties"])
+        self.assertIn("projects", schema["properties"]["job_fit_assessment"]["properties"])
         position_schema = schema["properties"]["candidate_evidence"]["properties"]["experience"]["properties"]["positions"]["items"]
         experience_type = position_schema["properties"]["experience_type"]
         self.assertIn("internship", experience_type["enum"])
@@ -167,13 +173,13 @@ class TestLambdaHandler(unittest.TestCase):
     def test_model_score_fields_are_rejected(self):
         payload = self.evidence_payload()
         payload["score"] = 100
-        with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
+        with self.assertRaisesRegex(ValueError, "candidate_evidence and job_fit_assessment only"):
             lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
 
     def test_model_reasoning_fields_are_rejected(self):
         payload = self.evidence_payload()
         payload["evidence_based_reasoning"] = "The candidate is a strong match."
-        with self.assertRaisesRegex(ValueError, "candidate_evidence only"):
+        with self.assertRaisesRegex(ValueError, "candidate_evidence and job_fit_assessment only"):
             lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
 
     def test_active_processing_path_extracts_all_six_categories_and_scores_active_weights(self):
@@ -234,6 +240,26 @@ class TestLambdaHandler(unittest.TestCase):
             "approved_jd": jd,
         }
         extraction = {
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The resume shows Python API implementation.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs for the customer platform.",
+                        "page": None, "section": "Skills",
+                    }],
+                }],
+                "projects": [{
+                    "requirement": "RAG",
+                    "status": "MATCH",
+                    "rationale": "The project explicitly describes a RAG recruitment portal.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built a RAG Recruitment Portal.",
+                        "page": None, "section": "Projects",
+                    }],
+                }],
+            },
             "candidate_evidence": {
                 "skills": [{
                     "name": "Python",
@@ -343,7 +369,9 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("0 or because the HR criteria do not mention it", prompt)
         self.assertIn("certifications", prompt.lower())
         schema = captured["config"]["response_json_schema"]
-        self.assertEqual(set(schema["properties"]), {"candidate_evidence"})
+        self.assertEqual(set(schema["properties"]), {"candidate_evidence", "job_fit_assessment"})
+        self.assertIn("skills", schema["properties"]["job_fit_assessment"]["properties"])
+        self.assertIn("projects", schema["properties"]["job_fit_assessment"]["properties"])
         evidence_schema = schema["properties"]["candidate_evidence"]["properties"]
         self.assertIn("positions", evidence_schema["experience"]["properties"])
         self.assertIn("records", evidence_schema["education"]["properties"])
@@ -351,6 +379,7 @@ class TestLambdaHandler(unittest.TestCase):
         save_result.assert_called_once()
         sync_result.assert_called_once()
         self.assertEqual(sync_result.call_args.args[0]["candidate_evidence"], output["candidate_evidence"])
+        self.assertEqual(sync_result.call_args.args[0]["job_fit_assessment"], output["job_fit_assessment"])
 
     def test_sync_output_to_api_includes_full_candidate_evidence(self):
         evidence = {
@@ -365,6 +394,7 @@ class TestLambdaHandler(unittest.TestCase):
             "overall_score": None, "screening_status": "PENDING_EVIDENCE",
             "coverage_weight_pct": 0, "applicable_weight_pct": 90, "category_scores": {},
             "matched_skills": [], "missing_skills": [], "candidate_evidence": evidence,
+            "job_fit_assessment": {"skills": [], "projects": []},
             "explanation": "Evidence pending.", "evidence_based_reasoning": "Evidence pending.",
             "recommendation": "Evidence pending; HR review required",
             "result_s3_key": "screening-results/test.json", "created_at": "2026-12-09T00:00:00+00:00",
@@ -373,6 +403,7 @@ class TestLambdaHandler(unittest.TestCase):
             response = lambda_function._sync_output_to_api(output)
         self.assertEqual(response["status"], "synchronized")
         self.assertEqual(signed.call_args.args[2]["candidate_evidence"], evidence)
+        self.assertEqual(signed.call_args.args[2]["job_fit_assessment"], output["job_fit_assessment"])
 
 
     @patch.object(lambda_function, "screen_resume")
