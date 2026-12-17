@@ -210,11 +210,10 @@ def validate_criteria_against_jd(
         requirements.extend((item, "project requirement") for item in criteria.project_keywords)
     if active("certifications"):
         requirements.extend((item, "certification requirement") for item in criteria.required_certifications)
-    # Geographic constraints are checked only when explicitly configured.
-    # A positive location weight without a geographic target uses the
-    # candidate's explicitly supplied location as profile evidence, including
-    # for remote roles.
-    if active("location"):
+    # Check geographic restrictions against the JD only for non-remote
+    # roles. Remote roles keep a positive HR location weight, but use the
+    # candidate's explicitly supplied location as profile evidence instead.
+    if active("location") and not criteria.remote_allowed:
         requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
         if criteria.location:
             requirements.append((criteria.location, "location requirement"))
