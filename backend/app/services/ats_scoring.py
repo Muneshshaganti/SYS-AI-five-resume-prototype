@@ -1056,17 +1056,15 @@ def _score_projects(
         ]
         basis = "required job skills because no separate project keywords were configured"
     else:
+        if evidence.projects is None:
+            return _empty_category(weight, "PENDING_EVIDENCE", "Project extraction is unavailable."), [], []
         if not evidence.projects:
-            return _empty_category(
-                weight,
-                "PENDING_EVIDENCE" if evidence.projects is None else "SCORED",
-                "Project extraction is unavailable." if evidence.projects is None else "Profile-based project score: no project evidence was identified in the readable resume.",
-            ) if evidence.projects is None else ({
+            return {
                 "score": 0.0, "weight": weight, "weighted_points": None,
                 "evidence_status": "SCORED",
                 "explanation": "Profile-based project score: no source-backed project work was identified in the readable resume.",
                 "evidence": [],
-            }, [], [])
+            }, [], []
         return _empty_category(
             weight,
             "MANUAL_REVIEW",
