@@ -4,6 +4,9 @@ import toast from 'react-hot-toast';
 import { api } from '../../lib/api';
 
 type ATSCategory = {
+  score?: number | null;
+  weight?: number;
+  weighted_points?: number | null;
   evidence_status?: string;
   explanation?: string;
 };
@@ -39,14 +42,28 @@ const STATUS_OPTIONS = ['APPLIED', 'SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED'
 const SCREENING_OPTIONS = ['STRONG_MATCH', 'REVIEW_REQUIRED', 'BELOW_THRESHOLD', 'PENDING_EVIDENCE', 'MANUAL_REVIEW'];
 const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDENCE', 'MANUAL_REVIEW', 'FAILED'];
 
+function verifiedContribution(result: ATSResult | null | undefined) {
+  const categories = Object.values(result?.breakdown || {});
+  const scored = categories.filter((category) => category.weighted_points != null);
+  return scored.length
+    ? scored.reduce((total, category) => total + Number(category.weighted_points || 0), 0)
+    : null;
+}
+
 function scoreLabel(result: ATSResult | null | undefined) {
   if (result && result.total_score != null && Number.isFinite(Number(result.total_score))) {
     return Number(result.total_score).toFixed(1) + '/100';
   }
-  return '—';
+  const contribution = verifiedContribution(result);
+  return contribution == null ? '—' : contribution.toFixed(1) + '* /100';
 }
 
 function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
+  if (result?.total_score == null && verifiedContribution(result) != null) {
+    return 'Verified weighted contribution only · ' +
+      (result.coverage_weight_pct ?? 0).toFixed(1) +
+      '% evidence coverage · overall ATS score withheld pending HR verification';
+  }
   if (result?.total_score != null) {
     const coverage = (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
     if ((result.screening_status || '').toUpperCase() === 'MANUAL_REVIEW') {
