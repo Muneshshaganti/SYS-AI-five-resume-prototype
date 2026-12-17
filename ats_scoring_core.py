@@ -92,19 +92,35 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
             invalid_categories.append(category)
 
     if fit_assessment is not None:
+        certification_source_quotes = {
+            re.sub(r"\s+", " ", quote.text).strip().casefold()
+            for item in (evidence.certifications or [])
+            for quote in item.evidence
+        }
         for category, assessments in (
             ("skills", fit_assessment.skills),
             ("projects", fit_assessment.projects),
             ("certifications", fit_assessment.certifications),
         ):
             for assessment in assessments:
-                if assessment.status in {"MATCH", "PARTIAL"} and (
+                if assessment.status not in {"MATCH", "PARTIAL"}:
+                    continue
+                unsupported_resume_quote = (
                     not assessment.evidence
                     or any(
                         re.sub(r"\s+", " ", quote.text).strip().casefold() not in source
                         for quote in assessment.evidence
                     )
-                ):
+                )
+                unsupported_certification_quote = (
+                    category == "certifications"
+                    and any(
+                        re.sub(r"\s+", " ", quote.text).strip().casefold()
+                        not in certification_source_quotes
+                        for quote in assessment.evidence
+                    )
+                )
+                if unsupported_resume_quote or unsupported_certification_quote:
                     if category not in invalid_categories:
                         invalid_categories.append(category)
 
