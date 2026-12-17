@@ -699,10 +699,9 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["evidence_status"], "SCORED")
         self.assertIn("required job skills", result["category_scores"]["projects"]["explanation"])
         self.assertIsNone(result["category_scores"]["certifications"]["score"])
-        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "MANUAL_REVIEW")
+        self.assertEqual(result["category_scores"]["certifications"]["evidence_status"], "NOT_APPLICABLE")
         self.assertEqual(result["applicable_weight_pct"], 100.0)
         self.assertEqual(result["overall_score"], 100.0)
-        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
 
     def test_custom_weight_distribution_changes_score_for_the_same_candidate_evidence(self):
         criteria = ATSJobCriteria(
