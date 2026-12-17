@@ -11,6 +11,8 @@ The repository contains the React recruitment portal, FastAPI API, PostgreSQL mo
 5. The shared Python scoring service calculates all six category results, weighted contributions, applicable weight, evidence coverage, and overall score. Pending or ambiguous evidence produces no overall score. Every outcome requires HR review.
 6. Lambda stores the result JSON in private S3 and the existing role-specific DynamoDB results table, then synchronizes it to PostgreSQL over a timestamped HMAC-authenticated API call. Results are idempotent across retries and scoring/configuration/JD changes.
 
+The decision boundary is strict: Gemini understands and classifies candidate evidence; Python validates the cited resume excerpts and computes the weighted ATS score; HR alone makes the final recruitment decision. ATS processing never changes the application hiring status or issues a hiring recommendation. Only the HR decision endpoints can change that status.
+
 The scorer handles PDF and DOCX text. Scanned/image-only PDFs require a separately configured OCR workflow and currently fail without a score.
 
 Review [RELIABILITY_NOTES.md](RELIABILITY_NOTES.md) before packaging or deploying Lambda. This branch does not deploy or change AWS resources.
