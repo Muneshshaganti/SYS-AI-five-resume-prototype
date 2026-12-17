@@ -4,6 +4,8 @@ The repository contains the React recruitment portal, FastAPI API, PostgreSQL mo
 
 ## ATS screening flow
 
+HR controls the scoring mix per job. The six supported categories are technical skills, relevant experience, education, projects, certifications and location. HR can choose a preset or set a custom percentage distribution; the total must equal 100%, and every positively weighted category must have an explicit job requirement. Presets are starting points, not fixed scoring rules. The score is calculated from the exact HR-approved configuration saved for that job.
+
 1. A candidate applies to a public open job with an explicitly HR-approved ATS configuration. The API stores a private resume at `applications/{application_id}/resumes/…` and stores identity-reference photos under a separate prefix.
 2. S3 sends object-created events through SQS. Lambda processes only application resume keys; identity photos and unlinked legacy uploads are not screened.
 3. Lambda retrieves the application, saved ATS configuration, and the approved JD version pinned to that configuration through the signed FastAPI integration.
