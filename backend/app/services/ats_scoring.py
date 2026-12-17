@@ -396,10 +396,19 @@ def _score_skills(
             "the importance assigned to each required skill by HR",
         )
     if not requirements:
+        if evidence.skills is None:
+            return _empty_category(weight, "PENDING_EVIDENCE", "Skill extraction is unavailable.")
+        if not evidence.skills:
+            return {
+                "score": 0.0, "weight": weight, "weighted_points": None,
+                "evidence_status": "SCORED",
+                "explanation": "Profile-based technical-skills score: no source-backed technical skills were identified in the readable resume.",
+                "evidence": [],
+            }, [], []
         return _empty_category(
             weight,
             "MANUAL_REVIEW",
-            "The skills category has a positive weight, but no JD-fit assessment was supplied. HR must verify the extracted skill profile.",
+            "Verified skills were extracted, but no JD-fit assessment was supplied to distinguish role-relevant skills. HR must verify this category.",
         ), [], []
     if evidence.skills is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Skill extraction has not supplied evidence."), [], [x.name for x in requirements]
@@ -1047,11 +1056,21 @@ def _score_projects(
         ]
         basis = "required job skills because no separate project keywords were configured"
     else:
+        if not evidence.projects:
+            return _empty_category(
+                weight,
+                "PENDING_EVIDENCE" if evidence.projects is None else "SCORED",
+                "Project extraction is unavailable." if evidence.projects is None else "Profile-based project score: no project evidence was identified in the readable resume.",
+            ) if evidence.projects is None else ({
+                "score": 0.0, "weight": weight, "weighted_points": None,
+                "evidence_status": "SCORED",
+                "explanation": "Profile-based project score: no source-backed project work was identified in the readable resume.",
+                "evidence": [],
+            }, [], [])
         return _empty_category(
             weight,
             "MANUAL_REVIEW",
-            "Project scoring is enabled, but no project keywords or required skills are configured. "
-            "Project presence alone cannot earn points; HR must configure job-relevant project criteria.",
+            "Project evidence was extracted, but no JD-fit assessment was supplied. Project presence alone is not enough; HR must verify project relevance.",
         ), [], []
 
     usable = [project for project in evidence.projects if _has_evidence(project.evidence)]
@@ -1113,11 +1132,18 @@ def _score_certifications(
         ), [], list(requirements)
 
     if not requirements:
-        if job_fit_assessment is None:
+        if job_fit_assessment is None or not job_fit_assessment.certifications:
+            if not evidence.certifications:
+                return {
+                    "score": 0.0, "weight": weight, "weighted_points": None,
+                    "evidence_status": "SCORED",
+                    "explanation": "Profile-based certification score: no source-backed earned certifications were found in the readable resume.",
+                    "evidence": [],
+                }, [], []
             return _empty_category(
                 weight,
                 "MANUAL_REVIEW",
-                "No named certification requirements were configured and no semantic JD-fit assessment was supplied. HR must verify certification relevance.",
+                "Earned certifications were extracted, but no JD-relevance assessment was supplied. HR must verify whether these credentials support the role.",
             ), [], []
         return _score_semantic_requirements(
             [("role-relevant certifications", 1)],
