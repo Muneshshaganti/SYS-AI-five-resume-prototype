@@ -1766,6 +1766,74 @@ UI/UX Design | 2D & 3D Game Design"""
         self.assertEqual(result["category_scores"]["skills"]["evidence_status"], "INVALID_EVIDENCE")
         self.assertEqual(result["category_scores"]["skills"]["evidence"], [])
 
+    def test_invalid_semantic_citation_only_marks_that_requirement_unresolved(self):
+        resume_text = "Built Java API services and maintained production Java applications."
+        response = {
+            "candidate_evidence": {
+                "skills": [
+                    {"name": "Java", "evidence": [{"source": "Resume", "text": "Built Java API services"}]},
+                    {"name": "Spring Boot", "evidence": [{"source": "Resume", "text": "Invented Spring Boot deployment"}]},
+                ],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [
+                    {
+                        "requirement": "Java",
+                        "status": "MATCH",
+                        "rationale": "The resume demonstrates Java API work.",
+                        "evidence": [{"source": "Resume", "text": "Built Java API services"}],
+                    },
+                    {
+                        "requirement": "Spring Boot",
+                        "status": "MATCH",
+                        "rationale": "The resume allegedly demonstrates Spring Boot.",
+                        "evidence": [{"source": "Resume", "text": "Invented Spring Boot deployment"}],
+                    },
+                ],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        extracted = parse_evidence_response(json.dumps(response), resume_text)
+        self.assertEqual(extracted["invalid_categories"], [])
+        self.assertEqual(
+            [item.name for item in extracted["candidate_evidence"].skills],
+            ["Java"],
+        )
+        assessments = extracted["job_fit_assessment"].skills
+        self.assertEqual([item.status for item in assessments], ["MATCH", "INSUFFICIENT_EVIDENCE"])
+        self.assertEqual(assessments[1].evidence, [])
+        self.assertIn("could not be verified", assessments[1].rationale)
+
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Java", importance=4),
+            SkillRequirement(name="Spring Boot", importance=1),
+        ])
+        weights = ATSWeights(
+            skills=100, experience=0, education=0,
+            projects=0, certifications=0, location=0,
+        )
+        result = calculate_ats_score(
+            criteria,
+            extracted["candidate_evidence"],
+            weights,
+            invalid_categories=extracted["invalid_categories"],
+            job_fit_assessment=extracted["job_fit_assessment"],
+        )
+        category = result["category_scores"]["skills"]
+        self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
+        self.assertEqual(category["verified_weight_pct"], 80.0)
+        self.assertEqual(category["verified_weighted_points"], 80.0)
+        self.assertEqual(result["coverage_weight_pct"], 80.0)
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertEqual(result["overall_score"], 100.0)
+
     def test_numeric_model_scores_and_unexpected_fields_are_rejected(self):
         response = {
             "candidate_evidence": {"skills": [], "experience": None, "education": None, "projects": [], "certifications": [], "location": None},
