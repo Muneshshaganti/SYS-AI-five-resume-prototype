@@ -23,6 +23,16 @@ from app.services.ats_scoring import (
 router = APIRouter(prefix="/api/v1/internal/ats", tags=["Internal ATS Integration"])
 
 
+
+def _candidate_work_preferences(application: Application) -> dict:
+    """Return the exact candidate work-preference inputs used by Lambda scoring."""
+    return application.work_preferences or {
+        "current_location": application.candidate.location if application.candidate else None,
+        "willing_to_relocate": None,
+        "preferred_locations": [],
+    }
+
+
 def _approved_config(application: Application) -> dict:
     config = application.job.ats_config or {}
     if not is_hr_approved_config(config):
@@ -111,11 +121,7 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
         "job_id": application.job_id,
         "resume_s3_key": application.resume_s3_key,
         "resume_fingerprint": application.resume_sha256,
-        "candidate_work_preferences": application.work_preferences or {
-            "current_location": application.candidate.location if application.candidate else None,
-            "willing_to_relocate": None,
-            "preferred_locations": [],
-        },
+        "candidate_work_preferences": _candidate_work_preferences(application),
         "scoring_version": SCORING_VERSION,
         "ats_config": {
             "version": config["version"],
@@ -271,6 +277,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         scoring_version=payload.scoring_version,
         config_version=payload.config_version,
         config_fingerprint=payload.config_fingerprint,
+        candidate_work_preferences=_candidate_work_preferences(application),
     )
     if payload.result_identity != expected_identity:
         raise HTTPException(status_code=409, detail="The result identity does not match its processing inputs.")
