@@ -954,8 +954,6 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
         )
     if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Education extraction is unavailable; HR must verify this category.")
-    if item is None:
-        return _empty_category(weight, "PENDING_EVIDENCE", "Education evidence is not available.")
 
     # Education may be summarized at the top level or attached only to nested
     # records. Score from the union of source-validated excerpts.
