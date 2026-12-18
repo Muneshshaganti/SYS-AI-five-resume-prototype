@@ -87,6 +87,8 @@ type CategoryScore = {
   score: number | null;
   weight: number;
   weighted_points: number | null;
+  verified_weight_pct?: number;
+  verified_weighted_points?: number;
   evidence_status: string;
   explanation: string;
   evidence: EvidenceQuote[];
@@ -335,11 +337,11 @@ export default function CandidateDetail() {
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
     && (result.screening_status === 'MANUAL_REVIEW' || result.coverage_weight_pct < 99.99);
-  const fullyVerifiedCategories = Object.values(breakdown).filter(
-    (category) => category?.evidence_status === 'SCORED',
-  );
-  const verifiedWeightedContribution = fullyVerifiedCategories.reduce(
-    (total, category) => total + (category?.weighted_points ?? 0),
+  const verifiedWeightedContribution = Object.values(breakdown).reduce(
+    (total, category) => total + (
+      category?.verified_weighted_points
+      ?? (category?.evidence_status === 'SCORED' ? category?.weighted_points ?? 0 : 0)
+    ),
     0,
   );
   // Never turn a verified subtotal into a score-ring value. When coverage
@@ -601,6 +603,11 @@ export default function CandidateDetail() {
               </div>
               <div className="cp-metric-grid">
                 <Metric label="Evidence coverage" value={`${result.coverage_weight_pct.toFixed(1)}%`} />
+                <Metric
+                  label="Verified contribution (not ATS score)"
+                  value={`${verifiedWeightedContribution.toFixed(1)} pts`}
+                  hint="Subtotal from source-verified requirements only."
+                />
                 <Metric label="Applicable weight" value={`${(result.applicable_weight_pct ?? 0).toFixed(1)}%`} />
                 <Metric label="Scoring version" value={result.scoring_version} />
                 <Metric label="Configuration" value={`v${result.config_version}`} />
