@@ -31,6 +31,7 @@ from app.services.ats_scoring import (
     configuration_fingerprint,
     validate_criteria_against_jd,
     validate_weighted_criteria_defined,
+    experience_position_dates_are_evidence_backed,
 )
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -1742,7 +1743,7 @@ UI/UX Design | 2D & 3D Game Design"""
         self.assertEqual(result["coverage_weight_pct"], 80.0)
         self.assertIsNotNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
-        self.assertIn("not a rejection", result["explanation"].lower())
+        self.assertIn("not an automatic rejection", result["explanation"].lower())
 
     def test_invalid_resume_quote_triggers_manual_review_without_publishing_evidence_or_score(self):
         response = {
