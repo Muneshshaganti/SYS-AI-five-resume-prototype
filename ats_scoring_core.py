@@ -24,6 +24,11 @@ from app.schemas.ats import (  # noqa: E402
     ATSWeights,
     CandidateEvidence,
     CandidateWorkPreferences,
+    EducationEvidence,
+    EducationRecord,
+    EvidenceQuote,
+    ExperienceEvidence,
+    ExperienceRecord,
     JobFitAssessment,
     _normalize_source,
     _source_contains_excerpt,
@@ -37,6 +42,8 @@ from app.services.ats_scoring import (  # noqa: E402
     validate_criteria_against_jd,
     validate_weighted_criteria_defined,
     experience_position_dates_are_evidence_backed,
+    EDUCATION_EVIDENCE_PATTERNS,
+    _rank_from_education_text,
 )
 
 
@@ -70,6 +77,261 @@ def _quote_is_source_valid(source: str, quote: Any, resume_pages: list[str] | No
     if quote.page < 1 or quote.page > len(resume_pages):
         return False
     return _source_contains_excerpt(_normalize_source(resume_pages[quote.page - 1]), quote.text)
+
+
+MONTH_NAME_PATTERN = (
+    r"January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+)
+EXPERIENCE_DATE_RANGE = re.compile(
+    rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s*[-–—]|"
+    rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s+to\\s+"
+    rf"({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _resume_lines_by_page(resume_text: str, resume_pages: list[str] | None) -> list[tuple[str, int | None]]:
+    """Return non-empty source lines with stable 1-based PDF page numbers."""
+    if resume_pages:
+        values: list[tuple[str, int | None]] = []
+        for page_number, page_text in enumerate(resume_pages, start=1):
+            values.extend((line.strip(), page_number) for line in page_text.splitlines() if line.strip())
+        return values
+    return [(line.strip(), None) for line in resume_text.splitlines() if line.strip()]
+
+
+def _is_section_heading(line: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", " ", line.casefold()).strip()
+    return normalized in {
+        "education", "academic background", "academic qualifications",
+        "experience", "work experience", "professional experience",
+        "certifications", "certifications awards", "awards and certifications",
+        "skills tools", "skills", "projects", "case studies", "additional works",
+    }
+
+
+def _section_slice(lines: list[tuple[str, int | None]], heading: str) -> list[tuple[str, int | None]]:
+    normalized_heading = re.sub(r"[^a-z0-9]+", " ", heading.casefold()).strip()
+    start = None
+    for index, (line, _page) in enumerate(lines):
+        normalized = re.sub(r"[^a-z0-9]+", " ", line.casefold()).strip()
+        if normalized == normalized_heading:
+            start = index + 1
+            break
+    if start is None:
+        return []
+    end = len(lines)
+    for index in range(start, len(lines)):
+        if _is_section_heading(lines[index][0]):
+            end = index
+            break
+    return lines[start:end]
+
+
+def _source_quote(
+    line: str,
+    page_number: int | None,
+    section: str,
+    resume_text: str,
+    resume_pages: list[str] | None,
+) -> EvidenceQuote | None:
+    """Create an exact source quote only when it can be located in the source."""
+    excerpt = line.strip()
+    if not excerpt or not _source_contains_excerpt(_normalize_source(resume_text), excerpt):
+        return None
+    if resume_pages and page_number is not None:
+        if page_number < 1 or page_number > len(resume_pages):
+            return None
+        if not _source_contains_excerpt(_normalize_source(resume_pages[page_number - 1]), excerpt):
+            return None
+    return EvidenceQuote(source="Resume", text=excerpt, page=page_number, section=section)
+
+
+def _recover_education(
+    resume_text: str,
+    resume_pages: list[str] | None,
+    lines: list[tuple[str, int | None]],
+) -> EducationEvidence | None:
+    """Recover clearly stated degree lines when the model omits structured education."""
+    section = _section_slice(lines, "education")
+    if not section:
+        section = _section_slice(lines, "academic background")
+    if not section:
+        return None
+
+    records: list[EducationRecord] = []
+    all_quotes: list[EvidenceQuote] = []
+    ranked: list[tuple[int, str]] = []
+    for index, (line, page_number) in enumerate(section):
+        if re.search(r"\\b(?:currently pursuing|pursuing|in progress|expected to graduate|expected graduation)\\b", line, re.I):
+            continue
+        matches: list[tuple[int, str]] = []
+        for rank, _label, pattern in EDUCATION_EVIDENCE_PATTERNS:
+            match = re.search(pattern, line, re.IGNORECASE)
+            if match:
+                matches.append((rank, match.group(0).strip()))
+        if not matches:
+            continue
+        rank, qualification = max(matches, key=lambda item: item[0])
+        degree_quote = _source_quote(line, page_number, "Education", resume_text, resume_pages)
+        if degree_quote is None:
+            continue
+        record_quotes = [degree_quote]
+        institution = None
+        graduation_year = None
+        # Resume education layouts commonly put institution and completion
+        # dates on the following line. Preserve it as evidence, not as a guess.
+        if index + 1 < len(section):
+            next_line, next_page = section[index + 1]
+            if not _is_section_heading(next_line):
+                institution_match = re.search(
+                    r"\\b(?:university|college|institute|school)\\b",
+                    next_line,
+                    re.IGNORECASE,
+                )
+                if institution_match:
+                    institution = next_line.split("•")[0].strip()
+                    year_match = re.search(r"\\b(?:19|20)\\d{2}\\b", next_line)
+                    graduation_year = int(year_match.group(0)) if year_match else None
+                    institution_quote = _source_quote(
+                        next_line, next_page, "Education", resume_text, resume_pages
+                    )
+                    if institution_quote is not None:
+                        record_quotes.append(institution_quote)
+        records.append(EducationRecord(
+            qualification=qualification,
+            institution=institution,
+            graduation_year=graduation_year,
+            evidence=record_quotes,
+        ))
+        ranked.append((rank, qualification))
+        all_quotes.extend(record_quotes)
+
+    if not records:
+        return None
+    highest = max(ranked, key=lambda item: item[0])[1]
+    return EducationEvidence(
+        qualification=highest,
+        evidence=all_quotes,
+        records=records,
+    )
+
+
+def _recover_experience(
+    resume_text: str,
+    resume_pages: list[str] | None,
+    lines: list[tuple[str, int | None]],
+) -> ExperienceEvidence | None:
+    """Recover dated internship/employment entries from explicit resume lines."""
+    section = _section_slice(lines, "experience")
+    if not section:
+        section = _section_slice(lines, "work experience")
+    if not section:
+        section = _section_slice(lines, "professional experience")
+    if not section:
+        return None
+
+    records: list[ExperienceRecord] = []
+    all_quotes: list[EvidenceQuote] = []
+    for index, (line, page_number) in enumerate(section):
+        date_match = re.search(
+            rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s*[-–—]\\s*"
+            rf"({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\b",
+            line,
+            re.IGNORECASE,
+        )
+        if not date_match:
+            continue
+        title = line.split("•", 1)[0].split("·", 1)[0].strip()
+        if not title:
+            continue
+
+        role_quote = _source_quote(line, page_number, "Experience", resume_text, resume_pages)
+        if role_quote is None:
+            continue
+        evidence_quotes = [role_quote]
+
+        company = None
+        if index > 0:
+            previous_line, previous_page = section[index - 1]
+            if previous_line.isupper() and len(previous_line) <= 160:
+                company = previous_line
+                company_quote = _source_quote(
+                    previous_line, previous_page, "Experience", resume_text, resume_pages
+                )
+                if company_quote is not None:
+                    evidence_quotes.append(company_quote)
+
+        summary_lines: list[str] = []
+        for next_index in range(index + 1, min(index + 5, len(section))):
+            candidate_line, candidate_page = section[next_index]
+            if re.search(
+                rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s*[-–—]\\s*"
+                rf"({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\b",
+                candidate_line,
+                re.IGNORECASE,
+            ):
+                break
+            if _is_section_heading(candidate_line):
+                break
+            quote = _source_quote(
+                candidate_line, candidate_page, "Experience", resume_text, resume_pages
+            )
+            if quote is None:
+                continue
+            evidence_quotes.append(quote)
+            summary_lines.append(candidate_line.lstrip("•▪*- ").strip())
+
+        lower_title = title.casefold()
+        if re.search(r"\\bintern(?:ship)?\\b", lower_title):
+            experience_type = "internship"
+        elif re.search(r"\\bapprentice(?:ship)?\\b", lower_title):
+            experience_type = "apprenticeship"
+        elif re.search(r"\\btrainee\\b", lower_title):
+            experience_type = "trainee"
+        else:
+            experience_type = "unknown"
+
+        records.append(ExperienceRecord(
+            role_title=title[:160],
+            experience_type=experience_type,
+            company=company,
+            start_date=f"{date_match.group(1)} {date_match.group(2)}",
+            end_date=f"{date_match.group(3)} {date_match.group(4)}",
+            summary=" ".join(summary_lines)[:1500],
+            evidence=evidence_quotes,
+        ))
+        all_quotes.extend(evidence_quotes)
+
+    if not records:
+        return None
+    return ExperienceEvidence(evidence=all_quotes, positions=records)
+
+
+def _recover_missing_resume_sections(
+    evidence: CandidateEvidence,
+    invalid_categories: list[str],
+    resume_text: str,
+    resume_pages: list[str] | None,
+) -> tuple[CandidateEvidence, list[str]]:
+    """Recover only explicit degree and dated-role lines; never infer missing facts."""
+    lines = _resume_lines_by_page(resume_text, resume_pages)
+    invalid = set(invalid_categories)
+
+    if evidence.education is None or "education" in invalid or not evidence.education.records:
+        recovered_education = _recover_education(resume_text, resume_pages, lines)
+        if recovered_education is not None:
+            evidence.education = recovered_education
+            invalid.discard("education")
+
+    if evidence.experience is None or "experience" in invalid or not evidence.experience.positions:
+        recovered_experience = _recover_experience(resume_text, resume_pages, lines)
+        if recovered_experience is not None:
+            evidence.experience = recovered_experience
+            invalid.discard("experience")
+
+    return evidence, [name for name in invalid_categories if name in invalid]
 
 
 def parse_evidence_response(
@@ -189,6 +451,16 @@ def parse_evidence_response(
                 if category in {"skills", "projects", "certifications"}:
                     fit_data[category] = []
             fit_assessment = JobFitAssessment.model_validate(fit_data)
+    # Deterministic source-text recovery is limited to clear education and
+    # month-dated experience lines. It cannot invent skills, certifications,
+    # projects, role fit, or numeric scores.
+    evidence, invalid_categories = _recover_missing_resume_sections(
+        evidence,
+        invalid_categories,
+        resume_text,
+        resume_pages,
+    )
+
     return {
         "candidate_evidence": evidence,
         "job_fit_assessment": fit_assessment,
