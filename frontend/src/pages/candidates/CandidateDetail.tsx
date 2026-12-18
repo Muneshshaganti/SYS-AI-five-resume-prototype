@@ -436,6 +436,8 @@ export default function CandidateDetail() {
     .filter((item) => Boolean(item.name?.trim()) && item.evidence?.some((quote) => Boolean(quote.text?.trim())))
     .map((item) => item.name);
   const skillCategoryStatus = breakdown.skills?.evidence_status;
+  const skillAssessmentAvailable = skillCategoryStatus === 'SCORED'
+    || (skillCategoryStatus === 'MANUAL_REVIEW' && breakdown.skills?.score != null);
   const skillAssessmentIsComplete = skillFitAssessments.length > 0
     && skillFitAssessments.every((item) => ['MATCH', 'PARTIAL', 'NO_MATCH'].includes(item.status));
   const potentialRoleMismatch = Boolean(
@@ -746,12 +748,25 @@ export default function CandidateDetail() {
                     <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>
                   ))}
                 </div>
-              ) : evidence?.skills == null
-                ? <p className="cp-muted cp-small">Technical skills could not be verified from the extracted resume. Check processing history and the original file.</p>
-                : <p className="cp-muted cp-small">No technical skills were stated in the readable resume text.</p>}
-              <p className="cp-fit-summary__hint">
-                {result.matched_skills?.length || 0} configured job skills matched · {result.missing_skills?.length || 0} missing.
-              </p>
+              ) : skillCategoryStatus === 'INVALID_EVIDENCE'
+                ? <p className="cp-muted cp-small">Gemini returned skill evidence, but one or more citations failed source verification. No extracted skill is counted as verified; inspect the original resume.</p>
+                : evidence?.skills == null
+                  ? <p className="cp-muted cp-small">Technical skills could not be verified from the extracted resume. Check processing history and the original file.</p>
+                  : <p className="cp-muted cp-small">No technical skills were stated in the readable resume text.</p>}
+              {skillAssessmentAvailable ? (
+                <p className="cp-fit-summary__hint">
+                  {result.matched_skills?.length || 0} assessed match(es) · {result.missing_skills?.length || 0} assessed no-match(es).
+                  {skillCategoryStatus === 'MANUAL_REVIEW' ? ' Some requirements remain unverified.' : ''}
+                </p>
+              ) : (
+                <p className="cp-fit-summary__hint">
+                  {skillCategoryStatus === 'INVALID_EVIDENCE'
+                    ? 'Cannot assess skill matches: resume citation verification failed.'
+                    : skillCategoryStatus === 'PENDING_EVIDENCE'
+                      ? 'Cannot assess skill matches: resume evidence is not available yet.'
+                      : 'No completed technical-skill assessment is available.'}
+                </p>
+              )}
             </div>
 
             <div className="cp-fit-summary-panel">
@@ -881,20 +896,35 @@ export default function CandidateDetail() {
     <section className="cp-card">
       <SectionHeading icon={<Sparkles size={17} />} title="Skill match summary" description="Matched and missing skills from the approved screening criteria." />
       {result ? (
-        <div className="cp-skill-groups">
-          <div>
-            <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Matched skills <b>{result.matched_skills?.length || 0}</b></div>
-            <div className="cp-chip-list">
-              {result.matched_skills?.length ? result.matched_skills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No matched skills recorded.</span>}
+        {skillAssessmentAvailable ? (
+          <div className="cp-skill-groups">
+            <div>
+              <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Matched skills <b>{result.matched_skills?.length || 0}</b></div>
+              <div className="cp-chip-list">
+                {result.matched_skills?.length ? result.matched_skills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No verified matches.</span>}
+              </div>
+            </div>
+            <div>
+              <div className="cp-skill-group-heading cp-skill-group-heading--danger"><XCircle size={16} /> Missing skills <b>{result.missing_skills?.length || 0}</b></div>
+              <div className="cp-chip-list">
+                {result.missing_skills?.length ? result.missing_skills.map((skill) => <span className="cp-chip cp-chip--danger" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No verified no-matches.</span>}
+              </div>
             </div>
           </div>
-          <div>
-            <div className="cp-skill-group-heading cp-skill-group-heading--danger"><XCircle size={16} /> Missing skills <b>{result.missing_skills?.length || 0}</b></div>
-            <div className="cp-chip-list">
-              {result.missing_skills?.length ? result.missing_skills.map((skill) => <span className="cp-chip cp-chip--danger" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No missing skills recorded.</span>}
-            </div>
+        ) : (
+          <div className="cp-role-fit-callout cp-role-fit-callout--review">
+            <strong>
+              {skillCategoryStatus === 'INVALID_EVIDENCE'
+                ? 'Cannot assess — citation verification failed'
+                : skillCategoryStatus === 'PENDING_EVIDENCE'
+                  ? 'Cannot assess — resume evidence is pending'
+                  : 'Technical-skill assessment is unavailable'}
+            </strong>
+            <p>
+              No matched/missing counts have been produced. HR should verify the original resume and processing history before treating any skill as present or absent.
+            </p>
           </div>
-        </div>
+        )}
       ) : <p className="cp-muted">Skill comparison will appear after ATS screening.</p>}
     </section>
   );
@@ -912,7 +942,11 @@ export default function CandidateDetail() {
         ) : (
           <div className="cp-evidence-grid">
             <EvidenceCategory title="Technical skills" count={evidence.skills?.length ?? 0}>
-              {evidence.skills === null ? <p className="cp-muted cp-small">Skills could not be extracted from this resume.</p> : evidence.skills?.length ? (
+              {evidence.skills === null && breakdown.skills?.evidence_status === 'INVALID_EVIDENCE'
+                ? <p className="cp-muted cp-small">Skill evidence was returned, but its citations failed verification against the original resume. No skill claims are treated as verified.</p>
+                : evidence.skills === null
+                  ? <p className="cp-muted cp-small">Skill extraction is unavailable. Review the processing history and original document.</p>
+                  : evidence.skills?.length ? (
                 <div className="cp-evidence-items">
                   {evidence.skills.map((item, index) => (
                     <details className="cp-evidence-item" key={`${item.name}-${index}`}>
@@ -925,7 +959,11 @@ export default function CandidateDetail() {
             </EvidenceCategory>
 
             <EvidenceCategory title="Relevant experience" count={evidence.experience?.positions?.length ?? 0}>
-              {!evidence.experience ? <p className="cp-muted cp-small">Experience details could not be extracted.</p> : (
+              {!evidence.experience && breakdown.experience?.evidence_status === 'INVALID_EVIDENCE'
+                ? <p className="cp-muted cp-small">Experience details were returned, but one or more role citations failed verification. No experience facts are treated as verified.</p>
+                : !evidence.experience
+                  ? <p className="cp-muted cp-small">Experience extraction is unavailable. Review the processing history and original document.</p>
+                  : (
                 <>
                   <div className="cp-inline-fact"><span>Total experience explicitly stated</span><strong>{evidence.experience.years == null ? 'Not stated' : `${evidence.experience.years} years`}</strong></div>
                   <EvidenceQuotes quotes={evidence.experience.evidence} />
@@ -942,7 +980,11 @@ export default function CandidateDetail() {
             </EvidenceCategory>
 
             <EvidenceCategory title="Education" count={evidence.education?.records?.length ?? 0}>
-              {!evidence.education ? <p className="cp-muted cp-small">Education details could not be extracted.</p> : (
+              {!evidence.education && breakdown.education?.evidence_status === 'INVALID_EVIDENCE'
+                ? <p className="cp-muted cp-small">Education details were returned, but their citations failed verification. No qualification is treated as verified.</p>
+                : !evidence.education
+                  ? <p className="cp-muted cp-small">Education extraction is unavailable. Review the processing history and original document.</p>
+                  : (
                 <>
                   <strong>{evidence.education.qualification}{evidence.education.field_of_study ? ` · ${evidence.education.field_of_study}` : ''}</strong>
                   <EvidenceQuotes quotes={evidence.education.evidence} />
@@ -958,7 +1000,11 @@ export default function CandidateDetail() {
             </EvidenceCategory>
 
             <EvidenceCategory title="Projects" count={evidence.projects?.length ?? 0}>
-              {evidence.projects === null ? <p className="cp-muted cp-small">Project details could not be extracted.</p> : evidence.projects?.length ? evidence.projects.map((project, index) => (
+              {evidence.projects === null && breakdown.projects?.evidence_status === 'INVALID_EVIDENCE'
+                ? <p className="cp-muted cp-small">Project details were returned, but citations failed verification against the project records. No project claims are treated as verified.</p>
+                : evidence.projects === null
+                  ? <p className="cp-muted cp-small">Project extraction is unavailable. Review the processing history and original document.</p>
+                  : evidence.projects?.length ? evidence.projects.map((project, index) => (
                 <div className="cp-resume-record" key={`${project.title}-${index}`}>
                   <strong>{project.title}</strong>
                   {project.summary && <p>{project.summary}</p>}
@@ -968,7 +1014,11 @@ export default function CandidateDetail() {
             </EvidenceCategory>
 
             <EvidenceCategory title="Certifications" count={evidence.certifications?.length ?? 0}>
-              {evidence.certifications === null ? <p className="cp-muted cp-small">Certification details could not be extracted.</p> : evidence.certifications?.length ? evidence.certifications.map((item, index) => (
+              {evidence.certifications === null && breakdown.certifications?.evidence_status === 'INVALID_EVIDENCE'
+                ? <p className="cp-muted cp-small">Certification entries were returned, but their citations failed verification. No credentials are treated as verified.</p>
+                : evidence.certifications === null
+                  ? <p className="cp-muted cp-small">Certification extraction is unavailable. Review the processing history and original document.</p>
+                  : evidence.certifications?.length ? evidence.certifications.map((item, index) => (
                 <div className="cp-resume-record" key={`${item.name}-${index}`}>
                   <strong>{item.name}</strong>
                   <EvidenceQuotes quotes={item.evidence} />
@@ -977,7 +1027,10 @@ export default function CandidateDetail() {
             </EvidenceCategory>
 
             <EvidenceCategory title="Location" count={evidence.location ? 1 : 0}>
-              {evidence.location ? <><strong>{evidence.location.location}</strong><EvidenceQuotes quotes={evidence.location.evidence} /></> : <p className="cp-muted cp-small">No explicit candidate location was extracted.</p>}
+              {evidence.location ? <><strong>{evidence.location.location}</strong><EvidenceQuotes quotes={evidence.location.evidence} /></>
+                : breakdown.location?.evidence_status === 'INVALID_EVIDENCE'
+                  ? <p className="cp-muted cp-small">A location was returned, but its citation failed verification. No resume location is treated as verified.</p>
+                  : <p className="cp-muted cp-small">Location extraction is unavailable or no explicit location was stated; check the category status for the distinction.</p>}
             </EvidenceCategory>
           </div>
         )}
