@@ -910,7 +910,8 @@ def lambda_handler(event, context):
 
 def screen_resume(bucket, key, event_time=None, etag=None):
     if bucket != BUCKET:
-        raise ValueError(f"Unexpected source bucket: {bucket}")
+        LOGGER.error("Ignoring resume event from unexpected bucket.")
+        return
     match = re.fullmatch(r"applications/([1-9][0-9]*)/resumes/[^/]+", key)
     if not match:
         # Older unlinked uploads and identity-photo events are not candidate resume records.
@@ -918,80 +919,146 @@ def screen_resume(bucket, key, event_time=None, etag=None):
     application_id = int(match.group(1))
     try:
         context_data = get_application_screening_context(application_id)
-    except Exception:
-        try:
-            _record_processing_failure(application_id, failure_stage="CONTEXT", failure_code="CONTEXT_UNAVAILABLE")
-        except Exception:
-            pass
-        raise
+    except Exception as error:
+        retryable = (
+            error.retryable if isinstance(error, InternalAPIError)
+            else _is_transient_aws_error(error)
+        )
+        # If failure reporting is unavailable, let SQS retry rather than losing the event.
+        _record_processing_failure(
+            application_id,
+            failure_stage="CONTEXT",
+            failure_code="CONTEXT_UNAVAILABLE",
+            retryable=retryable,
+        )
+        if retryable:
+            raise
+        LOGGER.error(
+            "Resume screening stopped at context validation (retryable=false, error_type=%s).",
+            type(error).__name__,
+        )
+        return
+
     if context_data.get("resume_s3_key") != key:
         # A delayed event for a superseded upload must not screen a different current resume.
         return
-    config = context_data["ats_config"]
-    jd = context_data["approved_jd"]
-    identity = build_result_identity(
-        application_id=application_id,
-        resume_fingerprint=context_data["resume_fingerprint"],
-        jd_role=jd["role"],
-        jd_version_number=int(jd["version_number"]),
-        jd_content_sha256=jd["content_sha256"],
-        scoring_version=context_data["scoring_version"],
-        config_version=int(config["version"]),
-        config_fingerprint=config["fingerprint"],
-        candidate_work_preferences=context_data.get("candidate_work_preferences"),
-    )
+
+    try:
+        config = context_data["ats_config"]
+        jd = context_data["approved_jd"]
+        identity = build_result_identity(
+            application_id=application_id,
+            resume_fingerprint=context_data["resume_fingerprint"],
+            jd_role=jd["role"],
+            jd_version_number=int(jd["version_number"]),
+            jd_content_sha256=jd["content_sha256"],
+            scoring_version=context_data["scoring_version"],
+            config_version=int(config["version"]),
+            config_fingerprint=config["fingerprint"],
+            candidate_work_preferences=context_data.get("candidate_work_preferences"),
+        )
+    except Exception as error:
+        _record_processing_failure(
+            application_id,
+            resume_fingerprint=context_data.get("resume_fingerprint"),
+            failure_stage="CONFIGURATION",
+            failure_code="INVALID_CONFIGURATION",
+            retryable=False,
+        )
+        LOGGER.error(
+            "Resume screening stopped because the approved processing identity is invalid (retryable=false, error_type=%s).",
+            type(error).__name__,
+        )
+        return
+
     result_key = f"{RESULT_PREFIX.rstrip('/')}/{identity}.json"
     owner = _claim(identity)
     if owner is False:
         cached = _load_result_from_s3(result_key)
         if _cached_result_is_current(cached, identity, context_data):
-            save_screening_result(identity, result_key, cached)
-            _sync_output_to_api(cached)
+            try:
+                save_screening_result(identity, result_key, cached)
+                _sync_output_to_api(cached)
+            except Exception as error:
+                stage, code, retryable = _failure_details(error)
+                # The cached result is already durable in S3; a sync failure is
+                # recorded so operators can distinguish it from extraction.
+                _record_processing_failure(
+                    application_id,
+                    resume_fingerprint=context_data["resume_fingerprint"],
+                    failure_stage=stage,
+                    failure_code=code,
+                    retryable=retryable,
+                )
+                if retryable:
+                    raise
+                LOGGER.error(
+                    "Cached ATS result could not be synchronized; automatic retry stopped (stage=%s, code=%s).",
+                    stage,
+                    code,
+                )
             return
         owner = _reclaim_missing_completed_result(identity)
+
     try:
         cached = _load_result_from_s3(result_key)
         if _cached_result_is_current(cached, identity, context_data):
             try:
                 save_screening_result(identity, result_key, cached)
                 _sync_output_to_api(cached)
-            except Exception:
-                try:
-                    _record_processing_failure(
-                        application_id,
-                        resume_fingerprint=context_data["resume_fingerprint"],
-                        failure_stage="SYNCHRONIZATION",
-                        failure_code="RESULT_SYNC_FAILED",
+            except Exception as error:
+                if isinstance(error, InternalAPIError):
+                    error = ResultSynchronizationError(
+                        "Cached ATS result synchronization failed.",
+                        retryable=error.retryable,
                     )
-                except Exception:
-                    pass
-                raise
+                elif not isinstance(error, ResultSynchronizationError) and not isinstance(error, ClientError):
+                    error = ProcessingStageError(
+                        "SYNCHRONIZATION", "RESULT_SYNC_FAILED",
+                        "Cached ATS result synchronization failed.",
+                        retryable=False,
+                    )
+                stage, code, retryable = _failure_details(error)
+                _record_processing_failure(
+                    application_id,
+                    resume_fingerprint=context_data["resume_fingerprint"],
+                    failure_stage=stage,
+                    failure_code=code,
+                    retryable=retryable,
+                )
+                if retryable:
+                    raise error
+                _release_claim(identity, owner)
+                LOGGER.error(
+                    "Cached ATS result could not be synchronized; automatic retry stopped (stage=%s, code=%s).",
+                    stage,
+                    code,
+                )
+                return
         else:
             try:
                 _process_application_resume(bucket, key, context_data, result_key, identity)
             except Exception as error:
-                failure_stage = (
-                    "SYNCHRONIZATION" if isinstance(error, ResultSynchronizationError)
-                    else "MODEL" if _is_transient_gemini_error(error)
-                    else "PERSISTENCE" if isinstance(error, ClientError)
-                    else "EXTRACTION"
+                stage, code, retryable = _failure_details(error)
+                # A transient dependency failure is returned to SQS for retry.
+                # A permanent input/config/model-contract failure is recorded
+                # and acknowledged so an unfixable document does not cycle to the DLQ.
+                _record_processing_failure(
+                    application_id,
+                    resume_fingerprint=context_data["resume_fingerprint"],
+                    failure_stage=stage,
+                    failure_code=code,
+                    retryable=retryable,
                 )
-                failure_code = (
-                    "RESULT_SYNC_FAILED" if failure_stage == "SYNCHRONIZATION"
-                    else "MODEL_UNAVAILABLE" if failure_stage == "MODEL"
-                    else "RESULT_PERSISTENCE_FAILED" if failure_stage == "PERSISTENCE"
-                    else "PROCESSING_FAILED"
+                if retryable:
+                    raise
+                _release_claim(identity, owner)
+                LOGGER.error(
+                    "Resume screening stopped without automatic retry (stage=%s, code=%s).",
+                    stage,
+                    code,
                 )
-                try:
-                    _record_processing_failure(
-                        application_id,
-                        resume_fingerprint=context_data["resume_fingerprint"],
-                        failure_stage=failure_stage,
-                        failure_code=failure_code,
-                    )
-                except Exception:
-                    pass
-                raise
+                return
         _mark_complete(identity, owner, result_key)
     except Exception:
         _release_claim(identity, owner)
