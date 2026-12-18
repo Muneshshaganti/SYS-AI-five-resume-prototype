@@ -367,6 +367,7 @@ def save_screening_result(resume_id, result_s3_key, output):
         "matched_skills": output.get("matched_skills", []),
         "missing_skills": output.get("missing_skills", []),
         "explanation": output.get("explanation"),
+        "evidence_validation_diagnostics": output.get("evidence_validation_diagnostics") or [],
     }
     item = {key: value for key, value in item.items() if value is not None}
     item = to_dynamodb_compatible(item)
@@ -465,6 +466,7 @@ def _sync_output_to_api(output):
         "missing_skills": output["missing_skills"],
         "candidate_evidence": output.get("candidate_evidence"),
         "job_fit_assessment": output.get("job_fit_assessment"),
+        "evidence_validation_diagnostics": output.get("evidence_validation_diagnostics") or [],
         "explanation": output["explanation"],
         "evidence_based_reasoning": output["evidence_based_reasoning"],
         "human_review_required": True,
@@ -536,6 +538,7 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
         "In job_fit_assessment.skills, assess every configured required_skills item exactly once. Copy its requirement name exactly from CONFIGURED CRITERIA. If required_skills is empty, return exactly one assessment named 'role-relevant technical skills' and evaluate the candidate's verified skill profile against the APPROVED JOB DESCRIPTION. Use the entire resume, including experience, case studies and additional works, not only the Skills section. Use MATCH for clear, repeated or substantial hands-on evidence; PARTIAL for a limited example or skill demonstrated only in one project; NO_MATCH when the readable resume contains no supporting evidence; reserve INSUFFICIENT_EVIDENCE for genuinely ambiguous or unreadable source material. Do not call a skill absent merely because it is not listed as a standalone bullet.",
         "In job_fit_assessment.projects, always return exactly five separate assessments with these exact requirement names: 'Role relevance', 'Individual contribution', 'Technical depth', 'Problem-solving', and 'Outcomes'. Do not return configured project keyword names as assessment names; any HR project_keywords are additional role-specific evidence checks that inform all five dimensions. Do not reuse required_skills as project criteria. Evaluate the entire project portfolio against the APPROVED JOB DESCRIPTION. Role relevance (Python importance 25): does the work demonstrate capabilities needed for this role? Individual contribution (25): what did this candidate personally design, build, implement or own, rather than what the team or product does? Technical depth (20): are tools, methods, design decisions and implementation details meaningfully demonstrated? Problem-solving (15): what user, business or technical problem was addressed and how? Outcomes (15): is there evidence of completion, validation, measurable improvement, user testing, delivery or a concrete result? MATCH requires clear, substantive, cited evidence for that dimension; PARTIAL means some relevant evidence exists but depth or ownership is limited; NO_MATCH means the readable resume contains no supporting evidence for that dimension; INSUFFICIENT_EVIDENCE is reserved for genuinely unreadable or ambiguous material. A project title, number of projects or list of matching skills alone never earns full credit. Across a portfolio, assess the evidence as a whole but never invent the candidate's ownership, implementation, metrics, user outcomes or production deployment.",
         "In job_fit_assessment.certifications, assess every configured required_certifications item exactly once when titles are configured, copying each certification requirement name exactly as written in CONFIGURED CRITERIA. If no titles are configured, always return exactly one assessment named 'role-relevant certifications'. Assess every credential listed under a Certifications or Certifications & Awards section against the APPROVED JOB DESCRIPTION and cite only the exact certification entry. A readable resume with no earned or relevant certification must be NO_MATCH (zero points), not INSUFFICIENT_EVIDENCE. When a credential is listed but issuer, award date or proof is missing, do not invent those details; explain the limitation and use PARTIAL or INSUFFICIENT_EVIDENCE as appropriate. Never treat courses, training topics or ordinary skills as certifications, and never leave the fallback assessment array empty.",
+        "For every evidence citation, set the source field to exactly 'Resume' (capital R). Copy the excerpt verbatim from RESUME TEXT, including its wording; do not paraphrase or combine distant lines. For PDF resumes, set page to the physical 1-based page containing that exact excerpt. For DOCX resumes, set page to null. Never cite a different page merely because similar text appears elsewhere.",
         "For MATCH and PARTIAL assessments, provide at least one exact verbatim resume excerpt that supports the assessment. Certification assessment excerpts must come from the cited certification evidence, not unrelated resume sections. Do not cite the job description as candidate evidence. For NO_MATCH and INSUFFICIENT_EVIDENCE, use an empty evidence list and explain the reason in rationale. Never invent skill use, project contribution, results, dates, certifications or qualifications.",
         "The four assessment statuses are classifications only. Do not calculate numeric scores. Python maps MATCH to full credit, PARTIAL to half credit and NO_MATCH to zero. INSUFFICIENT_EVIDENCE receives zero provisional credit but remains visibly marked for HR verification; other supported items in the category must still be scored. For project scoring Python applies fixed internal dimension importance weights (25/25/20/15/15) and then applies the exact HR-configured Projects category weight. HR's category percentages are never replaced by Gemini.",
         "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote. For PDF resumes, page is the physical 1-based PDF page number containing the excerpt; use null only when the page is genuinely uncertain. For DOCX resumes, always use page=null because physical pagination is not stable.",
@@ -556,7 +559,7 @@ def _result_schema():
     quote = {
         "type": "object",
         "properties": {
-            "source": {"type": "string"}, "text": {"type": "string"},
+            "source": {"type": "string", "enum": ["Resume"]}, "text": {"type": "string"},
             "page": {"type": "integer", "nullable": True}, "section": {"type": "string", "nullable": True},
         },
         "required": ["source", "text", "page", "section"], "additionalProperties": False,
@@ -782,6 +785,7 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
             if extracted.get("job_fit_assessment") is not None
             else None
         ),
+        "evidence_validation_diagnostics": extracted.get("evidence_validation_diagnostics") or [],
         # Kept as a Python-generated compatibility field for older API schemas.
         "evidence_based_reasoning": scored["explanation"],
         "explanation": scored["explanation"], "model": MODEL,
