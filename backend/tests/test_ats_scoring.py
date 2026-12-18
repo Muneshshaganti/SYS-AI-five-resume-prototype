@@ -1259,9 +1259,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             resume,
             resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
         )
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_pdf_page_citations_are_one_based_and_null_page_remains_supported(self):
         resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
@@ -1337,9 +1338,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_citation_does_not_match_a_substring_inside_a_different_skill(self):
         resume = "JavaScript developer building responsive web applications."
@@ -1368,9 +1370,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_csharp_cpp_and_dotnet_tokens_remain_valid_citations(self):
         resume = "Built services with C#, C++, and .NET."
@@ -1552,9 +1555,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_project_assessment_cannot_reuse_a_skill_excerpt_as_project_evidence(self):
         resume = "Java is listed under Skills. Built a static landing page with HTML and CSS."
@@ -1586,9 +1590,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["projects"])
-        self.assertIsNone(parsed["candidate_evidence"].projects)
-        self.assertEqual(parsed["job_fit_assessment"].projects, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].projects[0].title, "Static landing page")
+        self.assertEqual(parsed["job_fit_assessment"].projects[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].projects[0].evidence, [])
 
     def test_nested_experience_and_education_quotes_are_verified(self):
         resume = "Python Developer at Acme, 2021 to 2024. B.Tech in Computer Science at Example University, 2022."
