@@ -63,8 +63,9 @@ function scoreLabel(result: ATSResult | null | undefined) {
   if (result && result.total_score != null && Number.isFinite(Number(result.total_score))) {
     return Number(result.total_score).toFixed(1) + '/100';
   }
-  const contribution = verifiedContribution(result);
-  return contribution == null ? '—' : contribution.toFixed(1) + '* /100';
+  // A verified subtotal is not an ATS score and must never be displayed in
+  // the score column where HR could mistake it for a rejection score.
+  return result ? 'Score withheld' : '—';
 }
 
 function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
@@ -83,7 +84,7 @@ function scoreHint(result: ATSResult | null | undefined, processingStatus: strin
     .map(([key]) => reviewLabels[key] || key);
 
   if (result && result.total_score == null && contribution != null) {
-    return 'Verified contribution only · ' + coverage + ' evidence coverage · verify ' +
+    return 'Not an ATS score · ' + coverage + ' of applicable weight verified · HR review required; this is not a rejection. Verify ' +
       (reviewCategories.join(', ') || 'remaining evidence') + ' in candidate details';
   }
   if (result?.total_score != null) {
@@ -97,7 +98,8 @@ function scoreHint(result: ATSResult | null | undefined, processingStatus: strin
   if (status === 'PROCESSING') return 'Resume extraction and ATS evaluation are in progress.';
   if (status === 'PENDING_EVIDENCE') return 'Score withheld · ' + coverage + ' verified evidence; more evidence is required.';
   if (status === 'MANUAL_REVIEW') {
-    return 'Score withheld · verify ' + (reviewCategories.join(', ') || 'source evidence') + ' in candidate details.';
+    return 'Score withheld · HR verification required; not a rejection. Verify ' +
+      (reviewCategories.join(', ') || 'source evidence') + ' in candidate details.';
   }
   if (status === 'FAILED') return 'Screening failed · open Processing History for the failed stage.';
   if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result · check Processing History.';
