@@ -365,7 +365,12 @@ export default function CandidateDetail() {
   ));
   const scoredCategories = CATEGORIES
     .map(({ key, label }) => ({ key, label, category: breakdown[key] }))
-    .filter(({ category }) => category?.weight > 0 && category.score !== null && category.score !== undefined);
+    .filter(({ category }) => (
+      category?.weight > 0
+      && category?.evidence_status === 'SCORED'
+      && category.score !== null
+      && category.score !== undefined
+    ));
   const fitStrengths = [...scoredCategories]
     .sort((left, right) => (right.category?.score ?? -1) - (left.category?.score ?? -1))
     .slice(0, 2);
@@ -399,24 +404,30 @@ export default function CandidateDetail() {
   const educationProfiles = evidence?.education?.records || [];
   const certificationProfiles = evidence?.certifications || [];
   const resumeLocation = evidence?.location?.location || '';
+  const extractionSnapshot = [
+    evidence?.skills == null ? 'skills unverified' : `${evidence.skills.length} source-verified skills`,
+    evidence?.experience == null ? 'experience unverified' : `${experienceProfiles.length} experience records`,
+    evidence?.education == null ? 'education unverified' : `${educationProfiles.length || (evidence.education.qualification ? 1 : 0)} education records`,
+    evidence?.projects == null ? 'projects unverified' : `${projectProfiles.length} projects`,
+    evidence?.certifications == null ? 'certifications unverified' : `${certificationProfiles.length} earned certifications`,
+    evidence?.location == null ? 'resume location unverified' : 'resume location stated',
+  ].join(' · ');
   const fitSummary = !result
     ? ''
     : [
+      `Resume profile: ${extractionSnapshot}.`,
       result.total_score == null
-        ? `No overall ATS score is published yet because verified evidence covers ${result.coverage_weight_pct.toFixed(1)}% of the applicable criteria.`
-        : `Python calculated ${result.total_score.toFixed(1)}/100 for ${activeApplication?.job_title || 'this role'} using HR's configured category weights.`,
+        ? `ATS score withheld; verified evidence covers ${result.coverage_weight_pct.toFixed(1)}% of applicable weight.`
+        : `ATS score: ${result.total_score.toFixed(1)}/100 for ${activeApplication?.job_title || 'this role'} (${formatStatus(result.screening_status)}).`,
       fitRequirements.length
-        ? `Gemini assessed ${fitRequirements.length} skill, project and certification fit item(s): ${fitRequirementCounts.matched} full matches, ${fitRequirementCounts.partial} partial matches, ${fitRequirementCounts.missing} unmatched and ${fitRequirementCounts.insufficient} requiring more evidence. Categories without named HR sub-criteria use profile-based assessment against the approved JD.`
-        : 'No requirement-level Gemini skill or project assessment is available for this result.',
-      strongestWeightedCategories.length
-        ? `The largest verified weighted contributions are ${strongestWeightedCategories.map(({ label, category }) => `${label} (${category?.weighted_points?.toFixed(2)} points from ${category?.weight}% weight)`).join(' and ')}.`
-        : '',
+        ? `Requirement assessment: ${fitRequirementCounts.matched} full match(es), ${fitRequirementCounts.partial} partial, ${fitRequirementCounts.missing} no-match and ${fitRequirementCounts.insufficient} requiring verification.`
+        : 'Requirement-level technical/project/certification assessment is unavailable.',
       manualReviewCategories.length || pendingEvidenceCategories.length
-        ? `HR should verify ${[...manualReviewCategories, ...pendingEvidenceCategories].map(({ label }) => label).filter((label, index, all) => all.indexOf(label) === index).join(', ')} before relying on the result.`
-        : missingProjectRequirements.length || incompleteRequirements.length || fitRequirementCounts.missing > 0 || result.missing_skills?.length || fitGaps.length
-          ? 'Review the unmatched requirements and lower-scoring categories below before making a recruitment decision.'
-          : 'No unresolved weighted evidence categories are currently flagged.',
-      'This is decision-support information; HR makes the final recruitment decision.',
+        ? `HR verification needed: ${[...manualReviewCategories, ...pendingEvidenceCategories].map(({ label }) => label).filter((label, index, all) => all.indexOf(label) === index).join(', ')}.`
+        : result.missing_skills?.length || missingProjectRequirements.length || incompleteRequirements.length
+          ? 'Review the unmatched and partial requirements before deciding.'
+          : '',
+      'ATS is decision support only; HR makes the final recruitment decision.',
     ].filter(Boolean).join(' ');
 
   // A role mismatch is shown only when the profile contains source-backed
@@ -446,10 +457,11 @@ export default function CandidateDetail() {
       skillCategoryStatus !== 'SCORED'
       || !skillAssessmentIsComplete
       || evidence?.skills == null
+      || verifiedProfileSkills.length === 0
     )
   );
   const suggestedDecisionReason = potentialRoleMismatch
-    ? `Source-backed screening summary for ${activeApplication?.job_title || 'this role'}: the resume lists ${verifiedProfileSkills.join(', ')}, but none of the configured technical requirements were matched (${skillFitAssessments.map((item) => item.requirement).join(', ')}). This indicates a potential role mismatch. HR must confirm the original resume and role requirements before finalizing the decision.`
+    ? `Potential role mismatch for ${activeApplication?.job_title || 'this role'}: the verified resume lists ${verifiedProfileSkills.slice(0, 8).join(', ')}${verifiedProfileSkills.length > 8 ? `, plus ${verifiedProfileSkills.length - 8} more skill(s)` : ''}, while none of the configured technical requirements were matched (${skillFitAssessments.slice(0, 8).map((item) => item.requirement).join(', ')}${skillFitAssessments.length > 8 ? ', and other requirements' : ''}). This is a screening signal only; HR must confirm the resume and job criteria.`
     : result?.screening_status === 'BELOW_THRESHOLD' && result.total_score != null
       ? `ATS screening recorded ${result.total_score.toFixed(1)}/100, below the approved minimum threshold. Review the verified category scores and requirement gaps against the original resume before finalizing the HR decision.`
       : '';
@@ -737,7 +749,9 @@ export default function CandidateDetail() {
                     <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>
                   ))}
                 </div>
-              ) : <p className="cp-muted cp-small">No source-backed technical skills were extracted.</p>}
+              ) : evidence?.skills == null
+                ? <p className="cp-muted cp-small">Technical skills could not be verified from the extracted resume. Check processing history and the original file.</p>
+                : <p className="cp-muted cp-small">No technical skills were stated in the readable resume text.</p>}
               <p className="cp-fit-summary__hint">
                 {result.matched_skills?.length || 0} configured job skills matched · {result.missing_skills?.length || 0} missing.
               </p>
@@ -797,9 +811,16 @@ export default function CandidateDetail() {
                   <span>{project.summary || 'Project details are available in the resume profile.'}</span>
                 </div>
               ))}
-              {!experienceProfiles.length && !projectProfiles.length && (
-                <p className="cp-muted cp-small">No experience records or projects were extracted.</p>
-              )}
+              {evidence?.experience == null
+                ? <p className="cp-muted cp-small">Experience extraction is unavailable or unverified.</p>
+                : !experienceProfiles.length
+                  ? <p className="cp-muted cp-small">No employment, internship or practical-experience records were stated in the readable resume.</p>
+                  : null}
+              {evidence?.projects == null
+                ? <p className="cp-muted cp-small">Project extraction is unavailable or unverified.</p>
+                : !projectProfiles.length
+                  ? <p className="cp-muted cp-small">No project entries were stated in the readable resume.</p>
+                  : null}
             </div>
 
             <div className="cp-fit-summary-panel">
@@ -814,16 +835,20 @@ export default function CandidateDetail() {
                   <strong>{evidence.education.qualification}</strong>
                   <span>{evidence.education.field_of_study || 'Field of study not stated'}</span>
                 </div>
-              ) : <p className="cp-muted cp-small">No education qualification was extracted.</p>}
+              ) : evidence?.education == null
+                ? <p className="cp-muted cp-small">Education details could not be verified from the extracted resume.</p>
+                : <p className="cp-muted cp-small">No education qualification was stated in the readable resume.</p>}
               {certificationProfiles.length ? certificationProfiles.map((item, index) => (
                 <div className="cp-fit-record" key={`${item.name}-${index}`}>
                   <strong>{item.name}</strong>
                   <span>Certification identified in the resume</span>
                 </div>
-              )) : <p className="cp-muted cp-small">No certifications were extracted.</p>}
+              )) : evidence?.certifications == null
+                ? <p className="cp-muted cp-small">Certification extraction is unavailable or unverified.</p>
+                : <p className="cp-muted cp-small">No earned certifications were stated in the readable resume.</p>}
               <div className="cp-fit-record">
                 <strong>Resume location</strong>
-                <span>{resumeLocation || 'No location was stated in the resume.'}</span>
+                <span>{resumeLocation || (evidence?.location == null ? 'No verified location was extracted from the resume.' : 'No location was stated in the readable resume.')}</span>
               </div>
               <p className="cp-fit-summary__hint">Only source-backed resume details are shown. Required qualifications are scored separately against the approved JD.</p>
             </div>
