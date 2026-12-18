@@ -480,6 +480,7 @@ def _record_processing_failure(
     application_id,
     *,
     resume_fingerprint=None,
+    screening_context=None,
     failure_stage="EXTRACTION",
     failure_code="PROCESSING_FAILED",
     retryable=True,
@@ -491,6 +492,18 @@ def _record_processing_failure(
         "failure_code": failure_code,
         "retryable": bool(retryable),
     }
+    if screening_context is not None:
+        config = screening_context["ats_config"]
+        jd = screening_context["approved_jd"]
+        payload.update({
+            "scoring_version": screening_context["scoring_version"],
+            "config_version": int(config["version"]),
+            "config_fingerprint": config["fingerprint"],
+            "jd_role": jd["role"],
+            "jd_version_number": int(jd["version_number"]),
+            "jd_content_sha256": jd["content_sha256"],
+            "resume_fingerprint": screening_context["resume_fingerprint"],
+        })
     return _signed_api_request("POST", "/api/v1/internal/ats/failures", payload)
 
 
@@ -968,6 +981,7 @@ def screen_resume(bucket, key, event_time=None, etag=None):
     except Exception as error:
         _record_processing_failure(
             application_id,
+            screening_context=context_data,
             resume_fingerprint=context_data.get("resume_fingerprint"),
             failure_stage="CONFIGURATION",
             failure_code="INVALID_CONFIGURATION",
@@ -998,6 +1012,7 @@ def screen_resume(bucket, key, event_time=None, etag=None):
                 # recorded so operators can distinguish it from extraction.
                 _record_processing_failure(
                     application_id,
+                    screening_context=context_data,
                     resume_fingerprint=context_data["resume_fingerprint"],
                     failure_stage=stage,
                     failure_code=code,
@@ -1034,6 +1049,7 @@ def screen_resume(bucket, key, event_time=None, etag=None):
                 stage, code, retryable = _failure_details(error)
                 _record_processing_failure(
                     application_id,
+                    screening_context=context_data,
                     resume_fingerprint=context_data["resume_fingerprint"],
                     failure_stage=stage,
                     failure_code=code,
@@ -1058,6 +1074,7 @@ def screen_resume(bucket, key, event_time=None, etag=None):
                 # and acknowledged so an unfixable document does not cycle to the DLQ.
                 _record_processing_failure(
                     application_id,
+                    screening_context=context_data,
                     resume_fingerprint=context_data["resume_fingerprint"],
                     failure_stage=stage,
                     failure_code=code,
