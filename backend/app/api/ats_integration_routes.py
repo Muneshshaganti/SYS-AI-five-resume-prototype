@@ -136,18 +136,7 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
     # Mark the application as actively screening when Lambda requests its
     # validated context. Do not overwrite a result already synchronized for
     # this exact resume + configuration identity.
-    existing_result = (
-        db.query(ATSResult)
-        .filter(
-            ATSResult.application_id == application.id,
-            ATSResult.resume_fingerprint == application.resume_sha256,
-            ATSResult.config_version == int(config["version"]),
-            ATSResult.config_fingerprint == config["fingerprint"],
-            ATSResult.scoring_version == SCORING_VERSION,
-        )
-        .order_by(ATSResult.id.desc())
-        .first()
-    )
+    existing_result = _current_result_for_application(db, application)
     if existing_result is None and application.processing_status != "PROCESSING":
         application.processing_status = "PROCESSING"
         db.add(ApplicationEvent(
@@ -163,6 +152,8 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
             },
         ))
         db.commit()
+    elif existing_result is not None:
+        _reconcile_application_processing_status(db, application, existing_result)
 
     return {
         "application_id": application.id,
