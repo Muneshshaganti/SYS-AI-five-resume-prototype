@@ -2533,5 +2533,123 @@ UI/UX Design | 2D & 3D Game Design"""
             for item in parsed["evidence_validation_diagnostics"]
         ))
 
+    def test_pdf_citations_require_physical_page_and_non_positive_assessments_drop_quotes(self):
+        resume = "Built Python APIs. Built Java applications."
+        response = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built Python APIs.",
+                        "page": None,
+                        "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [
+                    {
+                        "requirement": "Python",
+                        "status": "MATCH",
+                        "rationale": "Python API work is stated.",
+                        "evidence": [{
+                            "source": "Resume",
+                            "text": "Built Python APIs.",
+                            "page": None,
+                            "section": "Experience",
+                        }],
+                    },
+                    {
+                        "requirement": "Java",
+                        "status": "NO_MATCH",
+                        "rationale": "No qualifying Java evidence is assessed.",
+                        "evidence": [{
+                            "source": "Resume",
+                            "text": "Built Java applications.",
+                            "page": 1,
+                            "section": "Projects",
+                        }],
+                    },
+                ],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(
+            json.dumps(response),
+            resume,
+            resume_pages=["Built Python APIs. Built Java applications."],
+        )
+
+        assessments = parsed["job_fit_assessment"].skills
+        self.assertEqual(assessments[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(assessments[0].evidence, [])
+        self.assertEqual(assessments[1].status, "NO_MATCH")
+        self.assertEqual(assessments[1].evidence, [])
+        reason_codes = {
+            item["reason_code"]
+            for item in parsed["evidence_validation_diagnostics"]
+        }
+        self.assertIn("PAGE_REQUIRED_FOR_PDF", reason_codes)
+        self.assertIn("UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT", reason_codes)
+
+    def test_docx_citations_cannot_claim_unstable_physical_page_numbers(self):
+        resume = "Built Python APIs."
+        response = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built Python APIs.",
+                        "page": 1,
+                        "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "Python API work is stated.",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built Python APIs.",
+                        "page": 1,
+                        "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(
+            json.dumps(response),
+            resume,
+            resume_pages=[],
+        )
+
+        self.assertEqual(
+            parsed["job_fit_assessment"].skills[0].status,
+            "INSUFFICIENT_EVIDENCE",
+        )
+        self.assertTrue(any(
+            item["reason_code"] == "PAGE_NOT_ALLOWED_FOR_DOCX"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
+
 if __name__ == "__main":
     unittest.main()
