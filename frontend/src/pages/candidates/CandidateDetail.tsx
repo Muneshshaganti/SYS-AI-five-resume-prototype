@@ -907,7 +907,7 @@ export default function CandidateDetail() {
     <section className="cp-card">
       <SectionHeading icon={<Sparkles size={17} />} title="Skill match summary" description="Matched and missing skills from the approved screening criteria." />
       {result ? (
-        {skillAssessmentAvailable ? (
+        skillAssessmentAvailable ? (
           <div className="cp-skill-groups">
             <div>
               <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Matched skills <b>{result.matched_skills?.length || 0}</b></div>
@@ -935,7 +935,7 @@ export default function CandidateDetail() {
               No matched/missing counts have been produced. HR should verify the original resume and processing history before treating any skill as present or absent.
             </p>
           </div>
-        )}
+        )
       ) : <p className="cp-muted">Skill comparison will appear after ATS screening.</p>}
     </section>
   );
