@@ -247,6 +247,9 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
     'certification requirements',
   ]);
   const locations = extractJdLabelValue(content, [
+    'eligible work locations',
+    'eligible locations',
+    'eligible regions',
     'allowed work locations',
     'preferred work locations',
     'work locations',
