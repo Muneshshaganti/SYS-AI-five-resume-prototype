@@ -101,7 +101,10 @@ class CandidateATSFlowTests(unittest.TestCase):
             "thresholds": ATSThresholds().model_dump(),
             "criteria": ATSJobCriteria(
                 jd_role=self.JD_ROLE,
-                required_skills=[SkillRequirement(name="Python")],
+                required_skills=[
+                SkillRequirement(name="Python", importance=7),
+                SkillRequirement(name="Java", importance=1),
+            ],
             ).model_dump(),
             "jd_version_number": 1,
             "jd_content_sha256": self.JD_HASH,
@@ -542,7 +545,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(response.json()["criteria"]["allowed_locations"], [])
 
     def test_internal_result_sync_persists_all_gemini_evidence_with_zero_weight_categories(self):
-        jd_text = self.JD_TEXT + " Minimum education: B.Tech in Computer Science. Work location: Hyderabad."
+        jd_text = self.JD_TEXT + " Required skill: Java. Minimum education: B.Tech in Computer Science. Work location: Hyderabad."
         jd_hash = calculate_content_hash(jd_text)
         config = self.approved_config()
         config["weights"] = {
@@ -652,18 +655,24 @@ class CandidateATSFlowTests(unittest.TestCase):
         )
         category_scores = {
             "skills": {
-                "score": 100, "weight": 80, "weighted_points": 80,
-                "evidence_status": "SCORED", "explanation": "Python is supported.",
+                "score": None, "weight": 80, "weighted_points": None,
+                "verified_weight_pct": 70, "verified_weighted_points": 70,
+                "verified_requirement_count": 1, "total_requirement_count": 2,
+                "evidence_status": "MANUAL_REVIEW", "explanation": "Python is supported; Java evidence is unresolved.",
                 "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
             },
             "education": {
                 "score": None, "weight": 10, "weighted_points": None,
+                "verified_weight_pct": 0, "verified_weighted_points": 0,
+                "verified_requirement_count": 0, "total_requirement_count": 1,
                 "evidence_status": "INVALID_EVIDENCE",
                 "explanation": "No qualification value could be verified against its cited education record.",
                 "evidence": [],
             },
             "location": {
                 "score": 100, "weight": 10, "weighted_points": 10,
+                "verified_weight_pct": 10, "verified_weighted_points": 10,
+                "verified_requirement_count": 1, "total_requirement_count": 1,
                 "evidence_status": "SCORED", "explanation": "Hyderabad matches the approved location.",
                 "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
             },
@@ -723,16 +732,24 @@ class CandidateATSFlowTests(unittest.TestCase):
             "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
             "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
             "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
-            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 90, "applicable_weight_pct": 100,
+            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 80, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
             "job_fit_assessment": {
-                "skills": [{
-                    "requirement": "Python",
-                    "status": "MATCH",
-                    "rationale": "The resume directly demonstrates Python API work.",
-                    "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
-                }],
+                "skills": [
+                    {
+                        "requirement": "Python",
+                        "status": "MATCH",
+                        "rationale": "The resume directly demonstrates Python API work.",
+                        "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+                    },
+                    {
+                        "requirement": "Java",
+                        "status": "INSUFFICIENT_EVIDENCE",
+                        "rationale": "The source does not verify Java experience.",
+                        "evidence": [],
+                    },
+                ],
                 "projects": [
                     {"requirement": "Role relevance", "status": "MATCH", "rationale": "The test resume identifies this project as relevant.", "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}]},
                     {"requirement": "Individual contribution", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
