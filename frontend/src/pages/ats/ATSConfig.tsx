@@ -520,7 +520,7 @@ export default function ATSConfig() {
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
     { key: 'projects', configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
     { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
-    { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
+    { key: 'location', configured: splitList(allowedLocations).length > 0, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
   const jdRequirementGaps = (() => {
@@ -847,9 +847,9 @@ export default function ATSConfig() {
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
     { key: 'experience', label: 'Relevant Experience', description: "Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts" },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
-    { key: 'projects', label: 'Projects', description: 'Evidence-backed project presence, or relevance matching when keywords are specified' },
-    { key: 'certifications', label: 'Certifications', description: 'Evidence-backed certification presence, or title matching when names are specified' },
-    { key: 'location', label: 'Location', description: 'Current or preferred work location and confirmed relocation preference; unknown suitability goes to HR review' },
+    { key: 'projects', label: 'Projects', description: 'Five independent evidence-backed dimensions: role relevance, contribution, technical depth, problem-solving and outcomes. Project presence or skill matches alone earn no credit.' },
+    { key: 'certifications', label: 'Certifications', description: 'Verified earned credentials assessed for relevance to the approved JD; presence alone does not guarantee credit.' },
+    { key: 'location', label: 'Location', description: 'Candidate current/preferred location and relocation preference assessed against HR-configured eligible regions. A positive weight requires allowed locations.' },
   ];
 
   return (
@@ -1269,7 +1269,7 @@ export default function ATSConfig() {
       <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
         <div className="section-title">ATS requirements linked to the job JD</div>
         <p className="text-xs text-slate mb-12">
-          The approved JD is the source of role-specific requirements. HR controls the weights independently. Projects and Certifications can use source-backed evidence-presence scoring when no keywords or certificate titles are specified; add exact targets in Advanced when relevance or title matching is required.
+          The approved JD is the source of role-specific requirements. HR controls the weights independently. Projects use the five-dimension evidence rubric, and Certifications use JD relevance when exact titles are not configured. Experience, Education and Location require explicit criteria whenever their weights are positive. No category receives points for profile presence alone.
         </p>
         <div className="ats-jd-approval__notice" role="status">
           {approvedJD
