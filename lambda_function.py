@@ -980,6 +980,11 @@ def screen_resume(bucket, key, event_time=None, etag=None):
                 save_screening_result(identity, result_key, cached)
                 _sync_output_to_api(cached)
             except Exception as error:
+                if isinstance(error, InternalAPIError):
+                    error = ResultSynchronizationError(
+                        "Cached ATS result synchronization failed.",
+                        retryable=error.retryable,
+                    )
                 stage, code, retryable = _failure_details(error)
                 # The cached result is already durable in S3; a sync failure is
                 # recorded so operators can distinguish it from extraction.
