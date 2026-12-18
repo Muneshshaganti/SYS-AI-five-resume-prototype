@@ -251,7 +251,11 @@ def extract_resume_document(filename: str, raw_bytes: bytes) -> tuple[str, list[
                 "PDF_SCANNED_PAGES",
                 f"PDF pages {joined} contain images but no selectable text. OCR is not enabled; request a text-based resume or use the approved OCR workflow.",
             )
-        resume_text = "\n\n".join(pages).strip()
+        resume_text = "\n\n".join(
+            f"[PDF PAGE {page_number}]\n{page_text}"
+            for page_number, page_text in enumerate(pages, start=1)
+            if page_text
+        ).strip()
         citation_pages = pages
 
     elif suffix == ".docx":
