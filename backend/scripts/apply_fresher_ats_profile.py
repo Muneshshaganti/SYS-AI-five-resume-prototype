@@ -83,27 +83,23 @@ def build_fresher_payload(
     employment_descriptor = (employment_type or "").casefold()
     is_remote = bool(criteria.get("remote_allowed")) or "remote" in employment_descriptor
 
-    if is_remote:
-        criteria["allowed_locations"] = []
-        criteria["location"] = None
-        criteria["remote_allowed"] = True
-    else:
-        locations = criteria.get("allowed_locations")
-        if not isinstance(locations, list):
-            locations = []
-        locations = [str(item).strip() for item in locations if str(item).strip()]
-        if not locations:
-            fallback_location = criteria.get("location") or job_location
-            if fallback_location:
-                locations = [str(fallback_location).strip()]
-        if not locations:
-            raise ValueError(
-                "No job location is configured. Set the Java job's location before "
-                "applying the fresher profile."
-            )
-        criteria["allowed_locations"] = locations
-        criteria["location"] = locations[0]
-        criteria["remote_allowed"] = False
+    locations = criteria.get("allowed_locations")
+    if not isinstance(locations, list):
+        locations = []
+    locations = [str(item).strip() for item in locations if str(item).strip()]
+    if not locations:
+        fallback_location = criteria.get("location") or job_location
+        if fallback_location:
+            locations = [str(fallback_location).strip()]
+    if not locations:
+        raise ValueError(
+            "No eligible work region is configured. This applies to remote roles too: "
+            "set the allowed country/region or set the Location weight to 0% before "
+            "applying the fresher profile."
+        )
+    criteria["allowed_locations"] = locations
+    criteria["location"] = locations[0]
+    criteria["remote_allowed"] = is_remote
 
     payload = {
         "recruitment_profile": "fresher_internship",
