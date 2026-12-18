@@ -9,6 +9,7 @@ from app.models.interview import Interview
 from app.models.job import Job
 from app.models.recruitment import Application, ATSResult, Candidate
 from app.models.user import User
+from app.services.ats_scoring import SCORING_VERSION
 
 
 router = APIRouter(prefix="/api/v1/dashboard", tags=["Dashboard"])
@@ -22,6 +23,18 @@ def dashboard_stats(
 ):
     latest = (
         db.query(ATSResult.application_id, func.max(ATSResult.id).label("latest_id"))
+        .join(Application, Application.id == ATSResult.application_id)
+        .join(Job, Job.id == Application.job_id)
+        .filter(
+            ATSResult.resume_fingerprint == Application.resume_sha256,
+            ATSResult.scoring_version == SCORING_VERSION,
+            Job.ats_config["approval_status"].as_string() == "HR_APPROVED",
+            ATSResult.config_version == Job.ats_config["version"].as_integer(),
+            ATSResult.config_fingerprint == Job.ats_config["fingerprint"].as_string(),
+            ATSResult.jd_role == Job.ats_config["criteria"]["jd_role"].as_string(),
+            ATSResult.jd_version_number == Job.ats_config["jd_version_number"].as_integer(),
+            ATSResult.jd_content_sha256 == Job.ats_config["jd_content_sha256"].as_string(),
+        )
         .group_by(ATSResult.application_id)
         .subquery()
     )
