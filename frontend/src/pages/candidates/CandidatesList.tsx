@@ -60,25 +60,38 @@ function scoreLabel(result: ATSResult | null | undefined) {
 
 function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
   const contribution = verifiedContribution(result);
+  const coverage = (result?.coverage_weight_pct ?? 0).toFixed(1) + '%';
+  const reviewLabels: Record<string, string> = {
+    skills: 'Technical skills',
+    experience: 'Experience',
+    education: 'Education',
+    projects: 'Projects',
+    certifications: 'Certifications',
+    location: 'Location',
+  };
+  const reviewCategories = Object.entries(result?.breakdown || {})
+    .filter(([, category]) => category.weight > 0 && ['INVALID_EVIDENCE', 'MANUAL_REVIEW', 'PENDING_EVIDENCE'].includes((category.evidence_status || '').toUpperCase()))
+    .map(([key]) => reviewLabels[key] || key);
+
   if (result && result.total_score == null && contribution != null) {
-    return 'Verified weighted contribution only · ' +
-      (result.coverage_weight_pct ?? 0).toFixed(1) +
-      '% evidence coverage · overall ATS score withheld pending HR verification';
+    return 'Verified contribution only · ' + coverage + ' evidence coverage · verify ' +
+      (reviewCategories.join(', ') || 'remaining evidence') + ' in candidate details';
   }
   if (result?.total_score != null) {
-    const coverage = (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
     if ((result.screening_status || '').toUpperCase() === 'MANUAL_REVIEW') {
       return 'Provisional score · ' + coverage + ' verified evidence · HR verification required';
     }
     return 'Evidence coverage: ' + coverage;
   }
   const status = (result?.screening_status || processingStatus || '').toUpperCase();
-  if (status === 'PENDING') return 'Waiting for the resume-screening worker to claim this application.';
+  if (status === 'PENDING') return 'Awaiting the resume-screening worker.';
   if (status === 'PROCESSING') return 'Resume extraction and ATS evaluation are in progress.';
-  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'Score withheld because verified evidence coverage is below the configured minimum.';
-  if (status === 'MANUAL_REVIEW') return result?.explanation || 'Score withheld until the cited resume evidence is verified.';
-  if (status === 'FAILED') return 'Screening failed. Open Processing History to see the failed stage and reason.';
-  if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result. Check Processing History.';
+  if (status === 'PENDING_EVIDENCE') return 'Score withheld · ' + coverage + ' verified evidence; more evidence is required.';
+  if (status === 'MANUAL_REVIEW') {
+    return 'Score withheld · verify ' + (reviewCategories.join(', ') || 'source evidence') + ' in candidate details.';
+  }
+  if (status === 'FAILED') return 'Screening failed · open Processing History for the failed stage.';
+  if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result · check Processing History.';
   return 'No ATS screening result is available yet.';
 }
 
