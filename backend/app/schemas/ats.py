@@ -59,6 +59,8 @@ class EvidenceValidationDiagnostic(StrictSchema):
         "PAGE_REQUIRED_FOR_PDF",
         "PAGE_NOT_ALLOWED_FOR_DOCX",
         "QUOTE_NOT_FOUND_ON_CITED_PAGE",
+        "PDF_PAGE_CITATION_RECOVERED",
+        "PDF_PAGE_MATCH_AMBIGUOUS",
         "UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT",
         "PROJECT_QUOTE_NOT_LINKED_TO_EXTRACTED_PROJECT",
         "CERTIFICATION_QUOTE_NOT_LINKED_TO_EXTRACTED_CREDENTIAL",
@@ -389,7 +391,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0", "2.13.0"} and (
+        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0", "2.13.0", "2.14.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
