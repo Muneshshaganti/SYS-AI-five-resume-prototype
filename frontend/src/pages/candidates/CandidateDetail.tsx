@@ -342,9 +342,6 @@ export default function CandidateDetail() {
     (total, category) => total + (category?.weighted_points ?? 0),
     0,
   );
-  const hasVerifiedContribution = fullyVerifiedCategories.some(
-    (category) => category?.weighted_points != null,
-  );
   // Never turn a verified subtotal into a score-ring value. When coverage
   // is insufficient, the score remains visibly withheld.
   const normalizedScore = currentScore == null
