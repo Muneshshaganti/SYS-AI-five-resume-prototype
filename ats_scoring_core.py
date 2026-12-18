@@ -166,7 +166,10 @@ def _recover_education(
                 matches.append((rank, match.group(0).strip()))
         if not matches:
             continue
-        rank, qualification = max(matches, key=lambda item: item[0])
+        # Prefer the most specific full degree phrase when multiple
+        # patterns match the same source line (for example "Master" and
+        # "Master of Computer Applications").
+        rank, qualification = max(matches, key=lambda item: (item[0], len(item[1])))
         degree_quote = _source_quote(line, page_number, "Education", resume_text, resume_pages)
         if degree_quote is None:
             continue
