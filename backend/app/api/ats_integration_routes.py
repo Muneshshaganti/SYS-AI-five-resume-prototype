@@ -24,6 +24,55 @@ router = APIRouter(prefix="/api/v1/internal/ats", tags=["Internal ATS Integratio
 
 
 
+def _current_result_for_application(db: Session, application: Application) -> ATSResult | None:
+    """Return only a result matching the currently approved evaluation inputs."""
+    config = application.job.ats_config or {}
+    criteria = config.get("criteria") or {}
+    if not application.resume_sha256 or not is_hr_approved_config(config):
+        return None
+    return (
+        db.query(ATSResult)
+        .filter(
+            ATSResult.application_id == application.id,
+            ATSResult.resume_fingerprint == application.resume_sha256,
+            ATSResult.scoring_version == SCORING_VERSION,
+            ATSResult.config_version == int(config["version"]),
+            ATSResult.config_fingerprint == config["fingerprint"],
+            ATSResult.jd_role == criteria.get("jd_role"),
+            ATSResult.jd_version_number == int(config["jd_version_number"]),
+            ATSResult.jd_content_sha256 == config["jd_content_sha256"],
+        )
+        .order_by(ATSResult.id.desc())
+        .first()
+    )
+
+
+def _result_processing_status(result: ATSResult) -> str:
+    if result.screening_status == "MANUAL_REVIEW":
+        return "MANUAL_REVIEW"
+    if result.overall_score is not None:
+        return "COMPLETED"
+    return "PENDING_EVIDENCE"
+
+
+def _reconcile_application_processing_status(
+    db: Session,
+    application: Application,
+    result: ATSResult,
+) -> None:
+    expected = _result_processing_status(result)
+    if application.processing_status != expected:
+        application.processing_status = expected
+        db.add(ApplicationEvent(
+            application_id=application.id,
+            event_type="ATS_RESULT_STATE_RECONCILED",
+            status=expected,
+            message="Application screening state was reconciled with its current synchronized ATS result.",
+            details={"result_identity": result.result_identity, "scoring_version": result.scoring_version},
+        ))
+        db.commit()
+
+
 def _candidate_work_preferences(application: Application) -> dict:
     """Return the exact candidate work-preference inputs used by Lambda scoring."""
     return application.work_preferences or {
@@ -164,32 +213,40 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         item.weight for item in payload.category_scores.values()
         if item.evidence_status != "NOT_APPLICABLE"
     )
-    assessed_weight = sum(
-        item.weight for item in payload.category_scores.values()
-        if item.evidence_status == "SCORED"
+    # Match the scorer's denominator: every independently verified portion of
+    # a category contributes to evidence coverage, including a MANUAL_REVIEW
+    # semantic category with some supported requirements.
+    verified_weight = sum(
+        min(float(item.weight), float(item.verified_weight_pct))
+        for item in payload.category_scores.values()
+        if item.evidence_status != "NOT_APPLICABLE"
     )
-    score_weight = sum(
-        item.weight for item in payload.category_scores.values()
-        if item.score is not None
+    verified_points = sum(
+        float(item.verified_weighted_points or 0.0)
+        for item in payload.category_scores.values()
     )
-    expected_coverage = (assessed_weight / applicable_weight * 100) if applicable_weight else 0
+    expected_coverage = (verified_weight / applicable_weight * 100) if applicable_weight else 0.0
+
+    for name, item in payload.category_scores.items():
+        if item.evidence_status == "NOT_APPLICABLE" and item.weight > 0.0001:
+            raise HTTPException(status_code=409, detail=f"The {name} category cannot be NOT_APPLICABLE while it has a positive HR weight.")
+        if item.evidence_status == "SCORED":
+            if abs(item.verified_weight_pct - item.weight) > 0.02:
+                raise HTTPException(status_code=409, detail=f"The {name} category is marked SCORED without verifying its full configured weight.")
+            if item.weighted_points is None or abs(item.verified_weighted_points - item.weighted_points) > 0.02:
+                raise HTTPException(status_code=409, detail=f"The {name} category's verified contribution does not match its weighted score.")
     if abs(payload.applicable_weight_pct - applicable_weight) > 0.02 or abs(payload.coverage_weight_pct - expected_coverage) > 0.02:
-        raise HTTPException(status_code=409, detail="The result evidence coverage does not match its category evaluations.")
+        raise HTTPException(status_code=409, detail="The result evidence coverage does not match its verified requirement contributions.")
     category_needs_review = any(
         item.evidence_status in {"INVALID_EVIDENCE", "MANUAL_REVIEW"}
         for item in payload.category_scores.values()
     )
     if payload.overall_score is not None:
-        if not score_weight:
-            raise HTTPException(status_code=409, detail="A score cannot be published without a numeric category evaluation.")
-        points = sum(
-            (item.score or 0) * item.weight / 100
-            for item in payload.category_scores.values()
-            if item.score is not None
-        )
-        expected_score = points / (score_weight / 100)
+        if verified_weight <= 0:
+            raise HTTPException(status_code=409, detail="A score cannot be published without verified requirement weight.")
+        expected_score = verified_points / (verified_weight / 100)
         if abs(payload.overall_score - expected_score) > 0.02:
-            raise HTTPException(status_code=409, detail="The overall score does not match the deterministic category evaluations.")
+            raise HTTPException(status_code=409, detail="The overall score does not match the deterministic verified requirement contributions.")
         thresholds = config.get("thresholds") or {}
         threshold_status = (
             "STRONG_MATCH" if expected_score >= float(thresholds.get("strong_match_score", 80))
@@ -214,9 +271,14 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             raise HTTPException(status_code=409, detail="The evidence coverage is below the approved minimum for publishing a score.")
     else:
         minimum_coverage = float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80))
-        should_be_pending = bool(applicable_weight and (not score_weight or expected_coverage < minimum_coverage) and not category_needs_review)
-        if (payload.screening_status == "PENDING_EVIDENCE") != should_be_pending:
-            raise HTTPException(status_code=409, detail="The pending/manual-review status does not match evidence coverage and validity.")
+        should_be_pending = bool(
+            applicable_weight
+            and (verified_weight <= 0 or expected_coverage < minimum_coverage)
+            and not category_needs_review
+        )
+        expected_status = "PENDING_EVIDENCE" if should_be_pending else "MANUAL_REVIEW"
+        if payload.screening_status != expected_status:
+            raise HTTPException(status_code=409, detail="A result without an overall score must be pending evidence or manual review according to the verified coverage and category states.")
 
     jd = _approved_jd_for_config(config)
     try:
@@ -286,6 +348,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
     if existing:
         if existing.application_id != application.id:
             raise HTTPException(status_code=409, detail="This result identity is already attached to another application.")
+        _reconcile_application_processing_status(db, application, existing)
         return {"status": "already_synchronized", "result_id": existing.id, "result_identity": existing.result_identity}
 
     evidence = {
@@ -357,6 +420,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         db.rollback()
         existing = db.query(ATSResult).filter(ATSResult.result_identity == payload.result_identity).first()
         if existing and existing.application_id == application.id:
+            _reconcile_application_processing_status(db, application, existing)
             return {"status": "already_synchronized", "result_id": existing.id, "result_identity": existing.result_identity}
         raise HTTPException(status_code=409, detail="The ATS result conflicts with an existing result identity.")
     db.refresh(result)
@@ -370,11 +434,9 @@ def synchronize_processing_failure(payload: ATSProcessingFailureRequest, db: Ses
         raise HTTPException(status_code=404, detail="Application not found.")
     if payload.resume_fingerprint and payload.resume_fingerprint != application.resume_sha256:
         raise HTTPException(status_code=409, detail="The failure belongs to a different application resume version.")
-    completed = db.query(ATSResult).filter(
-        ATSResult.application_id == application.id,
-        ATSResult.resume_fingerprint == application.resume_sha256,
-    ).first()
+    completed = _current_result_for_application(db, application)
     if completed:
+        _reconcile_application_processing_status(db, application, completed)
         return {"status": "result_already_synchronized", "result_id": completed.id}
     application.processing_status = "FAILED"
     db.add(ApplicationEvent(
