@@ -157,7 +157,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.12.0")
+        self.assertEqual(result["scoring_version"], "2.13.0")
 
     def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
         criteria = ATSJobCriteria(
