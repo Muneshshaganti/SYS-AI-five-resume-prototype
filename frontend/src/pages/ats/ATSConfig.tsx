@@ -247,6 +247,9 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
     'certification requirements',
   ]);
   const locations = extractJdLabelValue(content, [
+    'eligible work locations',
+    'eligible locations',
+    'eligible regions',
     'allowed work locations',
     'preferred work locations',
     'work locations',
@@ -276,7 +279,7 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
     educationFields: splitJdValues(educationFields).join(', '),
     projectKeywords: splitJdValues(projects).join(', '),
     requiredCertifications: splitJdValues(certifications).join(', '),
-    allowedLocations: remoteAllowed ? '' : splitJdValues(locations).join(', '),
+    allowedLocations: splitJdValues(locations).join(', '),
     remoteAllowed,
   };
 };
@@ -315,7 +318,8 @@ const makeJdDraftContent = (job: JobOption, values: {
     splitList(values.educationFields).length ? 'Relevant education fields: ' + splitList(values.educationFields).join(', ') : '',
     splitList(values.projectKeywords).length ? 'Relevant project requirements: ' + splitList(values.projectKeywords).join(', ') : '',
     splitList(values.requiredCertifications).length ? 'Required certifications: ' + splitList(values.requiredCertifications).join(', ') : '',
-    values.remoteAllowed ? 'Work arrangement: Remote.' : (splitList(values.allowedLocations).length ? 'Allowed work locations: ' + splitList(values.allowedLocations).join(', ') : ''),
+    values.remoteAllowed ? 'Work arrangement: Remote.' : '',
+    splitList(values.allowedLocations).length ? 'Eligible work locations: ' + splitList(values.allowedLocations).join(', ') : '',
   ].filter((line) => line !== '');
   return lines.join('\n');
 };
@@ -520,7 +524,7 @@ export default function ATSConfig() {
     { key: 'education', configured: Boolean(minimumEducation.trim() || educationFields.trim()), weight: weights.education, label: 'Education' },
     { key: 'projects', configured: projectKeywords.trim() !== '', weight: weights.projects, label: 'Projects' },
     { key: 'certifications', configured: requiredCertifications.trim() !== '', weight: weights.certifications, label: 'Certifications' },
-    { key: 'location', configured: Boolean(allowedLocations.trim()) && !remoteAllowed, weight: weights.location, label: 'Location' },
+    { key: 'location', configured: splitList(allowedLocations).length > 0, weight: weights.location, label: 'Location' },
   ];
   const zeroWeightCriteria = criterionCategories.filter((item) => item.configured && item.weight === 0);
   const jdRequirementGaps = (() => {
@@ -561,10 +565,9 @@ export default function ATSConfig() {
     if (weights.certifications > 0) splitList(requiredCertifications).forEach((item) => {
       if (!phraseInJd(approvedJD.content, item)) gaps.push('Certification: ' + item);
     });
-    if (weights.location > 0 && !remoteAllowed) splitList(allowedLocations).forEach((item) => {
+    if (weights.location > 0) splitList(allowedLocations).forEach((item) => {
       if (!phraseInJd(approvedJD.content, item)) gaps.push('Location: ' + item);
     });
-    // Positive HR Location weight remains active for remote roles; without a geographic constraint, scoring uses the candidate's explicit location profile.
     return gaps;
   })();
   const minimumExperienceValid = minimumExperience.trim() === ''
@@ -597,12 +600,21 @@ export default function ATSConfig() {
     if (minimumExperience.trim() && minimumPracticalExperienceMonths.trim()) {
       errors.push('Use either professional experience in years or practical experience in months, not both.');
     }
+    if (weights.experience > 0 && !minimumExperience.trim() && !minimumPracticalExperienceMonths.trim()) {
+      errors.push('Experience has a positive weight but no minimum duration is configured. Set a years/months target (including internship months for fresher roles) or set Experience to 0%.');
+    }
+    if (weights.education > 0 && !minimumEducation.trim() && splitList(educationFields).length === 0) {
+      errors.push('Education has a positive weight but no qualification or relevant field is configured. Add an education criterion or set Education to 0%.');
+    }
+    if (weights.location > 0 && splitList(allowedLocations).length === 0) {
+      errors.push('Location has a positive weight but no eligible location/region is configured. Add the allowed location(s) or set Location to 0%.');
+    }
     if (minimumScore < 0 || minimumScore > 100) errors.push('Minimum screening score must be between 0 and 100.');
     if (strongMatchScore < minimumScore || strongMatchScore > 100) errors.push('Strong match score must be at least the minimum screening score and no more than 100.');
     if (minimumCoverage < 0 || minimumCoverage > 100) errors.push('Minimum evidence coverage must be between 0 and 100.');
-    // HR weights apply to all six profile categories. When no explicit
-    // category target is entered, Gemini assesses the evidence against the
-    // approved JD and Python applies a deterministic profile fallback.
+    // Skills, projects and certifications have source-backed JD-fit rubrics.
+    // Experience, education and location require explicit criteria whenever
+    // their HR weight is positive; profile presence alone never earns points.
     if (jdRequirementGaps.length) {
       errors.push('The approved JD does not contain these active scoring requirements: ' + jdRequirementGaps.join('; ') + '. Update the approved JD or remove these requirements before saving.');
     }
@@ -632,30 +644,38 @@ export default function ATSConfig() {
       education: [minimumEducation.trim(), ...splitList(educationFields)].filter(Boolean).join('; '),
       projects: splitList(projectKeywords).join(', '),
       certifications: splitList(requiredCertifications).join(', ') || '',
-       location: remoteAllowed ? 'Remote — profile-based candidate location' : splitList(allowedLocations).join(', '),
+       location: (remoteAllowed ? 'Remote eligible regions: ' : '') + splitList(allowedLocations).join(', '),
     };
-    const profileFallback = item.weight > 0 && !item.configured;
-    let status = profileFallback ? 'Profile-based' : 'Ready';
-    let detail = profileFallback
-      ? item.key === 'certifications'
-        ? 'No mandatory certificate titles are specified. Gemini checks earned certification evidence for relevance to the approved JD; absence or irrelevance is scored transparently.'
-        : item.key === 'projects'
-          ? 'No project keywords are specified. Gemini assesses actual project contributions against the approved JD; project presence alone does not earn full credit.'
-          : item.key === 'skills'
-            ? 'No explicit skill list is specified. Gemini assesses source-backed candidate skills against the approved JD.'
-            : item.key === 'experience'
-              ? 'No minimum duration is specified. Verified role-relevant employment, internships, apprenticeships and trainee work are assessed as profile evidence.'
-              : item.key === 'education'
-                ? 'No minimum qualification or field is specified. Source-backed education is assessed as profile evidence.'
-                : 'No location restriction is specified. The submitted candidate location is assessed as profile evidence.'
-      : 'Configured requirement is present in the selected approved JD.';
-    let tone = 'ready';
+    const missingDeterministicRule = item.weight > 0 && (
+      (item.key === 'experience' && !minimumExperience.trim() && !minimumPracticalExperienceMonths.trim())
+      || (item.key === 'education' && !minimumEducation.trim() && splitList(educationFields).length === 0)
+      || (item.key === 'location' && splitList(allowedLocations).length === 0)
+    );
+    const profileFallback = item.weight > 0 && !item.configured && !missingDeterministicRule;
+    let status = missingDeterministicRule ? 'Criteria required' : profileFallback ? 'JD-based' : 'Ready';
+    let detail = missingDeterministicRule
+      ? item.key === 'experience'
+        ? 'Add a minimum years/months target. For fresher roles, configure practical internship months or set this category to 0%.'
+        : item.key === 'education'
+          ? 'Add the minimum qualification or one or more accepted education fields before assigning this category a positive weight.'
+          : 'Add the eligible work location or regions. Candidate location presence alone cannot earn points.'
+      : profileFallback
+        ? item.key === 'certifications'
+          ? 'No mandatory certificate titles are specified. Gemini assesses earned credentials against the approved JD; unsupported or irrelevant credentials receive no credit.'
+          : item.key === 'projects'
+            ? 'No project keywords are specified. Gemini assesses five independent project dimensions; project presence or skill matches alone do not earn credit.'
+            : 'No explicit skill list is specified. Gemini assesses source-backed candidate skills against the approved JD.'
+        : 'Configured requirement is present in the selected approved JD.';
+    let tone = missingDeterministicRule ? 'blocked' : 'ready';
     if (item.weight === 0) {
       status = 'Not scored';
       detail = item.configured ? 'Requirement is retained as evidence context but has 0% scoring weight.' : 'This category is inactive at 0% weight.';
       tone = 'inactive';
+    } else if (missingDeterministicRule) {
+      status = 'Criteria required';
+      tone = 'blocked';
     } else if (!item.configured) {
-      status = 'Profile-based';
+      status = 'JD-based';
       tone = 'ready';
     } else if (jdRoleMismatch) {
       status = 'Wrong JD role';
@@ -807,8 +827,8 @@ export default function ATSConfig() {
           relevant_education_fields: splitList(educationFields),
           project_keywords: splitList(projectKeywords),
           required_certifications: splitList(requiredCertifications),
-          location: remoteAllowed ? null : (splitList(allowedLocations)[0] || null),
-          allowed_locations: remoteAllowed ? [] : splitList(allowedLocations),
+          location: splitList(allowedLocations)[0] || null,
+          allowed_locations: splitList(allowedLocations),
           remote_allowed: remoteAllowed,
         },
       });
@@ -831,9 +851,9 @@ export default function ATSConfig() {
     { key: 'skills', label: 'Technical Skills', description: 'Weighted requirement match using resume evidence' },
     { key: 'experience', label: 'Relevant Experience', description: "Verified employment and practical roles; Python counts only month-level dates found in the role's own cited resume excerpts" },
     { key: 'education', label: 'Education', description: 'Qualification level and relevant field' },
-    { key: 'projects', label: 'Projects', description: 'Evidence-backed project presence, or relevance matching when keywords are specified' },
-    { key: 'certifications', label: 'Certifications', description: 'Evidence-backed certification presence, or title matching when names are specified' },
-    { key: 'location', label: 'Location', description: 'Current or preferred work location and confirmed relocation preference; unknown suitability goes to HR review' },
+    { key: 'projects', label: 'Projects', description: 'Five independent evidence-backed dimensions: role relevance, contribution, technical depth, problem-solving and outcomes. Project presence or skill matches alone earn no credit.' },
+    { key: 'certifications', label: 'Certifications', description: 'Verified earned credentials assessed for relevance to the approved JD; presence alone does not guarantee credit.' },
+    { key: 'location', label: 'Location', description: 'Candidate current/preferred location and relocation preference assessed against HR-configured eligible regions. A positive weight requires allowed locations.' },
   ];
 
   return (
@@ -947,7 +967,7 @@ export default function ATSConfig() {
             </div>
           </div>
           <p className="text-xs text-slate mt-12">
-            The approved JD supplies role-specific requirements while HR controls scoring weights independently. Projects and Certifications use evidence-presence scoring when exact targets are not supplied; open Advanced overrides for exact keyword or title matching.
+            The approved JD supplies role-specific requirements while HR controls scoring weights independently. Projects use five evidence-backed dimensions and Certifications use JD relevance; neither earns points from presence alone. Experience, Education and Location require explicit criteria whenever their weights are positive.
           </p>
         </details>
       )}
@@ -1253,7 +1273,7 @@ export default function ATSConfig() {
       <section className="card card-pad ats-criteria-card mt-16" id="ats-structured-requirements">
         <div className="section-title">ATS requirements linked to the job JD</div>
         <p className="text-xs text-slate mb-12">
-          The approved JD is the source of role-specific requirements. HR controls the weights independently. Projects and Certifications can use source-backed evidence-presence scoring when no keywords or certificate titles are specified; add exact targets in Advanced when relevance or title matching is required.
+          The approved JD is the source of role-specific requirements. HR controls the weights independently. Projects use the five-dimension evidence rubric, and Certifications use JD relevance when exact titles are not configured. Experience, Education and Location require explicit criteria whenever their weights are positive. No category receives points for profile presence alone.
         </p>
         <div className="ats-jd-approval__notice" role="status">
           {approvedJD
@@ -1317,7 +1337,7 @@ export default function ATSConfig() {
             </div>
             <div className="field">
               <label htmlFor="allowed-locations">Allowed work locations</label>
-              <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
+              <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder={remoteAllowed ? "India, Telangana, Hyderabad (eligible remote regions)" : "Hyderabad, Bengaluru"} />
             </div>
             </div>
             <label className="flex items-center gap-8 text-sm">
@@ -1325,16 +1345,14 @@ export default function ATSConfig() {
                 type="checkbox"
                 checked={remoteAllowed}
                 onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setRemoteAllowed(enabled);
-                  if (enabled) setAllowedLocations('');
+                  setRemoteAllowed(event.target.checked);
                 }}
               />
-              Remote role — no default geographic restriction (HR-selected Location weight is retained)
+              Remote role — define eligible regions when Location has a positive weight
             </label>
             {remoteAllowed && (
               <p className="text-xs text-slate mt-6">
-                No geographic restriction is assumed for a remote role. A positive Location weight uses the candidate's explicitly supplied profile location; HR can set Location to 0% when it should not contribute.
+                Remote work can still be limited to eligible countries or regions. Enter those regions above when Location has a positive weight; set Location to 0% when geography should not affect scoring.
               </p>
             )}
 

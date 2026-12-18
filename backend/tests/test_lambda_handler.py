@@ -52,6 +52,7 @@ class TestLambdaHandler(unittest.TestCase):
             self.assertIn(category, prompt.lower())
         self.assertIn("scoring weight is 0", prompt)
         self.assertIn("verbatim excerpt", prompt)
+        self.assertIn("source field to exactly 'Resume'", prompt)
         self.assertIn("internship", prompt.lower())
         self.assertIn("apprenticeship", prompt.lower())
         self.assertIn("Python calculates duration", prompt)
@@ -68,6 +69,10 @@ class TestLambdaHandler(unittest.TestCase):
         self.assertIn("MATCH", prompt)
         self.assertIn("Python maps MATCH", prompt)
         schema = lambda_function._result_schema()
+        self.assertEqual(
+            schema["properties"]["candidate_evidence"]["properties"]["skills"]["items"]["properties"]["evidence"]["items"]["properties"]["source"]["enum"],
+            ["Resume"],
+        )
         self.assertEqual(set(schema["properties"]), {"candidate_evidence", "job_fit_assessment"})
         self.assertIn("skills", schema["properties"]["job_fit_assessment"]["properties"])
         self.assertIn("projects", schema["properties"]["job_fit_assessment"]["properties"])
@@ -134,6 +139,45 @@ class TestLambdaHandler(unittest.TestCase):
         get_secret.assert_called_once()
         client.assert_called_once_with(api_key="aws-test-key")
 
+    def test_processing_failure_callback_includes_current_run_identity(self):
+        context = {
+            "scoring_version": "2.13.0",
+            "resume_fingerprint": "a" * 64,
+            "ats_config": {
+                "version": 3,
+                "fingerprint": "b" * 64,
+            },
+            "approved_jd": {
+                "role": "java_developer_intern",
+                "version_number": 2,
+                "content_sha256": "c" * 64,
+            },
+        }
+        with patch.object(
+            lambda_function,
+            "_signed_api_request",
+            return_value={"status": "failure_recorded"},
+        ) as request:
+            response = lambda_function._record_processing_failure(
+                42,
+                screening_context=context,
+                failure_stage="MODEL",
+                failure_code="MODEL_UNAVAILABLE",
+                retryable=True,
+            )
+
+        self.assertEqual(response["status"], "failure_recorded")
+        method, path, payload = request.call_args.args
+        self.assertEqual(method, "POST")
+        self.assertEqual(path, "/api/v1/internal/ats/failures")
+        self.assertEqual(payload["scoring_version"], "2.13.0")
+        self.assertEqual(payload["resume_fingerprint"], "a" * 64)
+        self.assertEqual(payload["config_version"], 3)
+        self.assertEqual(payload["config_fingerprint"], "b" * 64)
+        self.assertEqual(payload["jd_role"], "java_developer_intern")
+        self.assertEqual(payload["jd_version_number"], 2)
+        self.assertEqual(payload["jd_content_sha256"], "c" * 64)
+
     def test_retries_structured_transient_http_status(self):
         error = RuntimeError("temporary API failure")
         error.status_code = 503
@@ -163,6 +207,132 @@ class TestLambdaHandler(unittest.TestCase):
                 "experience": None, "education": None, "projects": [], "certifications": [], "location": None,
             },
         }
+
+    def test_pdf_extractor_preserves_physical_pages_for_citation_checks(self):
+        class FakePage(dict):
+            def __init__(self, value):
+                super().__init__()
+                self.value = value
+
+            def extract_text(self):
+                return self.value
+
+        class FakeReader:
+            is_encrypted = False
+
+            def __init__(self, *_args, **_kwargs):
+                self.pages = [
+                    FakePage("First page candidate skills."),
+                    FakePage("Second page work experience."),
+                ]
+
+        with patch.object(lambda_function, "PdfReader", FakeReader):
+            text, pages = lambda_function.extract_resume_document("candidate.pdf", b"%PDF-test")
+        self.assertEqual(pages, ["First page candidate skills.", "Second page work experience."])
+        self.assertIn("First page candidate skills.", text)
+        self.assertIn("Second page work experience.", text)
+
+    def test_pdf_extractor_rejects_password_protected_files(self):
+        class FakeReader:
+            is_encrypted = True
+            pages = []
+
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def decrypt(self, _password):
+                return 0
+
+        with patch.object(lambda_function, "PdfReader", FakeReader):
+            with self.assertRaises(lambda_function.ResumeExtractionError) as raised:
+                lambda_function.extract_resume_document("candidate.pdf", b"%PDF-test")
+        self.assertEqual(raised.exception.code, "PDF_PASSWORD_PROTECTED")
+
+    def test_pdf_extractor_rejects_image_only_pages_without_returning_partial_text(self):
+        class FakeImage(dict):
+            def get_object(self):
+                return self
+
+        class FakePage(dict):
+            def extract_text(self):
+                return ""
+
+        page = FakePage({
+            "/Resources": {
+                "/XObject": {
+                    "/Image1": FakeImage({"/Subtype": "/Image"}),
+                },
+            },
+        })
+
+        class FakeReader:
+            is_encrypted = False
+            pages = [page]
+
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+        with patch.object(lambda_function, "PdfReader", FakeReader):
+            with self.assertRaises(lambda_function.ResumeExtractionError) as raised:
+                lambda_function.extract_resume_document("scanned.pdf", b"%PDF-test")
+        self.assertEqual(raised.exception.code, "PDF_SCANNED_PAGES")
+
+    def test_pdf_extractor_rejects_page_limit_instead_of_screening_a_subset(self):
+        class FakePage(dict):
+            def extract_text(self):
+                return "A selectable resume page."
+
+        class FakeReader:
+            is_encrypted = False
+            pages = [FakePage(), FakePage()]
+
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+        with (
+            patch.object(lambda_function, "PdfReader", FakeReader),
+            patch.object(lambda_function, "MAX_PDF_PAGES", 1),
+        ):
+            with self.assertRaises(lambda_function.ResumeExtractionError) as raised:
+                lambda_function.extract_resume_document("long.pdf", b"%PDF-test")
+        self.assertEqual(raised.exception.code, "PDF_PAGE_LIMIT_EXCEEDED")
+
+    def test_resume_text_limit_fails_closed_instead_of_silent_truncation(self):
+        class FakePage(dict):
+            def extract_text(self):
+                return "A" * 1001
+
+        class FakeReader:
+            is_encrypted = False
+            pages = [FakePage()]
+
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+        with (
+            patch.object(lambda_function, "PdfReader", FakeReader),
+            patch.object(lambda_function, "MAX_TEXT_CHARS", 1000),
+        ):
+            with self.assertRaises(lambda_function.ResumeExtractionError) as raised:
+                lambda_function.extract_resume_document("long.pdf", b"%PDF-test")
+        self.assertEqual(raised.exception.code, "RESUME_TEXT_LIMIT_EXCEEDED")
+
+    def test_docx_extractor_includes_document_tables_and_headers(self):
+        from io import BytesIO
+        from docx import Document
+
+        document = Document()
+        document.add_paragraph("Candidate profile: Backend Developer")
+        document.add_table(rows=1, cols=2).cell(0, 0).text = "Python"
+        document.sections[0].header.paragraphs[0].text = "Munesh Candidate Resume"
+        buffer = BytesIO()
+        document.save(buffer)
+
+        text, pages = lambda_function.extract_resume_document("candidate.docx", buffer.getvalue())
+        self.assertIn("Candidate profile: Backend Developer", text)
+        self.assertIn("Python", text)
+        self.assertIn("Munesh Candidate Resume", text)
+        self.assertEqual(pages, [])
 
     def test_parse_plain_json_evidence_without_scores(self):
         payload = self.evidence_payload()
@@ -369,7 +539,11 @@ class TestLambdaHandler(unittest.TestCase):
 
         with (
             patch.object(lambda_function, "get_gemini_client", return_value=client),
-            patch.object(lambda_function, "extract_text", return_value=resume_text),
+            patch.object(
+                lambda_function,
+                "extract_resume_document",
+                return_value=(resume_text, []),
+            ),
             patch.object(lambda_function.s3, "get_object", return_value=s3_response),
             patch.object(lambda_function.s3, "put_object") as put_object,
             patch.object(lambda_function, "save_screening_result") as save_result,

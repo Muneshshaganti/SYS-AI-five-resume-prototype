@@ -24,7 +24,7 @@ from app.models.assessment import AssessmentInvitation
 from app.models.user import User
 from app.schemas.recruitment import ApplicationDecisionRequest, BulkDecisionRequest
 from app.services import storage
-from app.services.ats_scoring import is_hr_approved_config
+from app.services.ats_scoring import SCORING_VERSION, is_hr_approved_config
 
 
 router = APIRouter(prefix="/api/v1/candidates", tags=["Candidate Management"])
@@ -61,10 +61,35 @@ def _read_upload(upload: UploadFile, *, kind: str, maximum_bytes: int) -> tuple[
     if suffix == ".docx":
         try:
             with zipfile.ZipFile(BytesIO(content)) as archive:
-                if "word/document.xml" not in archive.namelist():
-                    raise ValueError("Missing Word document part")
-        except (zipfile.BadZipFile, ValueError) as exc:
+                entries = archive.infolist()
+                names = [entry.filename for entry in entries]
+                if (
+                    len(entries) > 500
+                    or len(names) != len(set(names))
+                    or "[Content_Types].xml" not in names
+                    or "word/document.xml" not in names
+                ):
+                    raise ValueError("Invalid or excessive DOCX archive structure")
+                total_uncompressed = 0
+                for entry in entries:
+                    if entry.flag_bits & 0x1:
+                        raise ValueError("Encrypted DOCX archive entries are not supported")
+                    if entry.file_size < 0 or entry.compress_size < 0:
+                        raise ValueError("Invalid DOCX archive member size")
+                    total_uncompressed += entry.file_size
+                    if entry.file_size > 30 * 1024 * 1024:
+                        raise ValueError("A DOCX archive member exceeds the extraction limit")
+                    if (
+                        entry.file_size > 1024 * 1024
+                        and (entry.compress_size == 0 or entry.file_size / entry.compress_size > 1000)
+                    ):
+                        raise ValueError("DOCX compression ratio exceeds the safe limit")
+                if total_uncompressed > 80 * 1024 * 1024:
+                    raise ValueError("DOCX expanded archive size exceeds the extraction limit")
+        except zipfile.BadZipFile as exc:
             raise HTTPException(status_code=415, detail="The uploaded resume is not a valid DOCX file.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail="The DOCX file is structurally invalid or exceeds safe extraction limits.") from exc
     if suffix in {".jpg", ".jpeg"} and not content.startswith(b"\xff\xd8\xff"):
         raise HTTPException(status_code=415, detail="The uploaded reference photo is not a valid JPEG file.")
     if suffix == ".png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -74,10 +99,39 @@ def _read_upload(upload: UploadFile, *, kind: str, maximum_bytes: int) -> tuple[
 
 
 
-def _latest_result(db: Session, application_id: int):
+def _latest_result(db: Session, application: Application, job: Job):
+    """Return only the ATS result for this application's current inputs.
+
+    Older scorer/config/JD/resume results remain available in history but are
+    never presented as the active evaluation.
+    """
+    if job is None:
+        return None
+    config = job.ats_config or {}
+    criteria = config.get("criteria") or {}
+    if not application.resume_sha256 or not is_hr_approved_config(config):
+        return None
+    try:
+        config_version = int(config["version"])
+        jd_version_number = int(config["jd_version_number"])
+        jd_role = criteria["jd_role"]
+        jd_content_sha256 = config["jd_content_sha256"]
+        if not jd_role or not jd_content_sha256:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
     return (
         db.query(ATSResult)
-        .filter(ATSResult.application_id == application_id)
+        .filter(
+            ATSResult.application_id == application.id,
+            ATSResult.resume_fingerprint == application.resume_sha256,
+            ATSResult.scoring_version == SCORING_VERSION,
+            ATSResult.config_version == config_version,
+            ATSResult.config_fingerprint == config["fingerprint"],
+            ATSResult.jd_role == jd_role,
+            ATSResult.jd_version_number == jd_version_number,
+            ATSResult.jd_content_sha256 == jd_content_sha256,
+        )
         .order_by(ATSResult.id.desc())
         .first()
     )
@@ -108,6 +162,7 @@ def _serialize_result(result: ATSResult | None):
         "evidence": result.evidence,
         "candidate_evidence": result.evidence.get("candidate_evidence"),
         "job_fit_assessment": result.evidence.get("job_fit_assessment"),
+        "evidence_validation_diagnostics": result.evidence.get("evidence_validation_diagnostics", []),
         "explanation": result.explanation,
         "scoring_version": result.scoring_version,
         "config_version": result.config_version,
@@ -121,7 +176,7 @@ def _serialize_result(result: ATSResult | None):
 
 
 def _serialize_application(application: Application, job: Job, include_history: bool = False, db: Session | None = None):
-    result = _latest_result(db, application.id) if db is not None else None
+    result = _latest_result(db, application, job) if db is not None else None
     payload = {
         "id": application.id,
         "job_id": job.id,
@@ -171,8 +226,23 @@ def _candidate_query(
     screening_status: str | None,
     processing_status: str | None = None,
 ):
+    # Select the newest result matching the current resume and the
+    # currently HR-approved scorer/config/JD identity. Stale evaluations stay
+    # in history and cannot leak into active filters or score sorting.
     latest = (
         db.query(ATSResult.application_id, func.max(ATSResult.id).label("latest_id"))
+        .join(Application, Application.id == ATSResult.application_id)
+        .join(Job, Job.id == Application.job_id)
+        .filter(
+            ATSResult.resume_fingerprint == Application.resume_sha256,
+            ATSResult.scoring_version == SCORING_VERSION,
+            Job.ats_config["approval_status"].as_string() == "HR_APPROVED",
+            ATSResult.config_version == Job.ats_config["version"].as_integer(),
+            ATSResult.config_fingerprint == Job.ats_config["fingerprint"].as_string(),
+            ATSResult.jd_role == Job.ats_config["criteria"]["jd_role"].as_string(),
+            ATSResult.jd_version_number == Job.ats_config["jd_version_number"].as_integer(),
+            ATSResult.jd_content_sha256 == Job.ats_config["jd_content_sha256"].as_string(),
+        )
         .group_by(ATSResult.application_id)
         .subquery()
     )
@@ -371,7 +441,7 @@ def get_application_receipt(
         raise HTTPException(status_code=404, detail="Application receipt not found or expired.")
     candidate = db.query(Candidate).filter(Candidate.id == application.candidate_id).first()
     job = db.query(Job).filter(Job.id == application.job_id).first()
-    latest_ats = _latest_result(db, application.id)
+    latest_ats = _latest_result(db, application, job)
     invitation = (
         db.query(AssessmentInvitation)
         .filter(AssessmentInvitation.application_id == application.id)

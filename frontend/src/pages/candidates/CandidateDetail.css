@@ -319,3 +319,24 @@
 }
 
 .cp-fit-summary__full-hint { grid-column: 1 / -1; margin-top: 0; }
+
+
+.cp-role-fit-callout,
+.cp-decision-summary {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid #d8e2ed;
+  border-left: 3px solid #6b879f;
+  border-radius: 8px;
+  background: #f7f9fc;
+  color: #354b63;
+}
+.cp-role-fit-callout > strong,
+.cp-decision-summary > strong { display: block; font-size: 11px; font-weight: 800; }
+.cp-role-fit-callout p,
+.cp-decision-summary p { margin: 6px 0 0; font-size: 10px; line-height: 1.55; }
+.cp-role-fit-callout--mismatch { border-left-color: #c58a35; background: #fff9ed; color: #765016; }
+.cp-role-fit-callout--review,
+.cp-decision-summary--review { border-left-color: #6b91bb; background: #f3f7fc; color: #385a7b; }
+.cp-decision-summary { margin: 0 0 12px; }
+.cp-decision-summary > span { display: block; margin-top: 7px; color: #718096; font-size: 9px; line-height: 1.45; }

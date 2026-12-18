@@ -33,7 +33,7 @@ for root in (REPO_ROOT, BACKEND_DIR):
 # Gemini client lifecycle, and strict evidence citation validator.
 from lambda_function import (  # noqa: E402
     build_evidence_extraction_prompt,
-    extract_text,
+    extract_resume_document,
     generate_evidence_content,
     parse_response,
 )
@@ -226,10 +226,10 @@ def process_application(application_id: int) -> int:
             raise ValueError("The downloaded resume does not match the fingerprint stored with the application.")
 
         stage = "EXTRACT_RESUME_TEXT"
-        max_chars = int(os.getenv("MAX_TEXT_CHARS", "30000"))
-        resume_text = extract_text(application.resume_file_name or application.resume_s3_key, resume_bytes)[:max_chars]
-        if not resume_text.strip():
-            raise ValueError("No selectable text was extracted. This resume may be scanned and require OCR.")
+        resume_text, resume_pages = extract_resume_document(
+            application.resume_file_name or application.resume_s3_key,
+            resume_bytes,
+        )
 
         stage = "GEMINI_EXTRACTION"
         prompt = build_evidence_extraction_prompt(criteria, jd_text, resume_text)
@@ -239,7 +239,7 @@ def process_application(application_id: int) -> int:
             raise ValueError("Gemini returned an empty evidence extraction.")
 
         stage = "VALIDATE_EVIDENCE_AND_SCORE"
-        extracted = parse_response(response_text, resume_text, jd_text)
+        extracted = parse_response(response_text, resume_text, jd_text, resume_pages=resume_pages)
         if extracted.get("job_fit_assessment") is None:
             raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
         scored = calculate_ats_score(
@@ -270,6 +270,7 @@ def process_application(application_id: int) -> int:
                 if extracted.get("job_fit_assessment") is not None
                 else None
             ),
+            "evidence_validation_diagnostics": extracted.get("evidence_validation_diagnostics") or [],
             "evidence_based_reasoning": scored["explanation"],
             "jd_role": jd_role,
             "jd_version_number": jd_version_number,
