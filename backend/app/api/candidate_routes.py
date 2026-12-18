@@ -133,6 +133,7 @@ def _serialize_result(result: ATSResult | None):
         "evidence": result.evidence,
         "candidate_evidence": result.evidence.get("candidate_evidence"),
         "job_fit_assessment": result.evidence.get("job_fit_assessment"),
+        "evidence_validation_diagnostics": result.evidence.get("evidence_validation_diagnostics", []),
         "explanation": result.explanation,
         "scoring_version": result.scoring_version,
         "config_version": result.config_version,
