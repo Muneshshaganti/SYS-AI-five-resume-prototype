@@ -135,3 +135,13 @@ The assessment module now persists blueprints, sections, questions and question-
 - When the threshold is met despite unresolved criteria, the result is labelled provisional/manual review, only determinate verified weight is used in the normalized provisional score, and the unresolved items remain visible for HR verification.
 - Candidate Management shows `Score withheld` when no overall ATS score exists. Candidate Detail does not render verified contribution points in the score ring. Neither a withheld score nor missing/invalid evidence is a rejection signal. HR remains responsible for the final decision.
 - Before using the 2.12.0 results, reprocess applications with the local reprocessor after the API/worker code versions are aligned. New results use a distinct scorer identity and preserve historical results.
+
+## Granular source-evidence validation (ATS scorer 2.13.0)
+
+- Gemini is instructed and schema-constrained to use the exact citation source label `Resume`, verbatim resume excerpts, and the physical 1-based PDF page. DOCX citations use `page=null`.
+- Candidate-profile citations are checked independently. Unsupported citations are removed individually; valid excerpts and supported records remain available. A wholly unsupported weighted evidence object still fails closed.
+- Each positive skill, project and certification assessment is validated independently. If all of its citations fail source/page/project-link checks, only that assessment is changed to `INSUFFICIENT_EVIDENCE`; valid peer requirements retain their assessment and weight share.
+- Project and certification assessments must remain linked to a separately extracted, source-verified project or credential excerpt. PDF page verification remains strict; matching text elsewhere in the PDF does not repair a wrong page citation.
+- Safe diagnostic metadata records category, requirement, citation index, failure reason and action. Resume excerpts are not copied into diagnostic records. Diagnostics are retained with the ATS result and exposed in candidate details.
+- Unsupported month-level experience dates are cleared individually while the source-verified role and any independently supported date remain intact. The normal evidence-coverage threshold and HR approval requirements are unchanged.
+- Reprocess old results only after the API and worker both run scorer `2.13.0`. Historical result records are preserved under their previous result identities.
