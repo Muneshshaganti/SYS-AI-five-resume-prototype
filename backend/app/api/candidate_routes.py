@@ -105,6 +105,8 @@ def _latest_result(db: Session, application: Application, job: Job):
     Older scorer/config/JD/resume results remain available in history but are
     never presented as the active evaluation.
     """
+    if job is None:
+        return None
     config = job.ats_config or {}
     criteria = config.get("criteria") or {}
     if not application.resume_sha256 or not is_hr_approved_config(config):
