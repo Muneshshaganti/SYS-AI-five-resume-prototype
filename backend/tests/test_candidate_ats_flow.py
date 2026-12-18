@@ -4,7 +4,9 @@ import os
 import time
 import unittest
 import csv
-from io import StringIO
+import zipfile
+from io import BytesIO, StringIO
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -31,6 +33,8 @@ from app.models.user import Role, User
 from app.schemas.ats import ATSJobCriteria, ATSWeights, ATSThresholds, SkillRequirement
 from app.services.ats_scoring import SCORING_VERSION, build_result_identity, configuration_fingerprint
 from app.core.security import hash_password
+from app.api.candidate_routes import _read_upload
+from fastapi import HTTPException
 from jd_versioning import calculate_content_hash
 
 
@@ -155,6 +159,37 @@ class CandidateATSFlowTests(unittest.TestCase):
             db.commit()
             db.refresh(application)
             return candidate.id, application.id
+
+    def test_docx_upload_rejects_zip_bomb_before_accepting_resume(self):
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml", "A" * (4 * 1024 * 1024))
+        upload = SimpleNamespace(
+            filename="resume.docx",
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            file=BytesIO(buffer.getvalue()),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _read_upload(
+                upload,
+                kind="resume",
+                maximum_bytes=10 * 1024 * 1024,
+            )
+        self.assertEqual(raised.exception.status_code, 413)
+
+    def test_docx_upload_rejects_archive_missing_required_parts(self):
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/styles.xml", "<styles/>")
+        upload = SimpleNamespace(
+            filename="resume.docx",
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            file=BytesIO(buffer.getvalue()),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _read_upload(upload, kind="resume", maximum_bytes=10 * 1024 * 1024)
+        self.assertEqual(raised.exception.status_code, 413)
 
     def test_public_open_jobs_and_multipart_application_preserve_existing_profile(self):
         job_id = self.add_job()
