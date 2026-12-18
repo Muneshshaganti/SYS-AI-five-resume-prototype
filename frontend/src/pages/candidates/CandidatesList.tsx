@@ -50,7 +50,10 @@ const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDE
 
 function verifiedContribution(result: ATSResult | null | undefined) {
   const categories = Object.values(result?.breakdown || {});
-  const scored = categories.filter((category) => category.weighted_points != null);
+  const scored = categories.filter((category) => (
+    category.evidence_status === 'SCORED'
+    && category.weighted_points != null
+  ));
   return scored.length
     ? scored.reduce((total, category) => total + Number(category.weighted_points || 0), 0)
     : null;
