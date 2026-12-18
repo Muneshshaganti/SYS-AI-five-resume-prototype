@@ -909,7 +909,9 @@ class DeterministicATSScoringTests(unittest.TestCase):
             weights,
             candidate_work_preferences=CandidateWorkPreferences(current_location="India"),
         )
-        self.assertEqual(result["category_scores"]["location"]["score"], 0.0)
+        self.assertEqual(result["category_scores"]["location"]["evidence_status"], "PENDING_EVIDENCE")
+        self.assertIsNone(result["category_scores"]["location"]["score"])
+        self.assertIsNone(result["overall_score"])
 
     def test_city_only_candidate_location_matches_detailed_approved_region(self):
         criteria = ATSJobCriteria(
