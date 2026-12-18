@@ -345,8 +345,10 @@ export default function CandidateDetail() {
   const hasVerifiedContribution = fullyVerifiedCategories.some(
     (category) => category?.weighted_points != null,
   );
+  // Never turn a verified subtotal into a score-ring value. When coverage
+  // is insufficient, the score remains visibly withheld.
   const normalizedScore = currentScore == null
-    ? Math.max(0, Math.min(100, verifiedWeightedContribution))
+    ? 0
     : Math.max(0, Math.min(100, currentScore));
   const latestProcessingEvent = activeApplication?.processing_history?.slice(-1)[0];
   const latestProcessingDetails = latestProcessingEvent?.details || {};
@@ -589,11 +591,9 @@ export default function CandidateDetail() {
                 : `ATS score ${currentScore.toFixed(1)} out of 100`}
             >
               <div className="cp-score-ring__inner">
-                <strong>{currentScore == null
-                  ? hasVerifiedContribution ? verifiedWeightedContribution.toFixed(1) : '—'
-                  : currentScore.toFixed(1)}</strong>
+                <strong>{currentScore == null ? '—' : currentScore.toFixed(1)}</strong>
                 <span>{currentScore == null
-                  ? hasVerifiedContribution ? 'Verified points / 100' : 'Score withheld'
+                  ? 'Score withheld'
                   : provisionalScore ? 'Provisional / 100' : '/ 100'}</span>
               </div>
             </div>
@@ -612,10 +612,10 @@ export default function CandidateDetail() {
           </div>
           <div className="cp-human-review-note">
             <ShieldAlert size={17} />
-            <p>{currentScore == null && hasVerifiedContribution
-              ? `The overall ATS score is withheld because only ${result.coverage_weight_pct.toFixed(1)}% of applicable weight has verified evidence. The ring shows ${verifiedWeightedContribution.toFixed(2)} weighted contribution points only; this is not an overall ATS score. HR must verify unresolved categories.`
+            <p>{currentScore == null
+              ? `No ATS score is published because only ${result.coverage_weight_pct.toFixed(1)}% of applicable scoring weight has verified evidence. The score is withheld, not zero. This is not a rejection signal. HR must resolve the outstanding evidence before using an ATS score in the recruitment review.`
               : provisionalScore
-                ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Categories marked Pending Evidence, Invalid Evidence or Manual Review are excluded from the score. HR must verify or complete those items before a final hiring decision.`
+                ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Unresolved categories are excluded from the score and remain visible for HR verification. Do not make a rejection decision from missing or invalid evidence.`
                 : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
           </div>
           <p className="cp-muted cp-small mt-8">{result.explanation}</p>
@@ -646,13 +646,13 @@ export default function CandidateDetail() {
                   <tr key={key}>
                     <td>{label}</td>
                     <td className="cp-score-table__number">
-                      {category?.score != null
+                      {category?.evidence_status === 'SCORED' && category.score != null
                         ? formatScore(category.score)
-                        : category?.evidence_status === 'INVALID_EVIDENCE' || category?.evidence_status === 'MANUAL_REVIEW'
-                          ? 'Verify evidence'
-                          : category?.evidence_status === 'PENDING_EVIDENCE'
-                            ? 'Awaiting evidence'
-                            : formatScore(category?.score)}
+                        : category?.evidence_status === 'PENDING_EVIDENCE'
+                          ? 'Awaiting evidence'
+                          : category?.weight === 0 || category?.evidence_status === 'NOT_APPLICABLE'
+                            ? 'Not scored'
+                            : 'Verify evidence'}
                     </td>
                     <td>{category?.weight ?? 0}%</td>
                     <td>{category?.weighted_points == null ? '—' : category.weighted_points.toFixed(2)}</td>
