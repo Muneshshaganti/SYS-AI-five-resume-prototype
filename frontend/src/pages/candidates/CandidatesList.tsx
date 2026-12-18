@@ -7,6 +7,7 @@ type ATSCategory = {
   score?: number | null;
   weight?: number;
   weighted_points?: number | null;
+  verified_weighted_points?: number;
   evidence_status?: string;
   explanation?: string;
 };
@@ -50,12 +51,17 @@ const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDE
 
 function verifiedContribution(result: ATSResult | null | undefined) {
   const categories = Object.values(result?.breakdown || {});
-  const scored = categories.filter((category) => (
-    category.evidence_status === 'SCORED'
-    && category.weighted_points != null
+  const verified = categories.filter((category) => (
+    category.verified_weighted_points != null
+    || (category.evidence_status === 'SCORED' && category.weighted_points != null)
   ));
-  return scored.length
-    ? scored.reduce((total, category) => total + Number(category.weighted_points || 0), 0)
+  return verified.length
+    ? verified.reduce(
+      (total, category) => total + Number(
+        category.verified_weighted_points ?? category.weighted_points ?? 0
+      ),
+      0,
+    )
     : null;
 }
 
@@ -84,7 +90,8 @@ function scoreHint(result: ATSResult | null | undefined, processingStatus: strin
     .map(([key]) => reviewLabels[key] || key);
 
   if (result && result.total_score == null && contribution != null) {
-    return 'Not an ATS score · ' + coverage + ' of applicable weight verified · HR review required; this is not a rejection. Verify ' +
+    return 'Score withheld · ' + coverage + ' of applicable weight verified · verified contribution ' +
+      contribution.toFixed(1) + ' pts (not an ATS score) · HR review required; not a rejection. Verify ' +
       (reviewCategories.join(', ') || 'remaining evidence') + ' in candidate details';
   }
   if (result?.total_score != null) {
