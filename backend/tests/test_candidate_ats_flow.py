@@ -888,6 +888,10 @@ class CandidateATSFlowTests(unittest.TestCase):
             ).one()
             self.assertEqual(legacy.overall_score, 72.0)
 
+        dashboard = self.client.get("/api/v1/dashboard/stats", headers=self.login())
+        self.assertEqual(dashboard.status_code, 200, dashboard.text)
+        self.assertEqual(dashboard.json()["ats_completed"], 0)
+
     def test_outdated_worker_failure_is_ignored_for_a_newer_scorer_run(self):
         job_id = self.add_job()
         _candidate_id, application_id = self.add_application(job_id)
