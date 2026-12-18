@@ -1138,6 +1138,88 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["invalid_categories"], [])
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Figma")
 
+    def test_pdf_line_end_hyphenation_is_normalized_for_resume_citations(self):
+        resume = "Built micro-\\nservices APIs using Python."
+        excerpt = "Built microservices APIs using Python."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{"name": "Microservices", "evidence": [{
+                    "source": "Resume", "text": excerpt, "page": 1, "section": "Projects",
+                }]}],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Microservices",
+                    "status": "MATCH",
+                    "rationale": "The resume explicitly describes microservices implementation.",
+                    "evidence": [{
+                        "source": "Resume", "text": excerpt, "page": 1, "section": "Projects",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Microservices")
+
+    def test_citation_does_not_match_a_substring_inside_a_different_skill(self):
+        resume = "JavaScript developer building responsive web applications."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{"name": "Java", "evidence": [{
+                    "source": "Resume", "text": "Java", "page": 1, "section": "Skills",
+                }]}],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Java",
+                    "status": "MATCH",
+                    "rationale": "Claimed evidence.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Java", "page": 1, "section": "Skills",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], ["skills"])
+        self.assertIsNone(parsed["candidate_evidence"].skills)
+        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+
+    def test_csharp_cpp_and_dotnet_tokens_remain_valid_citations(self):
+        resume = "Built services with C#, C++, and .NET."
+        payload = {
+            "candidate_evidence": {
+                "skills": [
+                    {"name": "C#", "evidence": [{"source": "Resume", "text": "C#", "page": 1, "section": "Skills"}]},
+                    {"name": "C++", "evidence": [{"source": "Resume", "text": "C++", "page": 1, "section": "Skills"}]},
+                    {"name": ".NET", "evidence": [{"source": "Resume", "text": ".NET", "page": 1, "section": "Skills"}]},
+                ],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {"skills": [], "projects": [], "certifications": []},
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], [])
+
     def test_insufficient_requirement_keeps_a_conservative_provisional_category_score(self):
         criteria = ATSJobCriteria(required_skills=[
             SkillRequirement(name="Figma"),
