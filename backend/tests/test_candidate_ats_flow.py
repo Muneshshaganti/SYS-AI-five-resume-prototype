@@ -642,6 +642,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             [row["application_id"] for row in processing_filter.json()["candidates"]],
             [application_id],
         )
+        # The older scorer result remains in history but is not the active ATS card.
+        self.assertIsNone(processing_filter.json()["candidates"][0]["ats_score"])
 
         result_identity = build_result_identity(
             application_id=application_id, resume_fingerprint="a" * 64,
@@ -825,6 +827,61 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved_fit["projects"][0]["status"], "MATCH")
         self.assertEqual(saved_fit["certifications"][0]["status"], "MATCH")
         self.assertNotIn("recommendation", candidate_payload["applications"][0]["ats_score"])
+
+    def test_processing_failure_is_not_blocked_by_an_old_scorer_result(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            job = db.query(Job).filter(Job.id == job_id).one()
+            config = job.ats_config
+            db.add(ATSResult(
+                application_id=application_id,
+                overall_score=72.0,
+                screening_status="MANUAL_REVIEW",
+                coverage_weight_pct=90.0,
+                scoring_version="2.12.0",
+                config_version=config["version"],
+                result_identity="d" * 64,
+                resume_fingerprint="a" * 64,
+                config_fingerprint=config["fingerprint"],
+                jd_role=config["criteria"]["jd_role"],
+                jd_version_number=config["jd_version_number"],
+                jd_content_sha256=config["jd_content_sha256"],
+                applicable_weight_pct=100.0,
+                human_review_required=True,
+                category_scores={},
+                matched_skills=[],
+                missing_skills=[],
+                evidence={},
+                explanation="Legacy scorer result.",
+            ))
+            db.commit()
+
+        path = "/api/v1/internal/ats/failures"
+        payload = {
+            "application_id": application_id,
+            "resume_fingerprint": "a" * 64,
+            "failure_stage": "MODEL",
+            "failure_code": "MODEL_UNAVAILABLE",
+            "retryable": True,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        headers = {
+            **self.signed_headers("POST", path, body),
+            "Content-Type": "application/json",
+        }
+        response = self.client.post(path, content=body, headers=headers)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "failure_recorded")
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            self.assertEqual(application.processing_status, "FAILED")
+            legacy = db.query(ATSResult).filter(
+                ATSResult.application_id == application_id,
+                ATSResult.scoring_version == "2.12.0",
+            ).one()
+            self.assertEqual(legacy.overall_score, 72.0)
 
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()
