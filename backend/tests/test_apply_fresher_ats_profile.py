@@ -143,7 +143,7 @@ class FresherATSProfileRepairTests(unittest.TestCase):
                 "allowed_locations": [],
             },
         }
-        with self.assertRaisesRegex(ValueError, "No job location"):
+        with self.assertRaisesRegex(ValueError, "No eligible work region"):
             build_fresher_payload(
                 job_title="Java developer",
                 employment_type="full_time",
