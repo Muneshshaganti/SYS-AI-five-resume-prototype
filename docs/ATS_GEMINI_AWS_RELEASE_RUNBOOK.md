@@ -6,7 +6,7 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 HR may configure any weight distribution for each job across the six supported ATS categories. The weights must total 100%, and the saved distribution is preserved exactly; the UI and backend never silently redistribute a percentage. Skills and Certifications can use fixed source-backed JD-fit rubrics when HR has not entered named criteria; Projects use the mandatory five-dimension rubric. Experience, Education and Location require explicit HR-approved targets whenever their weights are positive: experience requires a years/months target, education requires a minimum qualification or relevant field, and location requires eligible regions (including remote roles). Configuration is rejected when any of these rules is missing; setting the category to 0% disables its scoring. Profile presence alone never earns points. The scoring service uses the approved configuration version and fingerprint for each candidate result.
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.11.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.12.0`.
 
 - Gemini extracts the full candidate profile and semantically assesses configured skill/project/certification requirements. For categories with no named criteria, it uses the exact fallback labels `role-relevant technical skills`, `role-relevant project work`, and `role-relevant certifications`. Gemini does not return numeric scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
@@ -30,7 +30,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.11.0`.
+- `SCORING_VERSION` is `2.12.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -215,9 +215,18 @@ For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` f
 
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.11.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.12.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.
 - Approve a new JD version containing the same practical-experience month target and location policy saved in ATS Configuration. Reprocess a test application; do not overwrite prior result history.
 - Verify category breakdown and evidence in Candidate Detail before any AWS deployment.
+
+
+## ATS scorer 2.12.0: partial evidence and score publication
+
+- The scorer keeps each MATCH, PARTIAL and NO_MATCH requirement independently assessable. INSUFFICIENT_EVIDENCE and incomplete assessments do not zero out or erase other verified requirements.
+- Incomplete categories remain in Manual Review and do not publish a category score. Their determinately verified weight and contribution are tracked separately from the category score.
+- The evidence-coverage threshold gates overall score publication. Below the gate, the API returns no overall score; it must not display a verified contribution subtotal as an ATS score. If sufficient coverage exists while some requirements remain unresolved, the score is explicitly provisional and Manual Review remains required.
+- HR must not treat a withheld score or invalid/missing evidence as an automatic rejection. Review source evidence, the saved JD/configuration version and processing history before recording a decision.
+- The extraction parser now recovers only explicit, source-verifiable education qualifications and month-dated work/internship entries when the model omits those structured sections. It does not infer degree completion, employers, dates, duration, skills or outcomes.
