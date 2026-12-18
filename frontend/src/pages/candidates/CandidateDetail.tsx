@@ -386,9 +386,6 @@ export default function CandidateDetail() {
     missing: fitRequirements.filter((item) => item.status === 'NO_MATCH').length,
     insufficient: fitRequirements.filter((item) => item.status === 'INSUFFICIENT_EVIDENCE').length,
   };
-  const strongestWeightedCategories = [...scoredCategories]
-    .sort((left, right) => (right.category?.weighted_points ?? -1) - (left.category?.weighted_points ?? -1))
-    .slice(0, 2);
   const missingProjectRequirements = (result?.job_fit_assessment?.projects || [])
     .filter((item) => item.status === 'NO_MATCH');
   const incompleteRequirements = fitRequirements
