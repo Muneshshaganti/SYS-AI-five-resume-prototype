@@ -65,17 +65,288 @@ def _decode_json(response_text: str) -> dict[str, Any]:
     return data
 
 
-def _quote_is_source_valid(source: str, quote: Any, resume_pages: list[str] | None) -> bool:
-    """Validate quote text globally and, when supplied, against its cited 1-based PDF page."""
-    if (quote.source or "").strip().casefold() != "resume":
-        return False
+def _quote_validation_reason(
+    source: str,
+    quote: Any,
+    resume_pages: list[str] | None,
+) -> str | None:
+    """Return a safe diagnostic code when a resume citation cannot be verified."""
+    if (getattr(quote, "source", "") or "").strip().casefold() != "resume":
+        return "SOURCE_NOT_RESUME"
     if not _source_contains_excerpt(source, quote.text):
-        return False
+        return "QUOTE_NOT_FOUND_IN_RESUME"
     if quote.page is None or resume_pages is None:
-        return True
+        return None
     if quote.page < 1 or quote.page > len(resume_pages):
-        return False
-    return _source_contains_excerpt(_normalize_source(resume_pages[quote.page - 1]), quote.text)
+        return "PAGE_OUT_OF_RANGE"
+    if not _source_contains_excerpt(
+        _normalize_source(resume_pages[quote.page - 1]), quote.text
+    ):
+        return "QUOTE_NOT_FOUND_ON_CITED_PAGE"
+    return None
+
+
+def _quote_is_source_valid(source: str, quote: Any, resume_pages: list[str] | None) -> bool:
+    """Boolean compatibility wrapper for strict full-source and physical-page validation."""
+    return _quote_validation_reason(source, quote, resume_pages) is None
+
+
+def _append_evidence_diagnostic(
+    diagnostics: list[dict[str, Any]],
+    *,
+    category: str,
+    evidence_kind: str,
+    requirement: str,
+    quote_index: int | None,
+    reason_code: str,
+    action: str,
+) -> None:
+    """Record only safe metadata; never copy resume excerpts into diagnostics."""
+    diagnostics.append({
+        "category": category,
+        "evidence_kind": evidence_kind,
+        "requirement": (requirement or category)[:160],
+        "quote_index": quote_index,
+        "reason_code": reason_code,
+        "action": action,
+    })
+
+
+def _filter_model_quotes(
+    item: Any,
+    *,
+    source: str,
+    resume_pages: list[str] | None,
+    category: str,
+    evidence_kind: str,
+    requirement: str,
+    diagnostics: list[dict[str, Any]],
+) -> tuple[Any, int, int]:
+    """Keep each independently verified quote and discard only unsupported citations."""
+    original_quotes = list(getattr(item, "evidence", None) or [])
+    valid_quotes = []
+    for quote_index, quote in enumerate(original_quotes):
+        reason = _quote_validation_reason(source, quote, resume_pages)
+        if reason is None:
+            valid_quotes.append(quote)
+        else:
+            _append_evidence_diagnostic(
+                diagnostics,
+                category=category,
+                evidence_kind=evidence_kind,
+                requirement=requirement,
+                quote_index=quote_index,
+                reason_code=reason,
+                action="QUOTE_DROPPED",
+            )
+    return item.model_copy(update={"evidence": valid_quotes}), len(original_quotes), len(valid_quotes)
+
+
+def _sanitize_candidate_evidence(
+    evidence: CandidateEvidence,
+    *,
+    source: str,
+    resume_pages: list[str] | None,
+    fit_assessment: JobFitAssessment | None,
+    diagnostics: list[dict[str, Any]],
+) -> tuple[CandidateEvidence, list[str]]:
+    """Filter candidate-profile citations individually; only wholly unsupported scored fields fail closed."""
+    invalid_categories: list[str] = []
+    updates: dict[str, Any] = {}
+    semantic_categories = {"skills", "projects", "certifications"}
+
+    for category in ("skills", "experience", "education", "projects", "certifications", "location"):
+        value = getattr(evidence, category)
+        if value is None:
+            continue
+
+        total_original = 0
+        total_valid = 0
+        if isinstance(value, list):
+            kept_items = []
+            for item in value:
+                label = (
+                    getattr(item, "name", None)
+                    or getattr(item, "title", None)
+                    or category
+                )
+                clean_item, original_count, valid_count = _filter_model_quotes(
+                    item,
+                    source=source,
+                    resume_pages=resume_pages,
+                    category=category,
+                    evidence_kind="candidate_evidence",
+                    requirement=str(label),
+                    diagnostics=diagnostics,
+                )
+                total_original += original_count
+                total_valid += valid_count
+                if valid_count:
+                    kept_items.append(clean_item)
+            updates[category] = kept_items
+        else:
+            label = (
+                getattr(value, "location", None)
+                or getattr(value, "qualification", None)
+                or category
+            )
+            clean_value, original_count, valid_count = _filter_model_quotes(
+                value,
+                source=source,
+                resume_pages=resume_pages,
+                category=category,
+                evidence_kind="candidate_evidence",
+                requirement=str(label),
+                diagnostics=diagnostics,
+            )
+            total_original += original_count
+            total_valid += valid_count
+            nested_updates: dict[str, Any] = {}
+            for nested_name in ("positions", "records"):
+                nested_items = getattr(value, nested_name, None)
+                if nested_items is None:
+                    continue
+                kept_nested = []
+                for nested_item in nested_items or []:
+                    nested_label = (
+                        getattr(nested_item, "role_title", None)
+                        or getattr(nested_item, "qualification", None)
+                        or f"{category} record"
+                    )
+                    clean_nested, nested_original, nested_valid = _filter_model_quotes(
+                        nested_item,
+                        source=source,
+                        resume_pages=resume_pages,
+                        category=category,
+                        evidence_kind="candidate_evidence",
+                        requirement=str(nested_label),
+                        diagnostics=diagnostics,
+                    )
+                    total_original += nested_original
+                    total_valid += nested_valid
+                    if not nested_valid:
+                        continue
+
+                    if nested_name == "positions" and not experience_position_dates_are_evidence_backed(clean_nested):
+                        date_updates = {}
+                        for field in ("start_date", "end_date"):
+                            if getattr(clean_nested, field, None):
+                                date_updates[field] = None
+                                _append_evidence_diagnostic(
+                                    diagnostics,
+                                    category=category,
+                                    evidence_kind="candidate_evidence",
+                                    requirement=str(nested_label),
+                                    quote_index=None,
+                                    reason_code="ROLE_DATES_NOT_SUPPORTED_BY_CITATION",
+                                    action="DATE_VALUE_CLEARED",
+                                )
+                        if date_updates:
+                            clean_nested = clean_nested.model_copy(update=date_updates)
+                    kept_nested.append(clean_nested)
+                nested_updates[nested_name] = kept_nested
+
+            updates[category] = clean_value.model_copy(update=nested_updates) if nested_updates else clean_value
+
+        if total_original and not total_valid:
+            # Semantic skill/project/certification scoring is based on the
+            # separately validated job-fit assessments when that contract exists.
+            # Legacy extraction-only payloads still fail closed.
+            if category not in semantic_categories or fit_assessment is None:
+                invalid_categories.append(category)
+                updates[category] = None
+
+    return evidence.model_copy(update=updates), invalid_categories
+
+
+def _sanitize_job_fit_assessment(
+    fit_assessment: JobFitAssessment | None,
+    *,
+    source: str,
+    resume_pages: list[str] | None,
+    candidate_evidence: CandidateEvidence,
+    diagnostics: list[dict[str, Any]],
+) -> JobFitAssessment | None:
+    """Validate each positive semantic assessment independently, preserving supported peers."""
+    if fit_assessment is None:
+        return None
+
+    linked_quotes = {
+        "projects": [
+            quote.text
+            for item in (candidate_evidence.projects or [])
+            for quote in item.evidence
+        ],
+        "certifications": [
+            quote.text
+            for item in (candidate_evidence.certifications or [])
+            for quote in item.evidence
+        ],
+    }
+    updated_lists: dict[str, Any] = {}
+    for category in ("skills", "projects", "certifications"):
+        updated_assessments = []
+        for assessment in getattr(fit_assessment, category):
+            if assessment.status not in {"MATCH", "PARTIAL"}:
+                updated_assessments.append(assessment)
+                continue
+
+            valid_quotes = []
+            for quote_index, quote in enumerate(assessment.evidence):
+                reason = _quote_validation_reason(source, quote, resume_pages)
+                if reason is None and category in {"projects", "certifications"}:
+                    supporting_field = "projects" if category == "projects" else "certifications"
+                    matching_sources = linked_quotes[supporting_field]
+                    if not any(
+                        _source_contains_excerpt(_normalize_source(candidate_quote), quote.text)
+                        for candidate_quote in matching_sources
+                    ):
+                        reason = (
+                            "PROJECT_QUOTE_NOT_LINKED_TO_EXTRACTED_PROJECT"
+                            if category == "projects"
+                            else "CERTIFICATION_QUOTE_NOT_LINKED_TO_EXTRACTED_CREDENTIAL"
+                        )
+                if reason is None:
+                    valid_quotes.append(quote)
+                else:
+                    _append_evidence_diagnostic(
+                        diagnostics,
+                        category=category,
+                        evidence_kind="job_fit_assessment",
+                        requirement=assessment.requirement,
+                        quote_index=quote_index,
+                        reason_code=reason,
+                        action="QUOTE_DROPPED",
+                    )
+
+            if valid_quotes:
+                updated_assessments.append(
+                    assessment.model_copy(update={"evidence": valid_quotes})
+                )
+            else:
+                _append_evidence_diagnostic(
+                    diagnostics,
+                    category=category,
+                    evidence_kind="job_fit_assessment",
+                    requirement=assessment.requirement,
+                    quote_index=None,
+                    reason_code="NO_VALID_SOURCE_CITATION",
+                    action="ASSESSMENT_DOWNGRADED",
+                )
+                rationale = (
+                    assessment.rationale
+                    + " The assessment was changed to INSUFFICIENT_EVIDENCE because none of its cited excerpts passed source and page verification."
+                )[:1000]
+                updated_assessments.append(
+                    assessment.model_copy(update={
+                        "status": "INSUFFICIENT_EVIDENCE",
+                        "evidence": [],
+                        "rationale": rationale,
+                    })
+                )
+        updated_lists[category] = updated_assessments
+
+    return fit_assessment.model_copy(update=updated_lists)
 
 
 MONTH_NAME_PATTERN = (
@@ -357,101 +628,28 @@ def parse_evidence_response(
         else None
     )
     source = _normalize_source(resume_text)
+    diagnostics: list[dict[str, Any]] = []
 
-    invalid_categories: list[str] = []
-    for category in ("skills", "experience", "education", "projects", "certifications", "location"):
-        value = getattr(evidence, category)
-        if value is None:
-            continue
-        items = value if isinstance(value, list) else [value]
-        quotes = []
-        for item in items:
-            quotes.extend(item.evidence)
-            for nested_name in ("positions", "records"):
-                for nested_item in getattr(item, nested_name, []) or []:
-                    quotes.extend(nested_item.evidence)
-        if any(not _quote_is_source_valid(source, quote, resume_pages) for quote in quotes):
-            invalid_categories.append(category)
+    # Candidate profile excerpts are filtered one by one. An unrelated bad
+    # citation no longer invalidates every otherwise-supported item/category.
+    evidence, invalid_categories = _sanitize_candidate_evidence(
+        evidence,
+        source=source,
+        resume_pages=resume_pages,
+        fit_assessment=fit_assessment,
+        diagnostics=diagnostics,
+    )
+    fit_assessment = _sanitize_job_fit_assessment(
+        fit_assessment,
+        source=source,
+        resume_pages=resume_pages,
+        candidate_evidence=evidence,
+        diagnostics=diagnostics,
+    )
 
-    if fit_assessment is not None:
-        project_source_quotes = [
-            _normalize_source(quote.text)
-            for item in (evidence.projects or [])
-            for quote in item.evidence
-        ]
-        certification_source_quotes = [
-            _normalize_source(quote.text)
-            for item in (evidence.certifications or [])
-            for quote in item.evidence
-        ]
-        for category, assessments in (
-            ("skills", fit_assessment.skills),
-            ("projects", fit_assessment.projects),
-            ("certifications", fit_assessment.certifications),
-        ):
-            for assessment in assessments:
-                if assessment.status not in {"MATCH", "PARTIAL"}:
-                    continue
-                unsupported_resume_quote = (
-                    not assessment.evidence
-                    or any(
-                        not _quote_is_source_valid(source, quote, resume_pages)
-                        for quote in assessment.evidence
-                    )
-                )
-                unsupported_project_quote = (
-                    category == "projects"
-                    and any(
-                        not any(
-                            _source_contains_excerpt(project_source, quote.text)
-                            for project_source in project_source_quotes
-                        )
-                        for quote in assessment.evidence
-                    )
-                )
-                unsupported_certification_quote = (
-                    category == "certifications"
-                    and any(
-                        not any(
-                            _source_contains_excerpt(cert_source, quote.text)
-                            for cert_source in certification_source_quotes
-                        )
-                        for quote in assessment.evidence
-                    )
-                )
-                if (
-                    unsupported_resume_quote
-                    or unsupported_project_quote
-                    or unsupported_certification_quote
-                ):
-                    if category not in invalid_categories:
-                        invalid_categories.append(category)
-
-    if evidence.experience and "experience" not in invalid_categories:
-        if any(
-            not experience_position_dates_are_evidence_backed(position)
-            for position in evidence.experience.positions
-        ):
-            invalid_categories.append("experience")
-
-    # Do not retain or score unsupported excerpts. The deterministic scorer
-    # records these categories as INVALID_EVIDENCE and withholds the total.
-    if invalid_categories:
-        sanitized = evidence.model_dump()
-        for category in invalid_categories:
-            sanitized[category] = None
-        evidence = CandidateEvidence.model_validate(sanitized)
-        if fit_assessment is not None:
-            fit_data = fit_assessment.model_dump()
-            # Never retain an unsupported Gemini excerpt for display in HR's
-            # candidate summary. The category remains explicitly review-only.
-            for category in invalid_categories:
-                if category in {"skills", "projects", "certifications"}:
-                    fit_data[category] = []
-            fit_assessment = JobFitAssessment.model_validate(fit_data)
-    # Deterministic source-text recovery is limited to clear education and
-    # month-dated experience lines. It cannot invent skills, certifications,
-    # projects, role fit, or numeric scores.
+    # If an unsupported experience date is cleared above, the supported role
+    # remains available for profile review. Duration scoring will use only
+    # dates/durations still supported by that role's own citations.
     evidence, invalid_categories = _recover_missing_resume_sections(
         evidence,
         invalid_categories,
@@ -463,6 +661,7 @@ def parse_evidence_response(
         "candidate_evidence": evidence,
         "job_fit_assessment": fit_assessment,
         "invalid_categories": invalid_categories,
+        "evidence_validation_diagnostics": diagnostics,
     }
 
 
