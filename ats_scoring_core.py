@@ -157,7 +157,7 @@ def _recover_education(
     all_quotes: list[EvidenceQuote] = []
     ranked: list[tuple[int, str]] = []
     for index, (line, page_number) in enumerate(section):
-        if re.search(r"\\b(?:currently pursuing|pursuing|in progress|expected to graduate|expected graduation)\\b", line, re.I):
+        if re.search(r"\b(?:currently pursuing|pursuing|in progress|expected to graduate|expected graduation)\b", line, re.I):
             continue
         matches: list[tuple[int, str]] = []
         for rank, _label, pattern in EDUCATION_EVIDENCE_PATTERNS:
@@ -179,13 +179,13 @@ def _recover_education(
             next_line, next_page = section[index + 1]
             if not _is_section_heading(next_line):
                 institution_match = re.search(
-                    r"\\b(?:university|college|institute|school)\\b",
+                    r"\b(?:university|college|institute|school)\b",
                     next_line,
                     re.IGNORECASE,
                 )
                 if institution_match:
                     institution = next_line.split("•")[0].strip()
-                    year_matches = re.findall(r"\\b(?:19|20)\\d{2}\\b", next_line)
+                    year_matches = re.findall(r"\b(?:19|20)\d{2}\b", next_line)
                     graduation_year = int(year_matches[-1]) if year_matches else None
                     institution_quote = _source_quote(
                         next_line, next_page, "Education", resume_text, resume_pages
@@ -229,8 +229,8 @@ def _recover_experience(
     all_quotes: list[EvidenceQuote] = []
     for index, (line, page_number) in enumerate(section):
         date_match = re.search(
-            rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s*[-–—]\\s*"
-            rf"({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\b",
+            rf"\b({MONTH_NAME_PATTERN})\.?\s+((?:19|20)\d{{2}})\s*[-–—]\s*"
+            rf"({MONTH_NAME_PATTERN})\.?\s+((?:19|20)\d{{2}})\b",
             line,
             re.IGNORECASE,
         )
@@ -260,8 +260,8 @@ def _recover_experience(
         for next_index in range(index + 1, min(index + 5, len(section))):
             candidate_line, candidate_page = section[next_index]
             if re.search(
-                rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s*[-–—]\\s*"
-                rf"({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\b",
+                rf"\b({MONTH_NAME_PATTERN})\.?\s+((?:19|20)\d{{2}})\s*[-–—]\s*"
+                rf"({MONTH_NAME_PATTERN})\.?\s+((?:19|20)\d{{2}})\b",
                 candidate_line,
                 re.IGNORECASE,
             ):
@@ -279,11 +279,11 @@ def _recover_experience(
             summary_lines.append(candidate_line.lstrip("•▪*- ").strip())
 
         lower_title = title.casefold()
-        if re.search(r"\\bintern(?:ship)?\\b", lower_title):
+        if re.search(r"\bintern(?:ship)?\b", lower_title):
             experience_type = "internship"
-        elif re.search(r"\\bapprentice(?:ship)?\\b", lower_title):
+        elif re.search(r"\bapprentice(?:ship)?\b", lower_title):
             experience_type = "apprenticeship"
-        elif re.search(r"\\btrainee\\b", lower_title):
+        elif re.search(r"\btrainee\b", lower_title):
             experience_type = "trainee"
         else:
             experience_type = "unknown"
