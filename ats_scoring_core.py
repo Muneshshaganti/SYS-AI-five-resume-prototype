@@ -41,7 +41,6 @@ from app.services.ats_scoring import (  # noqa: E402
     configuration_fingerprint,
     validate_criteria_against_jd,
     validate_weighted_criteria_defined,
-    experience_position_dates_are_evidence_backed,
     _date_tokens_in_text,
     _parse_experience_month,
     EDUCATION_EVIDENCE_PATTERNS,
