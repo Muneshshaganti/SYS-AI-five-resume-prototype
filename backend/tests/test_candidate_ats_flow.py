@@ -770,7 +770,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.11.0")
+            self.assertEqual(saved.scoring_version, "2.12.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
