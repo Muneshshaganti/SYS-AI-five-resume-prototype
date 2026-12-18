@@ -12,6 +12,14 @@ This checklist describes the existing S3 → SQS → Lambda workflow and its int
 - On retry, Lambda checks the S3 result for that exact identity, retries DynamoDB persistence and API synchronization, then acknowledges the message only after those writes succeed. SQS partial batch responses must be enabled so failed messages are retried individually.
 - S3, DynamoDB, and PostgreSQL writes are separate operations. S3 result storage and DynamoDB storage are replayable; monitor and reconcile a prolonged API/database outage.
 
+## Resume ingestion and evidence controls
+
+- Upload intake validates PDF/DOCX signatures, MIME type and size. DOCX is a ZIP container, so validation also limits member count, total expanded size, individual member size and extreme compression ratios; duplicate/missing core parts and encrypted members are rejected.
+- PDF extraction is page-aware. Gemini receives explicit physical page boundaries; evidence citations must match both the full resume and the cited 1-based physical PDF page. DOCX physical page numbers are not stable, so DOCX excerpts must use `page=null`.
+- The worker rejects password-protected, damaged, empty, scanned/image-only, over-page-limit and over-text-limit documents with explicit failure codes. It does not silently truncate a resume. OCR for scanned documents is not part of this release.
+- A quotation must be sourced as `Resume`, must exist in the resume text, and for PDFs must be on the cited page. Unsupported categories are excluded from display/scoring rather than represented as zero matched and zero missing requirements.
+- The local reprocessor uses the same extraction function, no-truncation rules and page-aware citation validator as Lambda. Local and AWS results must use the same scorer version.
+
 ## Environment and secrets
 
 Lambda requires:
@@ -24,7 +32,8 @@ Lambda requires:
 - `ATS_SYNC_SECRET_ID` (default `sys-ai/ats-sync-secret`; raw secret or JSON `ATS_SYNC_SECRET` / `secret`, at least 32 characters)
 - `GEMINI_MODEL` (default `gemini-2.5-flash`)
 - `RESULT_PREFIX` (default `screening-results/`)
-- `MAX_TEXT_CHARS` (default 30,000)
+- `MAX_TEXT_CHARS` (default 100,000; the worker rejects larger extracted documents rather than silently truncating them)
+- `MAX_PDF_PAGES` (default 100; PDF documents above this limit fail closed)
 - `PROCESSING_LEASE_SECONDS` (default 960 seconds; longer than the maximum Lambda execution time)
 
 FastAPI requires the same `ATS_SYNC_SECRET` value in its environment. Timestamped signatures expire after five minutes, so both hosts need synchronized clocks. Do not place either secret in source code, event payloads, or logs.
@@ -53,7 +62,7 @@ The FastAPI role needs S3 `PutObject`, `DeleteObject` for failed-upload cleanup,
 - Configure the Lambda event source mapping for `ReportBatchItemFailures`.
 - Set the queue visibility timeout longer than the Lambda timeout and configure an approved redrive policy/DLQ.
 - Keep the processing lease longer than the maximum Lambda execution time. The lease has no heartbeat; a killed worker may block the same identity until expiry.
-- Model/network errors, evidence validation failures, S3/DynamoDB writes, and API synchronization failures return the SQS message as failed. When reachable, the API records a safe failure stage/code in the application history; raw resume text and exception messages are not sent.
+- Retryable Gemini/AWS/network/5xx synchronization failures return the SQS message as failed for retry. Permanent file/configuration/response-contract/scoring failures are recorded with a safe stage and code, the processing claim is released, and the SQS event is acknowledged instead of cycling an unfixable file through the DLQ. If the failure-reporting API itself is unavailable, the message remains retryable. Raw resume text, secrets, and raw exception messages are never sent to the failure history.
 - Confirm S3 notification filters do not loop screening-result writes back into the queue. The handler also ignores keys under `RESULT_PREFIX`.
 
 ## Packaging
