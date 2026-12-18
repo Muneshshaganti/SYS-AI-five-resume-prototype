@@ -428,6 +428,14 @@ class ATSResultSyncRequest(StrictSchema):
 class ATSProcessingFailureRequest(StrictSchema):
     application_id: int = Field(gt=0)
     resume_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    # Failures raised after a validated context is available must be fenced to
+    # that exact run. Context-fetch failures may omit these fields.
+    scoring_version: str | None = Field(default=None, min_length=1, max_length=40)
+    config_version: int | None = Field(default=None, ge=1)
+    config_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    jd_role: str | None = Field(default=None, min_length=1, max_length=80)
+    jd_version_number: int | None = Field(default=None, ge=1)
+    jd_content_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     failure_stage: Literal[
         "CONTEXT", "CONFIGURATION", "RESUME_DOWNLOAD", "RESUME_EXTRACTION",
         "MODEL", "MODEL_RESPONSE", "SCORING", "PERSISTENCE", "SYNCHRONIZATION",
@@ -443,3 +451,21 @@ class ATSProcessingFailureRequest(StrictSchema):
         "RESULT_SYNC_FAILED", "PROCESSING_FAILED",
     ]
     retryable: bool = True
+
+    @model_validator(mode="after")
+    def failure_run_identity_is_complete(self):
+        identity_fields = (
+            self.scoring_version,
+            self.config_version,
+            self.config_fingerprint,
+            self.jd_role,
+            self.jd_version_number,
+            self.jd_content_sha256,
+        )
+        if any(value is not None for value in identity_fields) and not all(
+            value is not None for value in identity_fields
+        ):
+            raise ValueError("A screening failure must include the complete run identity or omit it entirely.")
+        if all(value is not None for value in identity_fields) and self.resume_fingerprint is None:
+            raise ValueError("A screening failure run identity requires its resume fingerprint.")
+        return self
