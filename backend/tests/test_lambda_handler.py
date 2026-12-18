@@ -52,6 +52,11 @@ class TestLambdaHandler(unittest.TestCase):
             self.assertIn(category, prompt.lower())
         self.assertIn("scoring weight is 0", prompt)
         self.assertIn("verbatim excerpt", prompt)
+        self.assertIn("source field to exactly 'Resume'", prompt)
+        self.assertEqual(
+            schema["properties"]["candidate_evidence"]["properties"]["skills"]["items"]["properties"]["evidence"]["items"]["properties"]["source"]["enum"],
+            ["Resume"],
+        )
         self.assertIn("internship", prompt.lower())
         self.assertIn("apprenticeship", prompt.lower())
         self.assertIn("Python calculates duration", prompt)
