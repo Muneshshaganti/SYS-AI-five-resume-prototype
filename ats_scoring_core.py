@@ -359,11 +359,34 @@ def parse_evidence_response(
     source = _normalize_source(resume_text)
 
     invalid_categories: list[str] = []
+    semantic_categories = {"skills", "projects", "certifications"}
+    evidence_data = evidence.model_dump()
+
     for category in ("skills", "experience", "education", "projects", "certifications", "location"):
         value = getattr(evidence, category)
         if value is None:
             continue
         items = value if isinstance(value, list) else [value]
+
+        # Semantic categories are assessed requirement by requirement below.
+        # Remove unsupported profile records without discarding other valid
+        # records in the same category.
+        if category in semantic_categories and fit_assessment is not None:
+            sanitized_items = []
+            for item in items:
+                valid_quotes = [
+                    quote for quote in item.evidence
+                    if _quote_is_source_valid(source, quote, resume_pages)
+                ]
+                if valid_quotes:
+                    item_data = item.model_dump()
+                    item_data["evidence"] = [quote.model_dump() for quote in valid_quotes]
+                    sanitized_items.append(item_data)
+            evidence_data[category] = sanitized_items
+            continue
+
+        # Structured categories are scored as a whole. Legacy semantic
+        # responses without job-fit assessments also remain fail-closed.
         quotes = []
         for item in items:
             quotes.extend(item.evidence)
@@ -372,6 +395,8 @@ def parse_evidence_response(
                     quotes.extend(nested_item.evidence)
         if any(not _quote_is_source_valid(source, quote, resume_pages) for quote in quotes):
             invalid_categories.append(category)
+
+    evidence = CandidateEvidence.model_validate(evidence_data)
 
     if fit_assessment is not None:
         project_source_quotes = [
@@ -384,48 +409,54 @@ def parse_evidence_response(
             for item in (evidence.certifications or [])
             for quote in item.evidence
         ]
-        for category, assessments in (
-            ("skills", fit_assessment.skills),
-            ("projects", fit_assessment.projects),
-            ("certifications", fit_assessment.certifications),
-        ):
-            for assessment in assessments:
-                if assessment.status not in {"MATCH", "PARTIAL"}:
-                    continue
-                unsupported_resume_quote = (
-                    not assessment.evidence
-                    or any(
+        fit_data = fit_assessment.model_dump()
+
+        for category in ("skills", "projects", "certifications"):
+            sanitized_assessments = []
+            source_quotes = (
+                project_source_quotes if category == "projects"
+                else certification_source_quotes if category == "certifications"
+                else []
+            )
+            for assessment in getattr(fit_assessment, category):
+                assessment_data = assessment.model_dump()
+                if assessment.status in {"MATCH", "PARTIAL"}:
+                    invalid_reason = None
+                    if not assessment.evidence:
+                        invalid_reason = "No supporting resume excerpt was supplied."
+                    elif any(
                         not _quote_is_source_valid(source, quote, resume_pages)
                         for quote in assessment.evidence
-                    )
-                )
-                unsupported_project_quote = (
-                    category == "projects"
-                    and any(
+                    ):
+                        invalid_reason = "At least one supporting excerpt could not be verified against the original resume."
+                    elif category in {"projects", "certifications"} and any(
                         not any(
-                            _source_contains_excerpt(project_source, quote.text)
-                            for project_source in project_source_quotes
+                            _source_contains_excerpt(profile_quote, quote.text)
+                            for profile_quote in source_quotes
                         )
                         for quote in assessment.evidence
-                    )
-                )
-                unsupported_certification_quote = (
-                    category == "certifications"
-                    and any(
-                        not any(
-                            _source_contains_excerpt(cert_source, quote.text)
-                            for cert_source in certification_source_quotes
+                    ):
+                        invalid_reason = (
+                            "The supporting excerpt could not be linked to a source-verified "
+                            + ("project record." if category == "projects" else "certification record.")
                         )
-                        for quote in assessment.evidence
-                    )
-                )
-                if (
-                    unsupported_resume_quote
-                    or unsupported_project_quote
-                    or unsupported_certification_quote
-                ):
-                    if category not in invalid_categories:
-                        invalid_categories.append(category)
+
+                    if invalid_reason:
+                        # A bad citation makes only this requirement unresolved.
+                        # No unsupported excerpt is retained or given match credit.
+                        assessment_data["status"] = "INSUFFICIENT_EVIDENCE"
+                        assessment_data["evidence"] = []
+                        assessment_data["rationale"] = (
+                            assessment.rationale.rstrip()
+                            + " "
+                            + invalid_reason
+                            + " HR verification is required; no match credit was assigned."
+                        )[:1000]
+                sanitized_assessments.append(assessment_data)
+
+            fit_data[category] = sanitized_assessments
+
+        fit_assessment = JobFitAssessment.model_validate(fit_data)
 
     if evidence.experience and "experience" not in invalid_categories:
         if any(
@@ -434,8 +465,9 @@ def parse_evidence_response(
         ):
             invalid_categories.append("experience")
 
-    # Do not retain or score unsupported excerpts. The deterministic scorer
-    # records these categories as INVALID_EVIDENCE and withholds the total.
+    # Do not retain unsupported structured evidence. Semantic categories with
+    # Gemini fit assessments are handled per requirement above; other invalid
+    # categories remain explicitly review-only.
     if invalid_categories:
         sanitized = evidence.model_dump()
         for category in invalid_categories:
@@ -443,10 +475,8 @@ def parse_evidence_response(
         evidence = CandidateEvidence.model_validate(sanitized)
         if fit_assessment is not None:
             fit_data = fit_assessment.model_dump()
-            # Never retain an unsupported Gemini excerpt for display in HR's
-            # candidate summary. The category remains explicitly review-only.
             for category in invalid_categories:
-                if category in {"skills", "projects", "certifications"}:
+                if category in semantic_categories:
                     fit_data[category] = []
             fit_assessment = JobFitAssessment.model_validate(fit_data)
     # Deterministic source-text recovery is limited to clear education and
