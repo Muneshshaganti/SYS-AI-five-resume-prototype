@@ -61,6 +61,8 @@ def _decode_json(response_text: str) -> dict[str, Any]:
 
 def _quote_is_source_valid(source: str, quote: Any, resume_pages: list[str] | None) -> bool:
     """Validate quote text globally and, when supplied, against its cited 1-based PDF page."""
+    if (quote.source or "").strip().casefold() != "resume":
+        return False
     if not _source_contains_excerpt(source, quote.text):
         return False
     if quote.page is None or resume_pages is None:
