@@ -270,6 +270,7 @@ def process_application(application_id: int) -> int:
                 if extracted.get("job_fit_assessment") is not None
                 else None
             ),
+            "evidence_validation_diagnostics": extracted.get("evidence_validation_diagnostics") or [],
             "evidence_based_reasoning": scored["explanation"],
             "jd_role": jd_role,
             "jd_version_number": jd_version_number,
