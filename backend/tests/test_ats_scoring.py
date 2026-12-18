@@ -1090,7 +1090,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["coverage_weight_pct"], 60.0)
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
-        self.assertIn("provisional score is withheld", result["explanation"])
+        self.assertIn("overall ATS score is withheld", result["explanation"])
 
     def test_zero_weight_categories_are_neutral_but_all_evidence_is_retained(self):
         criteria = ATSJobCriteria(
