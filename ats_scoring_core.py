@@ -42,6 +42,8 @@ from app.services.ats_scoring import (  # noqa: E402
     validate_criteria_against_jd,
     validate_weighted_criteria_defined,
     experience_position_dates_are_evidence_backed,
+    _date_tokens_in_text,
+    _parse_experience_month,
     EDUCATION_EVIDENCE_PATTERNS,
 )
 
@@ -102,6 +104,8 @@ def _append_evidence_diagnostic(
     action: str,
 ) -> None:
     """Record only safe metadata; never copy resume excerpts into diagnostics."""
+    if len(diagnostics) >= 250:
+        return
     diagnostics.append({
         "category": category,
         "evidence_kind": evidence_kind,
@@ -227,10 +231,14 @@ def _sanitize_candidate_evidence(
                     if not nested_valid:
                         continue
 
-                    if nested_name == "positions" and not experience_position_dates_are_evidence_backed(clean_nested):
+                    if nested_name == "positions":
+                        cited_text = " ".join(quote.text for quote in clean_nested.evidence)
+                        cited_date_tokens = _date_tokens_in_text(cited_text)
                         date_updates = {}
-                        for field in ("start_date", "end_date"):
-                            if getattr(clean_nested, field, None):
+                        for field, is_end in (("start_date", False), ("end_date", True)):
+                            date_value = getattr(clean_nested, field, None)
+                            parsed_date = _parse_experience_month(date_value, is_end=is_end)
+                            if date_value and parsed_date is not None and parsed_date not in cited_date_tokens:
                                 date_updates[field] = None
                                 _append_evidence_diagnostic(
                                     diagnostics,
