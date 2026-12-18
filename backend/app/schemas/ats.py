@@ -210,14 +210,32 @@ class ATSConfigUpdate(StrictSchema):
 
 
 def _normalize_source(value: str) -> str:
-    """Normalize PDF line wrapping and equivalent Unicode punctuation."""
+    """Normalize Unicode typography, PDF wrapping and line-end hyphenation."""
     normalized = unicodedata.normalize("NFKC", value or "").casefold()
     normalized = normalized.replace("\u00ad", "")
     normalized = re.sub(r"[\u2010-\u2015\u2212]", "-", normalized)
     normalized = re.sub(r"[\u2018\u2019\u02bc]", "'", normalized)
     normalized = re.sub(r"[\u201c\u201d]", '"', normalized)
     normalized = normalized.replace("\u2022", " ")
+    # PDF extractors often split a word at a visual line boundary and retain
+    # the line-end hyphen (for example "micro-\nservices"). Remove only
+    # that line-break hyphen; preserve meaningful in-line hyphens.
+    normalized = re.sub(r"(?<=[a-z0-9])-\s*(?:\r\n|\r|\n)\s*(?=[a-z0-9])", "", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _source_contains_excerpt(normalized_source: str, excerpt: str) -> bool:
+    """Match a normalized source excerpt without accepting partial-word hits.
+
+    Both sides are case/Unicode/whitespace normalized. Word boundaries prevent
+    a citation such as "Java" from being accepted from "JavaScript", while
+    still allowing technical tokens such as C#, C++, .NET and Node.js.
+    """
+    normalized_excerpt = _normalize_source(excerpt)
+    if not normalized_excerpt:
+        return False
+    pattern = r"(?<!\w)" + re.escape(normalized_excerpt) + r"(?!\w)"
+    return re.search(pattern, normalized_source, flags=re.UNICODE) is not None
 
 
 class ATSEvaluateApplicationRequest(StrictSchema):
@@ -243,7 +261,7 @@ class ATSEvaluateApplicationRequest(StrictSchema):
             quotes.extend(self.evidence.location.evidence)
 
         for quote in quotes:
-            if _normalize_source(quote.text) not in source:
+            if not _source_contains_excerpt(source, quote.text):
                 raise ValueError(
                     "Every evidence quote must be an exact excerpt from resume_text "
                     "(whitespace and letter case may differ)."
