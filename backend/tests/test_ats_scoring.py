@@ -157,7 +157,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.13.0")
+        self.assertEqual(result["scoring_version"], "2.14.0")
 
     def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
         criteria = ATSJobCriteria(
@@ -1223,7 +1223,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["invalid_categories"], [])
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Microservices")
 
-    def test_pdf_citation_must_match_its_claimed_physical_page(self):
+    def test_pdf_wrong_page_is_repaired_only_when_exact_quote_is_unique(self):
         resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
         payload = {
             "candidate_evidence": {
@@ -1260,9 +1260,14 @@ class DeterministicATSScoringTests(unittest.TestCase):
             resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
         )
         self.assertEqual(parsed["invalid_categories"], [])
-        self.assertEqual(parsed["candidate_evidence"].skills, [])
-        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
-        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].evidence[0].page, 1)
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "MATCH")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence[0].page, 1)
+        self.assertTrue(any(
+            item["reason_code"] == "PDF_PAGE_CITATION_RECOVERED"
+            and item["action"] == "PAGE_CITATION_CORRECTED"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
 
     def test_pdf_page_citations_are_one_based_and_null_page_remains_supported(self):
         resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
@@ -1301,6 +1306,52 @@ class DeterministicATSScoringTests(unittest.TestCase):
             resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
         )
         self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].evidence[0].page, 1)
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence[0].page, 1)
+        self.assertTrue(any(
+            item["reason_code"] == "PDF_PAGE_CITATION_RECOVERED"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
+
+    def test_pdf_quote_repeated_on_multiple_pages_is_not_guessed(self):
+        resume = "Page one: Built Python APIs.\n\fPage two: Built Python APIs."
+        pages = ["Page one: Built Python APIs.", "Page two: Built Python APIs."]
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": None, "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The resume shows Python API implementation.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": None, "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume, resume_pages=pages)
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
+        self.assertTrue(any(
+            item["reason_code"] == "PDF_PAGE_MATCH_AMBIGUOUS"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
 
     def test_non_resume_source_label_is_rejected_even_when_text_appears_in_resume(self):
         resume = "Built Python APIs for the recruitment platform."
@@ -2497,7 +2548,7 @@ UI/UX Design | 2D & 3D Game Design"""
         ))
         self.assertTrue(all("text" not in item for item in parsed["evidence_validation_diagnostics"]))
 
-    def test_pdf_page_mismatch_downgrades_only_the_affected_requirement(self):
+    def test_pdf_page_mismatch_recovers_unique_quote_and_preserves_valid_peer(self):
         resume = "Built Python APIs.\n\nBuilt Java microservices."
         pages = ["Built Python APIs.", "Built Java microservices."]
         response = {
@@ -2524,16 +2575,18 @@ UI/UX Design | 2D & 3D Game Design"""
 
         parsed = parse_evidence_response(json.dumps(response), resume, resume_pages=pages)
 
-        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "MATCH")
         self.assertEqual(parsed["job_fit_assessment"].skills[1].status, "MATCH")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence[0].page, 1)
         self.assertEqual(len(parsed["job_fit_assessment"].skills[1].evidence), 1)
         self.assertTrue(any(
-            item["reason_code"] == "QUOTE_NOT_FOUND_ON_CITED_PAGE"
+            item["reason_code"] == "PDF_PAGE_CITATION_RECOVERED"
             and item["requirement"] == "Python"
+            and item["action"] == "PAGE_CITATION_CORRECTED"
             for item in parsed["evidence_validation_diagnostics"]
         ))
 
-    def test_pdf_citations_require_physical_page_and_non_positive_assessments_drop_quotes(self):
+    def test_pdf_missing_page_is_recovered_and_non_positive_evidence_is_dropped(self):
         resume = "Built Python APIs. Built Java applications."
         response = {
             "candidate_evidence": {
@@ -2589,15 +2642,15 @@ UI/UX Design | 2D & 3D Game Design"""
         )
 
         assessments = parsed["job_fit_assessment"].skills
-        self.assertEqual(assessments[0].status, "INSUFFICIENT_EVIDENCE")
-        self.assertEqual(assessments[0].evidence, [])
+        self.assertEqual(assessments[0].status, "MATCH")
+        self.assertEqual(assessments[0].evidence[0].page, 1)
         self.assertEqual(assessments[1].status, "NO_MATCH")
         self.assertEqual(assessments[1].evidence, [])
         reason_codes = {
             item["reason_code"]
             for item in parsed["evidence_validation_diagnostics"]
         }
-        self.assertIn("PAGE_REQUIRED_FOR_PDF", reason_codes)
+        self.assertIn("PDF_PAGE_CITATION_RECOVERED", reason_codes)
         self.assertIn("UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT", reason_codes)
 
     def test_docx_citations_cannot_claim_unstable_physical_page_numbers(self):
