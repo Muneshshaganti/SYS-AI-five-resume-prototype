@@ -371,7 +371,11 @@ def synchronize_processing_failure(payload: ATSProcessingFailureRequest, db: Ses
         application_id=application.id,
         event_type="ATS_PROCESSING_FAILED",
         status=payload.failure_code,
-        message="Resume screening failed and will follow the configured retry policy.",
+        message=(
+            "Temporary screening failure; the worker will retry this application."
+            if payload.retryable
+            else "Screening stopped because the resume or processing input needs correction; automatic retries were not scheduled."
+        ),
         details={
             "failure_stage": payload.failure_stage,
             "failure_code": payload.failure_code,
