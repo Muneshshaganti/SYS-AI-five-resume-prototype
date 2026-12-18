@@ -59,8 +59,24 @@ def _decode_json(response_text: str) -> dict[str, Any]:
     return data
 
 
-def parse_evidence_response(response_text: str, resume_text: str, jd_text: str | None = None) -> dict[str, Any]:
-    """Validate candidate evidence excerpts; unsupported citations require HR review."""
+def _quote_is_source_valid(source: str, quote: Any, resume_pages: list[str] | None) -> bool:
+    """Validate quote text globally and, when supplied, against its cited 1-based PDF page."""
+    if not _source_contains_excerpt(source, quote.text):
+        return False
+    if quote.page is None or resume_pages is None:
+        return True
+    if quote.page < 1 or quote.page > len(resume_pages):
+        return False
+    return _source_contains_excerpt(_normalize_source(resume_pages[quote.page - 1]), quote.text)
+
+
+def parse_evidence_response(
+    response_text: str,
+    resume_text: str,
+    jd_text: str | None = None,
+    resume_pages: list[str] | None = None,
+) -> dict[str, Any]:
+    """Validate candidate evidence against the full resume and any cited PDF page."""
     del jd_text  # The job criteria come from the saved HR configuration, not Gemini.
     data = _decode_json(response_text)
     expected = {"candidate_evidence", "job_fit_assessment"}
@@ -92,7 +108,7 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
             for nested_name in ("positions", "records"):
                 for nested_item in getattr(item, nested_name, []) or []:
                     quotes.extend(nested_item.evidence)
-        if any(not _source_contains_excerpt(source, quote.text) for quote in quotes):
+        if any(not _quote_is_source_valid(source, quote, resume_pages) for quote in quotes):
             invalid_categories.append(category)
 
     if fit_assessment is not None:
@@ -117,7 +133,7 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
                 unsupported_resume_quote = (
                     not assessment.evidence
                     or any(
-                        not _source_contains_excerpt(source, quote.text)
+                        not _quote_is_source_valid(source, quote, resume_pages)
                         for quote in assessment.evidence
                     )
                 )
