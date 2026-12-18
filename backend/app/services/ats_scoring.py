@@ -258,15 +258,40 @@ def validate_weighted_criteria_defined(
     criteria: ATSJobCriteria | dict[str, Any],
     weights: ATSWeights | dict[str, Any],
 ) -> ATSJobCriteria:
-    """Validate scoring inputs without rewriting or suppressing HR weights.
+    """Require an auditable rule for every positively weighted deterministic category.
 
-    Explicit category criteria are used when HR provides them. Otherwise the
-    scoring pipeline uses a source-verified candidate-profile assessment
-    against the approved JD. A positive weight is always retained and scored;
-    only a category explicitly set to 0% is excluded.
+    Skills and certifications can use their fixed semantic JD-fit rubrics;
+    projects use the mandatory five-dimension rubric. Experience, education,
+    and location need explicit HR-approved targets because profile presence
+    alone must never earn category points.
     """
     criteria = ATSJobCriteria.model_validate(criteria)
     weights = ATSWeights.model_validate(weights)
+    issues: list[str] = []
+    if weights.experience > 0 and (
+        criteria.minimum_experience_years is None
+        and criteria.minimum_relevant_experience_months is None
+    ):
+        issues.append(
+            "Experience has a positive weight but no minimum duration is configured. "
+            "Set a years/months target (including a practical-experience target for internships) or set its weight to 0%."
+        )
+    if weights.education > 0 and not (
+        criteria.minimum_education_level or criteria.relevant_education_fields
+    ):
+        issues.append(
+            "Education has a positive weight but no minimum qualification or relevant field is configured. "
+            "Configure an education criterion or set its weight to 0%."
+        )
+    if weights.location > 0 and not (
+        criteria.location or criteria.allowed_locations
+    ):
+        issues.append(
+            "Location has a positive weight but no allowed location is configured. "
+            "Configure the work location/eligible regions or set its weight to 0%."
+        )
+    if issues:
+        raise ValueError(" ".join(issues))
     return criteria
 
 
@@ -733,6 +758,12 @@ def _score_experience(criteria: ATSJobCriteria, evidence: CandidateEvidence, wei
         return {"score": round(score, 2), "weight": weight, "weighted_points": None, "evidence_status": "SCORED", "explanation": explanation, "evidence": _quote_dicts(relevant_quotes)}
 
     target_years = criteria.minimum_experience_years
+    if target_years is None and criteria.minimum_relevant_experience_months is None:
+        return _empty_category(
+            weight,
+            "MANUAL_REVIEW",
+            "Experience has a positive HR weight but no minimum years/months target is configured. Verified role presence alone is not enough to award points.",
+        )
     if target_years is None:
         if item is None:
             return _empty_category(weight, "PENDING_EVIDENCE", "The resume did not provide an assessable experience profile.")
@@ -916,44 +947,13 @@ def _score_education(criteria: ATSJobCriteria, evidence: CandidateEvidence, weig
     minimum, fields = criteria.minimum_education_level, criteria.relevant_education_fields
     item = evidence.education
     if not minimum and not fields:
-        if item is None:
-            return _empty_category(
-                weight,
-                "PENDING_EVIDENCE",
-                "Education extraction is unavailable; HR must verify this category.",
-            )
-        profile_quotes = list(item.evidence or [])
-        for record in item.records or []:
-            profile_quotes.extend(record.evidence or [])
-        if not _has_evidence(profile_quotes):
-            return _empty_category(
-                weight,
-                "MANUAL_REVIEW",
-                "Education details were extracted but no source excerpt was attached. HR must verify this profile information.",
-            )
-        supported_qualifications = []
-        if item.qualification and _quotes_contain(profile_quotes, item.qualification):
-            supported_qualifications.append(item.qualification)
-        for record in item.records or []:
-            if record.qualification and _has_evidence(record.evidence) and _quotes_contain(record.evidence, record.qualification):
-                supported_qualifications.append(record.qualification)
-        if supported_qualifications:
-            return {
-                "score": 100.0,
-                "weight": weight,
-                "weighted_points": None,
-                "evidence_status": "SCORED",
-                "explanation": (
-                    "Profile-based education score: source-verified education was found. "
-                    "No minimum qualification or field was configured, so this measures the presence of verifiable education evidence, not degree-level suitability."
-                ),
-                "evidence": _quote_dicts(profile_quotes),
-            }
         return _empty_category(
             weight,
             "MANUAL_REVIEW",
-            "Education excerpts exist, but the extracted qualification could not be matched to its supporting source text. HR must verify this category.",
+            "Education has a positive HR weight but no minimum qualification or relevant field is configured. Education presence alone is not a job-fit criterion.",
         )
+    if item is None:
+        return _empty_category(weight, "PENDING_EVIDENCE", "Education extraction is unavailable; HR must verify this category.")
     if item is None:
         return _empty_category(weight, "PENDING_EVIDENCE", "Education evidence is not available.")
 
@@ -1167,12 +1167,10 @@ def _score_location(
     weight: float,
     candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
 ):
-    # Remote roles do not have a geographic matching constraint unless HR
-    # explicitly configures one. A positive HR location weight still remains
-    # active and uses the submitted/resume location as profile evidence.
-    allowed = [] if criteria.remote_allowed else (
-        criteria.allowed_locations or ([criteria.location] if criteria.location else [])
-    )
+    # A positive Location weight is meaningful only when HR defines allowed
+    # regions. Remote eligibility does not make every candidate location a
+    # perfect match; remote roles may still specify eligible countries/regions.
+    allowed = criteria.allowed_locations or ([criteria.location] if criteria.location else [])
 
     preferences = (
         CandidateWorkPreferences.model_validate(candidate_work_preferences)
@@ -1187,22 +1185,10 @@ def _score_location(
     preferred_parts = set().union(*(_location_components(value) for value in preferred_locations)) if preferred_locations else set()
 
     if not allowed:
-        if candidate_location or preferred_locations:
-            return {
-                "score": 100.0,
-                "weight": weight,
-                "weighted_points": None,
-                "evidence_status": "SCORED",
-                "explanation": (
-                    "Profile-based location score: the candidate supplied a current or preferred work location. "
-                    "No job-specific location restriction was configured, so this measures profile availability rather than geographic match."
-                ),
-                "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
-            }
         return _empty_category(
             weight,
-            "PENDING_EVIDENCE",
-            "No candidate work-location preference is available for this weighted profile category.",
+            "MANUAL_REVIEW",
+            "Location has a positive HR weight but no eligible work location is configured. Candidate location presence alone cannot earn location points.",
         )
 
     if candidate_parts.intersection(allowed_parts) or preferred_parts.intersection(allowed_parts):
