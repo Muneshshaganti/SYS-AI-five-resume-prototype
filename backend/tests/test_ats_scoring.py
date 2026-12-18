@@ -1148,7 +1148,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Figma")
 
     def test_pdf_line_end_hyphenation_is_normalized_for_resume_citations(self):
-        resume = "Built micro-\\nservices APIs using Python."
+        resume = "Built micro-\nservices APIs using Python."
         excerpt = "Built microservices APIs using Python."
         payload = {
             "candidate_evidence": {
