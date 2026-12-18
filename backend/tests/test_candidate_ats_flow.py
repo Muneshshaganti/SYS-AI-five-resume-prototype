@@ -667,6 +667,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             },
             "location": {
                 "score": 100, "weight": 10, "weighted_points": 10,
+                "verified_weight_pct": 10, "verified_weighted_points": 10,
+                "verified_requirement_count": 1, "total_requirement_count": 1,
                 "evidence_status": "SCORED", "explanation": "Hyderabad matches the approved location.",
                 "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
             },
