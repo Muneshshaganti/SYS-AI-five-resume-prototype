@@ -883,6 +883,49 @@ class CandidateATSFlowTests(unittest.TestCase):
             ).one()
             self.assertEqual(legacy.overall_score, 72.0)
 
+    def test_outdated_worker_failure_is_ignored_for_a_newer_scorer_run(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            application.processing_status = "PROCESSING"
+            job = db.query(Job).filter(Job.id == job_id).one()
+            config = job.ats_config
+            db.commit()
+
+        path = "/api/v1/internal/ats/failures"
+        payload = {
+            "application_id": application_id,
+            "resume_fingerprint": "a" * 64,
+            "scoring_version": "2.12.0",
+            "config_version": config["version"],
+            "config_fingerprint": config["fingerprint"],
+            "jd_role": config["criteria"]["jd_role"],
+            "jd_version_number": config["jd_version_number"],
+            "jd_content_sha256": config["jd_content_sha256"],
+            "failure_stage": "MODEL",
+            "failure_code": "MODEL_UNAVAILABLE",
+            "retryable": True,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        headers = {
+            **self.signed_headers("POST", path, body),
+            "Content-Type": "application/json",
+        }
+        response = self.client.post(path, content=body, headers=headers)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "stale_failure_ignored")
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            self.assertEqual(application.processing_status, "PROCESSING")
+            self.assertEqual(
+                db.query(ApplicationEvent).filter(
+                    ApplicationEvent.application_id == application_id
+                ).count(),
+                0,
+            )
+
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()
         _candidate_id, application_id = self.add_application(job_id)
