@@ -747,6 +747,14 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
                 }],
             },
+            "evidence_validation_diagnostics": [{
+                "category": "skills",
+                "evidence_kind": "job_fit_assessment",
+                "requirement": "Java",
+                "quote_index": 0,
+                "reason_code": "QUOTE_NOT_FOUND_IN_RESUME",
+                "action": "QUOTE_DROPPED",
+            }],
             "explanation": "Deterministic score. Human review is required.",
             "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
             "recommendation": "Strong match; HR review required",
@@ -780,6 +788,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
             self.assertEqual(saved.evidence["job_fit_assessment"]["skills"][0]["status"], "MATCH")
+            self.assertEqual(saved.evidence["evidence_validation_diagnostics"][0]["requirement"], "Java")
             self.assertIsNone(saved.recommendation)
             self.assertNotIn("recommendation", saved.evidence)
             self.assertEqual(application.status, "APPLIED")
@@ -788,6 +797,10 @@ class CandidateATSFlowTests(unittest.TestCase):
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
         self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
         candidate_payload = candidate_response.json()
+        self.assertEqual(
+            candidate_payload["applications"][0]["ats_score"]["evidence_validation_diagnostics"][0]["requirement"],
+            "Java",
+        )
         saved_profile = candidate_payload["applications"][0]["ats_score"]["candidate_evidence"]
         self.assertEqual(saved_profile["location"]["location"], "Hyderabad")
         self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
