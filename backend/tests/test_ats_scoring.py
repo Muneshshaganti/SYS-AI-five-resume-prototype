@@ -1646,7 +1646,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(config.weights.skills, 100)
         self.assertEqual(config.weights.education, 0)
 
-    def test_positive_location_weight_is_preserved_without_manual_location_criteria(self):
+    def test_positive_location_weight_is_preserved_but_requires_an_allowed_region(self):
         config = ATSConfigUpdate(
             weights=ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100),
             criteria=ATSJobCriteria(
@@ -1656,6 +1656,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(config.weights.location, 100)
         self.assertEqual(config.weights.model_dump()["location"], 100)
+        with self.assertRaisesRegex(ValueError, "Location has a positive weight"):
+            validate_weighted_criteria_defined(config.criteria, config.weights)
 
     def test_generic_database_requirement_matches_a_named_database_engine(self):
         criteria = ATSJobCriteria(required_skills=[SkillRequirement(name="Database")])
