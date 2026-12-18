@@ -49,7 +49,12 @@ MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 ATS_API_BASE_URL = os.getenv("ATS_API_BASE_URL", "").rstrip("/")
 ATS_SYNC_SECRET_ID = os.getenv("ATS_SYNC_SECRET_ID", "sys-ai/ats-sync-secret")
 RESULT_PREFIX = os.getenv("RESULT_PREFIX", "screening-results/")
-MAX_TEXT_CHARS = int(os.getenv("MAX_TEXT_CHARS", "30000"))
+MAX_TEXT_CHARS = int(os.getenv("MAX_TEXT_CHARS", "100000"))
+MAX_PDF_PAGES = int(os.getenv("MAX_PDF_PAGES", "100"))
+if MAX_TEXT_CHARS < 1000:
+    raise ValueError("MAX_TEXT_CHARS must be at least 1000 characters.")
+if MAX_PDF_PAGES < 1:
+    raise ValueError("MAX_PDF_PAGES must be a positive integer.")
 IDEMPOTENCY_TABLE_NAME = os.getenv(
     "IDEMPOTENCY_TABLE_NAME",
     "sys-ai-resume-idempotency"
@@ -130,26 +135,150 @@ def generate_evidence_content(prompt, model=None):
     )
 
 
-def extract_text(filename, raw_bytes):
-    suffix = os.path.splitext(filename.lower())[1]
+class ResumeExtractionError(ValueError):
+    """A permanent resume-format, readability, or configured resource-limit failure."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _pdf_page_has_images(page) -> bool:
+    """Detect common image-only PDF pages that selectable-text extraction cannot read."""
+    try:
+        resources = page.get("/Resources")
+        if hasattr(resources, "get_object"):
+            resources = resources.get_object()
+        xobjects = resources.get("/XObject", {}) if resources else {}
+        if hasattr(xobjects, "get_object"):
+            xobjects = xobjects.get_object()
+        for item in xobjects.values():
+            obj = item.get_object() if hasattr(item, "get_object") else item
+            if str(obj.get("/Subtype", "")) == "/Image":
+                return True
+    except Exception:
+        # Image detection is advisory; the selectable-text check below remains authoritative.
+        return False
+    return False
+
+
+def _docx_text_parts(container) -> list[str]:
+    parts = [paragraph.text for paragraph in getattr(container, "paragraphs", []) if paragraph.text.strip()]
+    for table in getattr(container, "tables", []):
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+    return parts
+
+
+def extract_resume_document(filename: str, raw_bytes: bytes) -> tuple[str, list[str]]:
+    """Extract full resume text and physical PDF pages without silently truncating.
+
+    PDF page citations are 1-based. DOCX has no reliable physical page mapping,
+    so it returns an empty page list and citations must use page=null.
+    """
+    suffix = os.path.splitext((filename or "").lower())[1]
+    if not raw_bytes:
+        raise ResumeExtractionError("RESUME_EMPTY", "The uploaded resume file is empty.")
+
     if suffix == ".pdf":
-        reader = PdfReader(BytesIO(raw_bytes))
-        return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
-    if suffix == ".docx":
-        doc = Document(BytesIO(raw_bytes))
-        parts = [p.text for p in doc.paragraphs]
-        for table in doc.tables:
-            for row in table.rows:
-                parts.append(" | ".join(cell.text for cell in row.cells))
-        return "\n".join(parts).strip()
-    raise ValueError("Unsupported resume type. Only PDF and DOCX are accepted.")
+        try:
+            reader = PdfReader(BytesIO(raw_bytes), strict=False)
+            if reader.is_encrypted:
+                try:
+                    decrypted = reader.decrypt("")
+                except Exception:
+                    decrypted = 0
+                if not decrypted:
+                    raise ResumeExtractionError(
+                        "PDF_PASSWORD_PROTECTED",
+                        "The PDF is password-protected and cannot be screened. Ask the candidate for an unlocked PDF.",
+                    )
+            page_count = len(reader.pages)
+        except ResumeExtractionError:
+            raise
+        except Exception as exc:
+            raise ResumeExtractionError(
+                "PDF_INVALID_OR_DAMAGED",
+                "The PDF could not be read. Ask the candidate to upload a valid, unlocked PDF.",
+            ) from exc
+
+        if page_count == 0:
+            raise ResumeExtractionError("PDF_HAS_NO_PAGES", "The PDF contains no pages.")
+        if page_count > MAX_PDF_PAGES:
+            raise ResumeExtractionError(
+                "PDF_PAGE_LIMIT_EXCEEDED",
+                f"The PDF has {page_count} pages; the supported maximum is {MAX_PDF_PAGES}. No partial screening was performed.",
+            )
+
+        pages: list[str] = []
+        scanned_pages: list[int] = []
+        for page_number, page in enumerate(reader.pages, start=1):
+            try:
+                page_text = (page.extract_text() or "").strip()
+            except Exception as exc:
+                raise ResumeExtractionError(
+                    "PDF_PAGE_EXTRACTION_FAILED",
+                    f"Text extraction failed on PDF page {page_number}. No partial screening was performed.",
+                ) from exc
+            if not page_text and _pdf_page_has_images(page):
+                scanned_pages.append(page_number)
+            pages.append(page_text)
+
+        if scanned_pages:
+            joined = ", ".join(str(number) for number in scanned_pages[:10])
+            raise ResumeExtractionError(
+                "PDF_SCANNED_PAGES",
+                f"PDF pages {joined} contain images but no selectable text. OCR is not enabled; request a text-based resume or use the approved OCR workflow.",
+            )
+        resume_text = "\n\n".join(pages).strip()
+        citation_pages = pages
+
+    elif suffix == ".docx":
+        try:
+            doc = Document(BytesIO(raw_bytes))
+            parts = _docx_text_parts(doc)
+            for section in doc.sections:
+                parts.extend(_docx_text_parts(section.header))
+                parts.extend(_docx_text_parts(section.footer))
+            resume_text = "\n".join(parts).strip()
+        except Exception as exc:
+            raise ResumeExtractionError(
+                "DOCX_INVALID_OR_DAMAGED",
+                "The Word document could not be read. Ask the candidate to upload a valid DOCX file.",
+            ) from exc
+        citation_pages = []
+
+    else:
+        raise ResumeExtractionError(
+            "UNSUPPORTED_RESUME_TYPE",
+            "Unsupported resume type. Only PDF and DOCX are accepted.",
+        )
+
+    if not resume_text:
+        raise ResumeExtractionError(
+            "RESUME_NO_SELECTABLE_TEXT",
+            "No selectable resume text was extracted. The document may be scanned or image-only; no partial ATS score was calculated.",
+        )
+    if len(resume_text) > MAX_TEXT_CHARS:
+        raise ResumeExtractionError(
+            "RESUME_TEXT_LIMIT_EXCEEDED",
+            f"The extracted resume contains {len(resume_text)} characters; the supported limit is {MAX_TEXT_CHARS}. No truncated screening was performed.",
+        )
+    return resume_text, citation_pages
 
 
-def parse_response(text, resume_text=None, jd_text=None):
+def extract_text(filename, raw_bytes):
+    """Compatibility wrapper for callers that need only selectable text."""
+    return extract_resume_document(filename, raw_bytes)[0]
+
+
+def parse_response(text, resume_text=None, jd_text=None, resume_pages=None):
     """Parse only strict candidate evidence; Gemini-generated scores are rejected."""
     if not isinstance(resume_text, str) or not resume_text.strip():
         raise ValueError("Original resume text is required to validate extraction evidence.")
-    return parse_evidence_response(text, resume_text, jd_text)
+    return parse_evidence_response(text, resume_text, jd_text, resume_pages=resume_pages)
 
 
 WEIGHTS = ATS_SCORING_WEIGHTS
@@ -369,7 +498,7 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
         "In job_fit_assessment.certifications, assess every configured required_certifications item exactly once when titles are configured, copying each certification requirement name exactly as written in CONFIGURED CRITERIA. If no titles are configured, always return exactly one assessment named 'role-relevant certifications'. Assess every credential listed under a Certifications or Certifications & Awards section against the APPROVED JOB DESCRIPTION and cite only the exact certification entry. A readable resume with no earned or relevant certification must be NO_MATCH (zero points), not INSUFFICIENT_EVIDENCE. When a credential is listed but issuer, award date or proof is missing, do not invent those details; explain the limitation and use PARTIAL or INSUFFICIENT_EVIDENCE as appropriate. Never treat courses, training topics or ordinary skills as certifications, and never leave the fallback assessment array empty.",
         "For MATCH and PARTIAL assessments, provide at least one exact verbatim resume excerpt that supports the assessment. Certification assessment excerpts must come from the cited certification evidence, not unrelated resume sections. Do not cite the job description as candidate evidence. For NO_MATCH and INSUFFICIENT_EVIDENCE, use an empty evidence list and explain the reason in rationale. Never invent skill use, project contribution, results, dates, certifications or qualifications.",
         "The four assessment statuses are classifications only. Do not calculate numeric scores. Python maps MATCH to full credit, PARTIAL to half credit and NO_MATCH to zero. INSUFFICIENT_EVIDENCE receives zero provisional credit but remains visibly marked for HR verification; other supported items in the category must still be scored. For project scoring Python applies fixed internal dimension importance weights (25/25/20/15/15) and then applies the exact HR-configured Projects category weight. HR's category percentages are never replaced by Gemini.",
-        "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
+        "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote. For PDF resumes, page is the physical 1-based PDF page number containing the excerpt; use null only when the page is genuinely uncertain. For DOCX resumes, always use page=null because physical pagination is not stable.",
         "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
         "For experience, extract each employment, internship, apprenticeship, trainee, freelance, contract or volunteer role as a separate record. Set experience_type only when the resume explicitly identifies the type; otherwise use unknown. Include title, employer, exact start/end dates when stated, factual summary, and verbatim excerpts for role type, role dates, relevant skills and any explicitly stated duration. Do not invent or estimate facts. Python calculates duration only from month-level dates supported by that role’s cited excerpts, merges overlapping periods once, and uses explicit duration evidence only when month-level dates are unavailable. Year-only dates remain pending; do not calculate duration from year-only dates.",
         "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available. Copy each qualification label exactly as written in its own cited resume excerpt; do not expand abbreviations such as B.Tech, B.Des, B.Sc, M.Tech or MCA into a different wording. Each record's qualification and field_of_study must be directly supported by at least one verbatim excerpt attached to that same record. If a qualification is only in progress, label it as such in the evidence text and do not present it as completed. If the resume does not explicitly state a recognized qualification, do not guess or promote a field of study to a degree.",
@@ -527,14 +656,12 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
     resume_fingerprint = hashlib.sha256(raw_bytes).hexdigest()
     if resume_fingerprint != context_data.get("resume_fingerprint"):
         raise ValueError("Resume object fingerprint does not match the candidate application record.")
-    resume_text = extract_text(key, raw_bytes)[:MAX_TEXT_CHARS]
-    if not resume_text.strip():
-        raise ValueError("No selectable resume text was extracted; scanned documents need a separately configured OCR workflow.")
+    resume_text, resume_pages = extract_resume_document(key, raw_bytes)
     prompt = build_evidence_extraction_prompt(criteria, jd["content"], resume_text)
     model_response = generate_evidence_content(prompt)
     if not getattr(model_response, "text", None):
         raise ValueError("Gemini returned an empty evidence extraction.")
-    extracted = parse_response(model_response.text, resume_text, jd["content"])
+    extracted = parse_response(model_response.text, resume_text, jd["content"], resume_pages=resume_pages)
     if extracted.get("job_fit_assessment") is None:
         raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
     scored = calculate_ats_score(
