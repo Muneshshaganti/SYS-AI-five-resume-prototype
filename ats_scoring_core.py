@@ -95,6 +95,11 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
             invalid_categories.append(category)
 
     if fit_assessment is not None:
+        project_source_quotes = [
+            _normalize_source(quote.text)
+            for item in (evidence.projects or [])
+            for quote in item.evidence
+        ]
         certification_source_quotes = [
             _normalize_source(quote.text)
             for item in (evidence.certifications or [])
@@ -115,6 +120,16 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
                         for quote in assessment.evidence
                     )
                 )
+                unsupported_project_quote = (
+                    category == "projects"
+                    and any(
+                        not any(
+                            _source_contains_excerpt(project_source, quote.text)
+                            for project_source in project_source_quotes
+                        )
+                        for quote in assessment.evidence
+                    )
+                )
                 unsupported_certification_quote = (
                     category == "certifications"
                     and any(
@@ -125,7 +140,11 @@ def parse_evidence_response(response_text: str, resume_text: str, jd_text: str |
                         for quote in assessment.evidence
                     )
                 )
-                if unsupported_resume_quote or unsupported_certification_quote:
+                if (
+                    unsupported_resume_quote
+                    or unsupported_project_quote
+                    or unsupported_certification_quote
+                ):
                     if category not in invalid_categories:
                         invalid_categories.append(category)
 
