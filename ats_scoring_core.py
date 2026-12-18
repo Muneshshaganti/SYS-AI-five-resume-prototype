@@ -83,14 +83,6 @@ MONTH_NAME_PATTERN = (
     r"January|February|March|April|May|June|July|August|September|October|November|December|"
     r"Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
 )
-EXPERIENCE_DATE_RANGE = re.compile(
-    rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s*[-–—]|"
-    rf"\\b({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\s+to\\s+"
-    rf"({MONTH_NAME_PATTERN})\\.?\\s+((?:19|20)\\d{{2}})\\b",
-    flags=re.IGNORECASE,
-)
-
-
 def _resume_lines_by_page(resume_text: str, resume_pages: list[str] | None) -> list[tuple[str, int | None]]:
     """Return non-empty source lines with stable 1-based PDF page numbers."""
     if resume_pages:
@@ -192,8 +184,8 @@ def _recover_education(
                 )
                 if institution_match:
                     institution = next_line.split("•")[0].strip()
-                    year_match = re.search(r"\\b(?:19|20)\\d{2}\\b", next_line)
-                    graduation_year = int(year_match.group(0)) if year_match else None
+                    year_matches = re.findall(r"\\b(?:19|20)\\d{2}\\b", next_line)
+                    graduation_year = int(year_matches[-1]) if year_matches else None
                     institution_quote = _source_quote(
                         next_line, next_page, "Education", resume_text, resume_pages
                     )
