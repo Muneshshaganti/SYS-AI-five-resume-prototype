@@ -282,6 +282,13 @@ class ATSCategoryEvaluation(StrictSchema):
     score: float | None = Field(default=None, ge=0, le=100)
     weight: float = Field(ge=0, le=100)
     weighted_points: float | None = Field(default=None, ge=0, le=100)
+    # A category can have some independently verified requirements while
+    # remaining incomplete. These fields report that share without pretending
+    # it is a complete category score or an overall ATS score.
+    verified_weight_pct: float = Field(default=0, ge=0, le=100)
+    verified_weighted_points: float = Field(default=0, ge=0, le=100)
+    verified_requirement_count: int = Field(default=0, ge=0)
+    total_requirement_count: int = Field(default=0, ge=0)
     evidence_status: Literal[
         "SCORED",
         "PENDING_EVIDENCE",
@@ -296,8 +303,21 @@ class ATSCategoryEvaluation(StrictSchema):
     def score_matches_evidence_status(self):
         if self.evidence_status == "SCORED" and self.score is None:
             raise ValueError("SCORED categories must include a score.")
-        if self.evidence_status not in {"SCORED", "MANUAL_REVIEW"} and self.score is not None:
-            raise ValueError("Only scored or provisional manual-review categories may include a score.")
+        if self.evidence_status != "SCORED" and self.score is not None:
+            raise ValueError(
+                "Only fully evidence-verified categories may publish a category score. "
+                "Unresolved categories must report verified contribution separately."
+            )
+        if self.verified_weight_pct > self.weight + 0.0001:
+            raise ValueError("Verified category weight cannot exceed the configured category weight.")
+        if self.verified_weighted_points > self.verified_weight_pct + 0.0001:
+            raise ValueError("Verified weighted contribution cannot exceed its verified category weight.")
+        if self.verified_requirement_count > self.total_requirement_count:
+            raise ValueError("Verified requirement count cannot exceed the total requirement count.")
+        if self.evidence_status == "NOT_APPLICABLE" and (
+            self.verified_weight_pct or self.verified_weighted_points
+        ):
+            raise ValueError("A non-applicable category cannot contribute verified weight or points.")
         return self
 
 
@@ -345,7 +365,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0"} and (
+        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
