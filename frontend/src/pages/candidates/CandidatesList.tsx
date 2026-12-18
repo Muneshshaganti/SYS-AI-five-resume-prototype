@@ -18,6 +18,12 @@ type ATSResult = {
   missing_skills?: string[];
   explanation?: string;
   breakdown?: Record<string, ATSCategory>;
+  candidate_evidence?: {
+    skills: Array<{ name: string; evidence: Array<{ text: string }> }> | null;
+  } | null;
+  job_fit_assessment?: {
+    skills: Array<{ requirement: string; status: 'MATCH' | 'PARTIAL' | 'NO_MATCH' | 'INSUFFICIENT_EVIDENCE' }> | null;
+  } | null;
 };
 
 type CandidateApplication = {
@@ -93,6 +99,24 @@ function scoreHint(result: ATSResult | null | undefined, processingStatus: strin
   if (status === 'FAILED') return 'Screening failed · open Processing History for the failed stage.';
   if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result · check Processing History.';
   return 'No ATS screening result is available yet.';
+}
+
+function roleMismatchHint(result: ATSResult | null | undefined) {
+  const skillCategory = result?.breakdown?.skills;
+  const profileSkills = (result?.candidate_evidence?.skills || [])
+    .filter((item) => Boolean(item.name?.trim()) && item.evidence?.some((quote) => Boolean(quote.text?.trim())));
+  const assessments = result?.job_fit_assessment?.skills || [];
+  if (
+    !skillCategory
+    || Number(skillCategory.weight ?? 0) <= 0
+    || skillCategory.evidence_status !== 'SCORED'
+    || profileSkills.length === 0
+    || assessments.length === 0
+    || assessments.some((item) => !['MATCH', 'PARTIAL', 'NO_MATCH'].includes(item.status))
+    || !assessments.every((item) => item.status === 'NO_MATCH')
+  ) return '';
+  const names = profileSkills.slice(0, 3).map((item) => item.name);
+  return 'Potential role mismatch · verified profile: ' + names.join(', ') + (profileSkills.length > 3 ? ', +' + (profileSkills.length - 3) + ' more' : '');
 }
 
 function screeningLabel(result: ATSResult | null | undefined, processingStatus: string) {
@@ -437,11 +461,15 @@ export default function CandidatesList() {
                     <span className={screeningBadgeClass(row.ats_score, row.processing_status)}>
                       {screeningLabel(row.ats_score, row.processing_status)}
                     </span>
-                    {row.ats_score?.total_score != null && (
+                    {roleMismatchHint(row.ats_score) ? (
+                      <div className="text-xs mt-4" style={{ color: '#8a5a16', maxWidth: 230, lineHeight: 1.4 }}>
+                        {roleMismatchHint(row.ats_score)}
+                      </div>
+                    ) : row.ats_score?.total_score != null ? (
                       <div className="text-xs text-slate mt-4">
                         Human review required
                       </div>
-                    )}
+                    ) : null}
                   </td>
                   <td>{statusLabel(row.status)}</td>
                   <td><span className={processingBadgeClass(row.processing_status)}>{statusLabel(row.processing_status)}</span></td>
