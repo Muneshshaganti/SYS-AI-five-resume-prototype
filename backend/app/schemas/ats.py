@@ -47,6 +47,26 @@ class EvidenceQuote(StrictSchema):
     section: str | None = Field(default=None, max_length=120)
 
 
+class EvidenceValidationDiagnostic(StrictSchema):
+    category: Literal["skills", "experience", "education", "projects", "certifications", "location"]
+    evidence_kind: Literal["candidate_evidence", "job_fit_assessment"]
+    requirement: str = Field(min_length=1, max_length=160)
+    quote_index: int | None = Field(default=None, ge=0)
+    reason_code: Literal[
+        "SOURCE_NOT_RESUME",
+        "QUOTE_NOT_FOUND_IN_RESUME",
+        "PAGE_OUT_OF_RANGE",
+        "QUOTE_NOT_FOUND_ON_CITED_PAGE",
+        "PROJECT_QUOTE_NOT_LINKED_TO_EXTRACTED_PROJECT",
+        "CERTIFICATION_QUOTE_NOT_LINKED_TO_EXTRACTED_CREDENTIAL",
+        "NO_VALID_SOURCE_CITATION",
+        "ROLE_DATES_NOT_SUPPORTED_BY_CITATION",
+    ]
+    action: Literal["QUOTE_DROPPED", "ASSESSMENT_DOWNGRADED", "DATE_VALUE_CLEARED"]
+
+
+
+
 class SkillRequirement(StrictSchema):
     name: str = Field(min_length=1, max_length=120)
     aliases: list[str] = Field(default_factory=list)
@@ -350,6 +370,7 @@ class ATSResultSyncRequest(StrictSchema):
     evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
     candidate_evidence: CandidateEvidence | None = None
     job_fit_assessment: JobFitAssessment | None = None
+    evidence_validation_diagnostics: list[EvidenceValidationDiagnostic] = Field(default_factory=list, max_length=250)
     # Rolling-deployment compatibility only. ATS no longer emits, stores, or
     # exposes recommendations; any legacy Lambda value is deliberately ignored.
     recommendation: Literal[
@@ -365,7 +386,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0"} and (
+        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0", "2.13.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
