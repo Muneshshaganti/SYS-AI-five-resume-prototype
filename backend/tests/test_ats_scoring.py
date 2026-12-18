@@ -559,7 +559,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             criteria, CandidateEvidence(), weights,
             candidate_work_preferences=CandidateWorkPreferences(
                 current_location="Pune",
-                willing_to_relocate=False,
+                willing_to_relocate=True,
                 preferred_locations=["Hyderabad, Telangana"],
             ),
         )
