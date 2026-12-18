@@ -76,8 +76,15 @@ def _quote_validation_reason(
         return "SOURCE_NOT_RESUME"
     if not _source_contains_excerpt(source, quote.text):
         return "QUOTE_NOT_FOUND_IN_RESUME"
-    if quote.page is None or resume_pages is None:
+    # None means the caller has no page metadata (legacy parser use).
+    # An empty list is a DOCX: page numbers are not stable or accepted.
+    # A non-empty list is a PDF and every citation must name its physical page.
+    if resume_pages is None:
         return None
+    if not resume_pages:
+        return "PAGE_NOT_ALLOWED_FOR_DOCX" if quote.page is not None else None
+    if quote.page is None:
+        return "PAGE_REQUIRED_FOR_PDF"
     if quote.page < 1 or quote.page > len(resume_pages):
         return "PAGE_OUT_OF_RANGE"
     if not _source_contains_excerpt(
@@ -295,7 +302,23 @@ def _sanitize_job_fit_assessment(
         updated_assessments = []
         for assessment in getattr(fit_assessment, category):
             if assessment.status not in {"MATCH", "PARTIAL"}:
-                updated_assessments.append(assessment)
+                # Non-positive assessments must not carry model-supplied
+                # candidate evidence. Their status is already the decision;
+                # retaining citations here would expose unverified claims.
+                for quote_index, _quote in enumerate(assessment.evidence):
+                    _append_evidence_diagnostic(
+                        diagnostics,
+                        category=category,
+                        evidence_kind="job_fit_assessment",
+                        requirement=assessment.requirement,
+                        quote_index=quote_index,
+                        reason_code="UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT",
+                        action="QUOTE_DROPPED",
+                    )
+                updated_assessments.append(
+                    assessment.model_copy(update={"evidence": []})
+                    if assessment.evidence else assessment
+                )
                 continue
 
             valid_quotes = []
