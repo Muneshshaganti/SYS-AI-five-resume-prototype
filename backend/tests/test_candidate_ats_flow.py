@@ -546,13 +546,13 @@ class CandidateATSFlowTests(unittest.TestCase):
         jd_hash = calculate_content_hash(jd_text)
         config = self.approved_config()
         config["weights"] = {
-            "skills": 80, "experience": 0, "education": 10,
+            "skills": 90, "experience": 0, "education": 0,
             "projects": 0, "certifications": 0, "location": 10,
         }
         config["criteria"] = ATSJobCriteria(
             jd_role=self.JD_ROLE,
             required_skills=[
-                SkillRequirement(name="Python", importance=7),
+                SkillRequirement(name="Python", importance=4),
                 SkillRequirement(name="Java", importance=1),
             ],
             minimum_experience_years=2,
@@ -657,18 +657,18 @@ class CandidateATSFlowTests(unittest.TestCase):
         )
         category_scores = {
             "skills": {
-                "score": None, "weight": 80, "weighted_points": None,
-                "verified_weight_pct": 70, "verified_weighted_points": 70,
+                "score": None, "weight": 90, "weighted_points": None,
+                "verified_weight_pct": 72, "verified_weighted_points": 72,
                 "verified_requirement_count": 1, "total_requirement_count": 2,
                 "evidence_status": "MANUAL_REVIEW", "explanation": "Python is supported; Java evidence is unresolved.",
                 "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
             },
             "education": {
-                "score": None, "weight": 10, "weighted_points": None,
+                "score": None, "weight": 0, "weighted_points": None,
                 "verified_weight_pct": 0, "verified_weighted_points": 0,
-                "verified_requirement_count": 0, "total_requirement_count": 1,
-                "evidence_status": "INVALID_EVIDENCE",
-                "explanation": "No qualification value could be verified against its cited education record.",
+                "verified_requirement_count": 0, "total_requirement_count": 0,
+                "evidence_status": "NOT_APPLICABLE",
+                "explanation": "Education scoring is disabled at 0% weight.",
                 "evidence": [],
             },
             "location": {
@@ -734,7 +734,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
             "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
             "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
-            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 80, "applicable_weight_pct": 100,
+            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 82, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
             "job_fit_assessment": {
@@ -803,7 +803,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
             self.assertEqual(saved.scoring_version, "2.13.0")
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
-            self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
+            self.assertEqual(saved.category_scores["education"]["evidence_status"], "NOT_APPLICABLE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
             self.assertIn("ATS_PROCESSING_STARTED", [event.event_type for event in events])
             self.assertIn("ATS_RESULT_SYNCHRONIZED", [event.event_type for event in events])
