@@ -335,11 +335,14 @@ export default function CandidateDetail() {
   const currentScore = result?.total_score;
   const provisionalScore = result?.total_score != null
     && (result.screening_status === 'MANUAL_REVIEW' || result.coverage_weight_pct < 99.99);
-  const verifiedWeightedContribution = Object.values(breakdown).reduce(
+  const fullyVerifiedCategories = Object.values(breakdown).filter(
+    (category) => category?.evidence_status === 'SCORED',
+  );
+  const verifiedWeightedContribution = fullyVerifiedCategories.reduce(
     (total, category) => total + (category?.weighted_points ?? 0),
     0,
   );
-  const hasVerifiedContribution = Object.values(breakdown).some(
+  const hasVerifiedContribution = fullyVerifiedCategories.some(
     (category) => category?.weighted_points != null,
   );
   const normalizedScore = currentScore == null
@@ -409,10 +412,18 @@ export default function CandidateDetail() {
     evidence?.certifications == null ? 'certifications unverified' : `${certificationProfiles.length} earned certifications`,
     evidence?.location == null ? 'resume location unverified' : 'resume location stated',
   ].join(' · ');
+  const resumeHighlights = [
+    evidence?.skills?.length ? `Skills: ${extractedSkills.slice(0, 5).join(', ')}` : '',
+    experienceProfiles.length ? `Experience: ${experienceProfiles.slice(0, 2).map((item) => item.role_title).join(', ')}` : '',
+    projectProfiles.length ? `Projects: ${projectProfiles.slice(0, 2).map((item) => item.title).join(', ')}` : '',
+    educationProfiles.length ? `Education: ${educationProfiles[0].qualification}${educationProfiles[0].field_of_study ? ` in ${educationProfiles[0].field_of_study}` : ''}` : evidence?.education?.qualification ? `Education: ${evidence.education.qualification}` : '',
+    certificationProfiles.length ? `Certifications: ${certificationProfiles.slice(0, 2).map((item) => item.name).join(', ')}` : '',
+  ].filter(Boolean).join(' · ');
   const fitSummary = !result
     ? ''
     : [
       `Resume profile: ${extractionSnapshot}.`,
+      resumeHighlights ? `Resume highlights: ${resumeHighlights}.` : 'No source-verified profile highlights are available yet.',
       result.total_score == null
         ? `ATS score withheld; verified evidence covers ${result.coverage_weight_pct.toFixed(1)}% of applicable weight.`
         : `ATS score: ${result.total_score.toFixed(1)}/100 for ${activeApplication?.job_title || 'this role'} (${formatStatus(result.screening_status)}).`,
