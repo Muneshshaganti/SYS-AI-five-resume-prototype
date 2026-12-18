@@ -66,36 +66,71 @@ def _decode_json(response_text: str) -> dict[str, Any]:
     return data
 
 
+def _validate_quote_with_page_recovery(
+    source: str,
+    quote: Any,
+    resume_pages: list[str] | None,
+) -> tuple[Any, str | None, bool]:
+    """Validate a verbatim excerpt and safely repair only a uniquely identifiable PDF page.
+
+    The excerpt must exist in the complete extracted resume. For PDFs, a missing
+    or incorrect page number is repaired only when the exact normalized excerpt
+    occurs on exactly one physical page. Repeated excerpts remain ambiguous and
+    are never assigned a guessed page.
+    """
+    if (getattr(quote, "source", "") or "").strip().casefold() != "resume":
+        return quote, "SOURCE_NOT_RESUME", False
+    if not _source_contains_excerpt(source, quote.text):
+        return quote, "QUOTE_NOT_FOUND_IN_RESUME", False
+
+    # None means no page metadata was supplied by the caller (legacy parser use).
+    if resume_pages is None:
+        return quote, None, False
+
+    # An empty page list is a DOCX: physical pagination is not stable.
+    if not resume_pages:
+        if quote.page is not None:
+            return quote, "PAGE_NOT_ALLOWED_FOR_DOCX", False
+        return quote, None, False
+
+    matching_pages = [
+        page_number
+        for page_number, page_text in enumerate(resume_pages, start=1)
+        if _source_contains_excerpt(_normalize_source(page_text), quote.text)
+    ]
+
+    # Keep an already-correct physical citation, even if the same quote is
+    # repeated elsewhere in the document.
+    if quote.page is not None and quote.page in matching_pages:
+        return quote, None, False
+
+    # Repair only when the quote can be located on exactly one page.
+    if len(matching_pages) == 1:
+        corrected = quote.model_copy(update={"page": matching_pages[0]})
+        return corrected, None, True
+
+    if len(matching_pages) > 1:
+        return quote, "PDF_PAGE_MATCH_AMBIGUOUS", False
+
+    if quote.page is not None and (quote.page < 1 or quote.page > len(resume_pages)):
+        return quote, "PAGE_OUT_OF_RANGE", False
+    return quote, "QUOTE_NOT_FOUND_ON_CITED_PAGE", False
+
+
 def _quote_validation_reason(
     source: str,
     quote: Any,
     resume_pages: list[str] | None,
 ) -> str | None:
-    """Return a safe diagnostic code when a resume citation cannot be verified."""
-    if (getattr(quote, "source", "") or "").strip().casefold() != "resume":
-        return "SOURCE_NOT_RESUME"
-    if not _source_contains_excerpt(source, quote.text):
-        return "QUOTE_NOT_FOUND_IN_RESUME"
-    # None means the caller has no page metadata (legacy parser use).
-    # An empty list is a DOCX: page numbers are not stable or accepted.
-    # A non-empty list is a PDF and every citation must name its physical page.
-    if resume_pages is None:
-        return None
-    if not resume_pages:
-        return "PAGE_NOT_ALLOWED_FOR_DOCX" if quote.page is not None else None
-    if quote.page is None:
-        return "PAGE_REQUIRED_FOR_PDF"
-    if quote.page < 1 or quote.page > len(resume_pages):
-        return "PAGE_OUT_OF_RANGE"
-    if not _source_contains_excerpt(
-        _normalize_source(resume_pages[quote.page - 1]), quote.text
-    ):
-        return "QUOTE_NOT_FOUND_ON_CITED_PAGE"
-    return None
+    """Compatibility wrapper for callers that need only a validation reason."""
+    _validated_quote, reason, _page_corrected = _validate_quote_with_page_recovery(
+        source, quote, resume_pages
+    )
+    return reason
 
 
 def _quote_is_source_valid(source: str, quote: Any, resume_pages: list[str] | None) -> bool:
-    """Boolean compatibility wrapper for strict full-source and physical-page validation."""
+    """Boolean compatibility wrapper for full-source and physical-page validation."""
     return _quote_validation_reason(source, quote, resume_pages) is None
 
 
@@ -136,9 +171,21 @@ def _filter_model_quotes(
     original_quotes = list(getattr(item, "evidence", None) or [])
     valid_quotes = []
     for quote_index, quote in enumerate(original_quotes):
-        reason = _quote_validation_reason(source, quote, resume_pages)
+        validated_quote, reason, page_corrected = _validate_quote_with_page_recovery(
+            source, quote, resume_pages
+        )
         if reason is None:
-            valid_quotes.append(quote)
+            valid_quotes.append(validated_quote)
+            if page_corrected:
+                _append_evidence_diagnostic(
+                    diagnostics,
+                    category=category,
+                    evidence_kind=evidence_kind,
+                    requirement=requirement,
+                    quote_index=quote_index,
+                    reason_code="PDF_PAGE_CITATION_RECOVERED",
+                    action="PAGE_CITATION_CORRECTED",
+                )
         else:
             _append_evidence_diagnostic(
                 diagnostics,
@@ -323,7 +370,9 @@ def _sanitize_job_fit_assessment(
 
             valid_quotes = []
             for quote_index, quote in enumerate(assessment.evidence):
-                reason = _quote_validation_reason(source, quote, resume_pages)
+                validated_quote, reason, page_corrected = _validate_quote_with_page_recovery(
+                    source, quote, resume_pages
+                )
                 if reason is None and category in {"projects", "certifications"}:
                     supporting_field = "projects" if category == "projects" else "certifications"
                     matching_sources = linked_quotes[supporting_field]
@@ -337,7 +386,17 @@ def _sanitize_job_fit_assessment(
                             else "CERTIFICATION_QUOTE_NOT_LINKED_TO_EXTRACTED_CREDENTIAL"
                         )
                 if reason is None:
-                    valid_quotes.append(quote)
+                    valid_quotes.append(validated_quote)
+                    if page_corrected:
+                        _append_evidence_diagnostic(
+                            diagnostics,
+                            category=category,
+                            evidence_kind="job_fit_assessment",
+                            requirement=assessment.requirement,
+                            quote_index=quote_index,
+                            reason_code="PDF_PAGE_CITATION_RECOVERED",
+                            action="PAGE_CITATION_CORRECTED",
+                        )
                 else:
                     _append_evidence_diagnostic(
                         diagnostics,
