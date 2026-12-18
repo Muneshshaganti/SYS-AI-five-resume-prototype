@@ -79,7 +79,26 @@ class ProcessingAlreadyInProgress(Exception):
 
 
 class ResultSynchronizationError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class InternalAPIError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int | None, retryable: bool):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retryable = retryable
+
+
+class ProcessingStageError(RuntimeError):
+    """Safe, classified worker failure; never includes resume text or secrets."""
+
+    def __init__(self, stage: str, code: str, message: str, *, retryable: bool = False):
+        super().__init__(message)
+        self.stage = stage
+        self.code = code
+        self.retryable = retryable
 
 
 def detect_role(key):
@@ -394,9 +413,19 @@ def _signed_api_request(method, path, payload=None):
         with urllib.request.urlopen(request, timeout=20) as response:
             content = response.read()
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"ATS API synchronization returned HTTP {exc.code}.") from exc
+        status_code = int(exc.code)
+        retryable = status_code in {408, 425, 429, 500, 502, 503, 504}
+        raise InternalAPIError(
+            f"ATS API returned HTTP {status_code}.",
+            status_code=status_code,
+            retryable=retryable,
+        ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise RuntimeError("ATS API synchronization could not reach the configured API.") from exc
+        raise InternalAPIError(
+            "ATS API synchronization could not reach the configured API.",
+            status_code=None,
+            retryable=True,
+        ) from exc
     if not content:
         return {}
     try:
@@ -441,13 +470,20 @@ def _sync_output_to_api(output):
     return _signed_api_request("POST", "/api/v1/internal/ats/results", payload)
 
 
-def _record_processing_failure(application_id, *, resume_fingerprint=None, failure_stage="PROCESSING", failure_code="PROCESSING_FAILED"):
+def _record_processing_failure(
+    application_id,
+    *,
+    resume_fingerprint=None,
+    failure_stage="EXTRACTION",
+    failure_code="PROCESSING_FAILED",
+    retryable=True,
+):
     payload = {
         "application_id": application_id,
         "resume_fingerprint": resume_fingerprint,
         "failure_stage": failure_stage,
         "failure_code": failure_code,
-        "retryable": True,
+        "retryable": bool(retryable),
     }
     return _signed_api_request("POST", "/api/v1/internal/ats/failures", payload)
 
@@ -719,6 +755,42 @@ def _is_transient_gemini_error(exc):
     code = getattr(exc, "status_code", None) or getattr(exc, "code", None)
     status = getattr(exc, "status", None)
     return (isinstance(code, int) and code in TRANSIENT_CODES) or (isinstance(status, str) and status.upper() in TRANSIENT_STATUSES)
+
+
+TRANSIENT_AWS_ERROR_CODES = {
+    "RequestTimeout", "RequestTimeoutException", "PriorRequestNotComplete",
+    "Throttling", "ThrottlingException", "ProvisionedThroughputExceededException",
+    "RequestLimitExceeded", "SlowDown", "InternalError", "InternalServerError",
+    "ServiceUnavailable", "ServiceUnavailableException",
+}
+
+
+def _is_transient_aws_error(exc):
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if not isinstance(exc, ClientError):
+        return False
+    error = exc.response.get("Error", {})
+    status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+    return error.get("Code") in TRANSIENT_AWS_ERROR_CODES or status in {408, 429, 500, 502, 503, 504}
+
+
+def _failure_details(exc):
+    """Map worker exceptions to safe stages and retry decisions."""
+    if isinstance(exc, ProcessingStageError):
+        return exc.stage, exc.code, exc.retryable
+    if isinstance(exc, ResumeExtractionError):
+        return "RESUME_EXTRACTION", exc.code, False
+    if isinstance(exc, ResultSynchronizationError):
+        return "SYNCHRONIZATION", "RESULT_SYNC_FAILED", exc.retryable
+    if isinstance(exc, InternalAPIError):
+        return "CONTEXT", "CONTEXT_UNAVAILABLE", exc.retryable
+    if isinstance(exc, ClientError):
+        return "PERSISTENCE", "RESULT_PERSISTENCE_FAILED", _is_transient_aws_error(exc)
+    if _is_transient_gemini_error(exc):
+        return "MODEL", "MODEL_UNAVAILABLE", True
+    return "SCORING", "SCORING_FAILED", False
+
 
 def _claim(processing_id):
     now, owner = int(time.time()), str(uuid.uuid4())
