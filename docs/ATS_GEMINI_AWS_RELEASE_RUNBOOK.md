@@ -4,18 +4,24 @@ This release updates the existing S3 → SQS → Lambda → Gemini → determini
 
 ## Release contract
 
-HR may configure any weight distribution for each job across the six supported ATS categories. The weights must total 100%, and the saved distribution is preserved exactly; the UI and backend never silently redistribute a percentage. A positive weight does not require HR to invent a mandatory title or keyword for every category. When explicit HR criteria exist, they are assessed first. When they do not, Gemini performs a source-backed profile-fit assessment against the approved JD for skills, projects and certifications, while Python applies deterministic profile rules for experience, education and location. Only a 0% weight disables a category. The scoring service uses the approved configuration version and fingerprint for each candidate result.
+HR may configure any weight distribution for each job across the six supported ATS categories. The weights must total 100%, and the saved distribution is preserved exactly; the UI and backend never silently redistribute a percentage. Skills and Certifications can use fixed source-backed JD-fit rubrics when HR has not entered named criteria; Projects use the mandatory five-dimension rubric. Experience, Education and Location require explicit HR-approved targets whenever their weights are positive: experience requires a years/months target, education requires a minimum qualification or relevant field, and location requires eligible regions (including remote roles). Configuration is rejected when any of these rules is missing; setting the category to 0% disables its scoring. Profile presence alone never earns points. The scoring service uses the approved configuration version and fingerprint for each candidate result.
 
-The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.9.0`.
+The FastAPI backend and Lambda worker must run the same ATS scoring version. This branch uses `2.13.0`.
 
 - Gemini extracts the full candidate profile and semantically assesses configured skill/project/certification requirements. For categories with no named criteria, it uses the exact fallback labels `role-relevant technical skills`, `role-relevant project work`, and `role-relevant certifications`. Gemini does not return numeric scores or hiring recommendations.
 - Extraction always covers technical skills, experience history, education records, projects, certifications, and explicitly stated location, regardless of category scoring weight.
-- Every reported item must include a verbatim resume excerpt. Unsupported citations invalidate that category and are not published as evidence.
+- Every reported item must include a verbatim resume excerpt sourced as `Resume`. Unsupported citations invalidate that category and are not published as evidence. For PDFs, the excerpt must also occur on the cited 1-based physical page; DOCX citations use `page=null` because page layout is not stable.
+- PDF/DOCX extraction does not silently truncate documents. Password-protected/damaged PDFs, image-only/scanned pages, page-limit and text-limit violations, and malformed DOCX containers receive explicit failure stages/codes. DOCX archive expansion is bounded to defend against ZIP bombs.
+- Permanent invalid-input/configuration/contract failures are recorded with a safe processing stage/code and are not repeatedly retried. Temporary Gemini, AWS, network and retryable API failures return to SQS for retry; if failure reporting itself is unavailable, the event remains retryable.
 - A category at 0% weight is retained in the extracted candidate profile but marked `NOT_APPLICABLE` in scoring. It cannot make the candidate score pending or invalid.
 - Relevant employment, internships, apprenticeships, contracts, freelance roles, and trainee roles count toward experience when the role evidence matches the job. Python calculates duration only from month-level dates supported by that role's verbatim excerpt; overlapping periods count once. Unrelated roles remain visible to HR but do not inflate role-relevant experience. A fresher with no work history receives 0 experience points, not an automatic rejection. Year-only dates remain pending for HR review rather than guessing months.
 - Project fit must contain exactly five named assessments: Role relevance (25%), Individual contribution (25%), Technical depth (20%), Problem-solving (15%), and Outcomes (15%). When HR has configured project keywords, Gemini considers them within these five dimensions rather than turning technical-skill matches into project credit. Python applies the dimension weights first and then the HR Projects category weight.
-- Python validates exact resume excerpts and calculates the score from HR-approved weights: MATCH receives full credit, PARTIAL receives half credit, NO_MATCH receives zero, and INSUFFICIENT_EVIDENCE requires HR verification. When no experience duration target is specified, source-backed role-relevant work or internships are assessed as profile evidence; no relevant experience earns zero points rather than removing the HR weight. With no education target, only verified education presence is scored; with no location restriction, candidate location is shown as profile evidence rather than inferred suitability. Gemini never returns numeric scores or makes hiring decisions.
+- Every positive project assessment citation must be contained in an extracted project-record citation, not just somewhere in the resume. A skill-section quote cannot be reused as project evidence. Resume quote matching normalizes PDF line-end hyphenation and Unicode punctuation while enforcing token boundaries (for example, `Java` must not match `JavaScript`).
+- Python validates source excerpts and calculates the score from HR-approved weights: MATCH receives full credit, PARTIAL receives half credit, NO_MATCH receives zero, and INSUFFICIENT_EVIDENCE requires HR verification. Experience, Education and Location cannot receive presence-only points: their explicit criteria are required before the configuration can be approved. Gemini never returns numeric scores or makes hiring decisions.
 - The ATS result contains evidence, category scores, overall score and screening status only. It does not generate or persist a hiring recommendation. ATS synchronization updates `processing_status` only and must never change `Application.status`; only the HR Admin/Recruiter decision endpoint records a hiring decision.
+- Candidate Detail presents a concise source-verified snapshot of skills, experience/internships, projects, education and earned certifications. Candidate Management shows a potential role-mismatch hint only when verified resume skills exist and every configured technical requirement is assessed as `NO_MATCH`.
+- Invalid skill citations never appear as `0 matched / 0 missing`. The UI states that assessment cannot be completed until source verification succeeds; a readable resume with no stated skills is distinguished from an unavailable or invalid extraction.
+- A rejection summary is suggested only from verified evidence or a published below-threshold result. It remains editable and HR makes the final decision.
 - Scanned/image-only PDFs are not OCR-processed by this worker. They remain a processing failure until a separately tested OCR path is deployed.
 
 ## 1. Verify the FastAPI side first
@@ -24,7 +30,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.9.0`.
+- `SCORING_VERSION` is `2.13.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -209,9 +215,25 @@ For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` f
 
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.9.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.13.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.
 - Approve a new JD version containing the same practical-experience month target and location policy saved in ATS Configuration. Reprocess a test application; do not overwrite prior result history.
 - Verify category breakdown and evidence in Candidate Detail before any AWS deployment.
+
+
+## ATS scorer 2.12.0: partial evidence and score publication
+
+- The scorer keeps each MATCH, PARTIAL and NO_MATCH requirement independently assessable. INSUFFICIENT_EVIDENCE and incomplete assessments do not zero out or erase other verified requirements.
+- Incomplete categories remain in Manual Review and do not publish a category score. Their determinately verified weight and contribution are tracked separately from the category score.
+- The evidence-coverage threshold gates overall score publication. Below the gate, the API returns no overall score; it must not display a verified contribution subtotal as an ATS score. If sufficient coverage exists while some requirements remain unresolved, the score is explicitly provisional and Manual Review remains required.
+- HR must not treat a withheld score or invalid/missing evidence as an automatic rejection. Review source evidence, the saved JD/configuration version and processing history before recording a decision.
+- The extraction parser now recovers only explicit, source-verifiable education qualifications and month-dated work/internship entries when the model omits those structured sections. It does not infer degree completion, employers, dates, duration, skills or outcomes.
+
+
+## ATS scorer 2.13.0 — requirement-level citation validation
+
+The worker keeps independently source-verified skill, project and certification requirements when another requirement has an invalid excerpt. The affected requirement is converted to `INSUFFICIENT_EVIDENCE`, its unsupported excerpt is removed, and it receives no match credit. FastAPI uses the same verified requirement-weight and contribution fields as the Python scorer when validating evidence coverage and provisional overall scores.
+
+Do not merge or deploy until the new parser and API synchronization regression tests pass. Deploy the matching FastAPI and Lambda artifacts together at `2.13.0`, then dry-run the local reprocessor before applying it to the intended development database.

@@ -23,6 +23,16 @@ from app.services.ats_scoring import (
 router = APIRouter(prefix="/api/v1/internal/ats", tags=["Internal ATS Integration"])
 
 
+
+def _candidate_work_preferences(application: Application) -> dict:
+    """Return the exact candidate work-preference inputs used by Lambda scoring."""
+    return application.work_preferences or {
+        "current_location": application.candidate.location if application.candidate else None,
+        "willing_to_relocate": None,
+        "preferred_locations": [],
+    }
+
+
 def _approved_config(application: Application) -> dict:
     config = application.job.ats_config or {}
     if not is_hr_approved_config(config):
@@ -111,11 +121,7 @@ def get_screening_context(application_id: int, db: Session = Depends(get_db)):
         "job_id": application.job_id,
         "resume_s3_key": application.resume_s3_key,
         "resume_fingerprint": application.resume_sha256,
-        "candidate_work_preferences": application.work_preferences or {
-            "current_location": application.candidate.location if application.candidate else None,
-            "willing_to_relocate": None,
-            "preferred_locations": [],
-        },
+        "candidate_work_preferences": _candidate_work_preferences(application),
         "scoring_version": SCORING_VERSION,
         "ats_config": {
             "version": config["version"],
@@ -158,13 +164,16 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         item.weight for item in payload.category_scores.values()
         if item.evidence_status != "NOT_APPLICABLE"
     )
+    # Match the deterministic scorer: partially verified requirements
+    # contribute their verified share even when a category remains MANUAL_REVIEW.
     assessed_weight = sum(
-        item.weight for item in payload.category_scores.values()
-        if item.evidence_status == "SCORED"
+        min(float(item.weight), float(item.verified_weight_pct))
+        for item in payload.category_scores.values()
+        if item.evidence_status != "NOT_APPLICABLE"
     )
-    score_weight = sum(
-        item.weight for item in payload.category_scores.values()
-        if item.score is not None
+    verified_points = sum(
+        float(item.verified_weighted_points or 0.0)
+        for item in payload.category_scores.values()
     )
     expected_coverage = (assessed_weight / applicable_weight * 100) if applicable_weight else 0
     if abs(payload.applicable_weight_pct - applicable_weight) > 0.02 or abs(payload.coverage_weight_pct - expected_coverage) > 0.02:
@@ -174,14 +183,9 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         for item in payload.category_scores.values()
     )
     if payload.overall_score is not None:
-        if not score_weight:
-            raise HTTPException(status_code=409, detail="A score cannot be published without a numeric category evaluation.")
-        points = sum(
-            (item.score or 0) * item.weight / 100
-            for item in payload.category_scores.values()
-            if item.score is not None
-        )
-        expected_score = points / (score_weight / 100)
+        if assessed_weight <= 0:
+            raise HTTPException(status_code=409, detail="A score cannot be published without source-verified requirement weight.")
+        expected_score = verified_points / (assessed_weight / 100)
         if abs(payload.overall_score - expected_score) > 0.02:
             raise HTTPException(status_code=409, detail="The overall score does not match the deterministic category evaluations.")
         thresholds = config.get("thresholds") or {}
@@ -208,7 +212,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             raise HTTPException(status_code=409, detail="The evidence coverage is below the approved minimum for publishing a score.")
     else:
         minimum_coverage = float((config.get("thresholds") or {}).get("minimum_evidence_coverage", 80))
-        should_be_pending = bool(applicable_weight and (not score_weight or expected_coverage < minimum_coverage) and not category_needs_review)
+        should_be_pending = bool(applicable_weight and (assessed_weight <= 0 or expected_coverage < minimum_coverage) and not category_needs_review)
         if (payload.screening_status == "PENDING_EVIDENCE") != should_be_pending:
             raise HTTPException(status_code=409, detail="The pending/manual-review status does not match evidence coverage and validity.")
 
@@ -271,6 +275,7 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
         scoring_version=payload.scoring_version,
         config_version=payload.config_version,
         config_fingerprint=payload.config_fingerprint,
+        candidate_work_preferences=_candidate_work_preferences(application),
     )
     if payload.result_identity != expected_identity:
         raise HTTPException(status_code=409, detail="The result identity does not match its processing inputs.")
@@ -371,7 +376,11 @@ def synchronize_processing_failure(payload: ATSProcessingFailureRequest, db: Ses
         application_id=application.id,
         event_type="ATS_PROCESSING_FAILED",
         status=payload.failure_code,
-        message="Resume screening failed and will follow the configured retry policy.",
+        message=(
+            "Temporary screening failure; the worker will retry this application."
+            if payload.retryable
+            else "Screening stopped because the resume or processing input needs correction; automatic retries were not scheduled."
+        ),
         details={
             "failure_stage": payload.failure_stage,
             "failure_code": payload.failure_code,

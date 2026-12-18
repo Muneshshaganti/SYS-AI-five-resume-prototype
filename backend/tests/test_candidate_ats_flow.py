@@ -4,7 +4,9 @@ import os
 import time
 import unittest
 import csv
-from io import StringIO
+import zipfile
+from io import BytesIO, StringIO
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from unittest.mock import patch
 
@@ -31,6 +33,8 @@ from app.models.user import Role, User
 from app.schemas.ats import ATSJobCriteria, ATSWeights, ATSThresholds, SkillRequirement
 from app.services.ats_scoring import SCORING_VERSION, build_result_identity, configuration_fingerprint
 from app.core.security import hash_password
+from app.api.candidate_routes import _read_upload
+from fastapi import HTTPException
 from jd_versioning import calculate_content_hash
 
 
@@ -155,6 +159,37 @@ class CandidateATSFlowTests(unittest.TestCase):
             db.commit()
             db.refresh(application)
             return candidate.id, application.id
+
+    def test_docx_upload_rejects_zip_bomb_before_accepting_resume(self):
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml", "A" * (4 * 1024 * 1024))
+        upload = SimpleNamespace(
+            filename="resume.docx",
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            file=BytesIO(buffer.getvalue()),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _read_upload(
+                upload,
+                kind="resume",
+                maximum_bytes=10 * 1024 * 1024,
+            )
+        self.assertEqual(raised.exception.status_code, 413)
+
+    def test_docx_upload_rejects_archive_missing_required_parts(self):
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/styles.xml", "<styles/>")
+        upload = SimpleNamespace(
+            filename="resume.docx",
+            content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            file=BytesIO(buffer.getvalue()),
+        )
+        with self.assertRaises(HTTPException) as raised:
+            _read_upload(upload, kind="resume", maximum_bytes=10 * 1024 * 1024)
+        self.assertEqual(raised.exception.status_code, 413)
 
     def test_public_open_jobs_and_multipart_application_preserve_existing_profile(self):
         job_id = self.add_job()
@@ -338,16 +373,16 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "jd_role": self.JD_ROLE,
                 "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
                 "minimum_experience_years": 2,
-                "minimum_education_level": None,
+                "minimum_education_level": "Bachelor",
                 "relevant_education_fields": [],
                 "project_keywords": [],
                 "required_certifications": [],
-                "location": None,
-                "allowed_locations": [],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad"],
                 "remote_allowed": False,
             },
         }
-        approved_jd = self.JD_TEXT + " 2+ years of Java experience."
+        approved_jd = self.JD_TEXT + " 2+ years of Java experience. Minimum qualification: Bachelor. Allowed work location: Hyderabad."
         with patch("jd_routes.get_latest_approved_jd", return_value={
             "role": self.JD_ROLE,
             "version_number": "1",
@@ -609,11 +644,19 @@ class CandidateATSFlowTests(unittest.TestCase):
             application_id=application_id, resume_fingerprint="a" * 64,
             jd_role=self.JD_ROLE, jd_version_number=1, jd_content_sha256=jd_hash,
             scoring_version=SCORING_VERSION, config_version=1, config_fingerprint=config["fingerprint"],
+            candidate_work_preferences={
+                "current_location": "Pune",
+                "willing_to_relocate": True,
+                "preferred_locations": ["Hyderabad"],
+            },
         )
         category_scores = {
             "skills": {
-                "score": 100, "weight": 80, "weighted_points": 80,
-                "evidence_status": "SCORED", "explanation": "Python is supported.",
+                "score": None, "weight": 80, "weighted_points": None,
+                "verified_weight_pct": 72, "verified_weighted_points": 65,
+                "verified_requirement_count": 1, "total_requirement_count": 2,
+                "evidence_status": "MANUAL_REVIEW",
+                "explanation": "One of two weighted skill requirements remains unresolved; the verified requirement share is retained.",
                 "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
             },
             "education": {
@@ -624,6 +667,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             },
             "location": {
                 "score": 100, "weight": 10, "weighted_points": 10,
+                "verified_weight_pct": 10, "verified_weighted_points": 10,
+                "verified_requirement_count": 1, "total_requirement_count": 1,
                 "evidence_status": "SCORED", "explanation": "Hyderabad matches the approved location.",
                 "evidence": [{"source": "Resume", "text": "Based in Hyderabad", "page": None, "section": "Contact"}],
             },
@@ -682,8 +727,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             "result_identity": result_identity, "application_id": application_id, "candidate_id": candidate_id,
             "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
             "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
-            "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
-            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 90, "applicable_weight_pct": 100,
+            "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 91.46,
+            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 82, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
             "job_fit_assessment": {
@@ -728,9 +773,12 @@ class CandidateATSFlowTests(unittest.TestCase):
             saved = db.query(ATSResult).filter(ATSResult.result_identity == result_identity).one()
             application = db.query(Application).filter(Application.id == application_id).one()
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
-            self.assertEqual(saved.overall_score, 100)
+            self.assertEqual(saved.overall_score, 91.46)
+            self.assertEqual(saved.coverage_weight_pct, 82)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.9.0")
+            self.assertEqual(saved.scoring_version, "2.13.0")
+            self.assertEqual(saved.category_scores["skills"]["evidence_status"], "MANUAL_REVIEW")
+            self.assertEqual(saved.category_scores["skills"]["verified_weight_pct"], 72)
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")

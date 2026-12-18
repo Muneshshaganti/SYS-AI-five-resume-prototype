@@ -7,6 +7,7 @@ type ATSCategory = {
   score?: number | null;
   weight?: number;
   weighted_points?: number | null;
+  verified_weighted_points?: number;
   evidence_status?: string;
   explanation?: string;
 };
@@ -18,6 +19,12 @@ type ATSResult = {
   missing_skills?: string[];
   explanation?: string;
   breakdown?: Record<string, ATSCategory>;
+  candidate_evidence?: {
+    skills: Array<{ name: string; evidence: Array<{ text: string }> }> | null;
+  } | null;
+  job_fit_assessment?: {
+    skills: Array<{ requirement: string; status: 'MATCH' | 'PARTIAL' | 'NO_MATCH' | 'INSUFFICIENT_EVIDENCE' }> | null;
+  } | null;
 };
 
 type CandidateApplication = {
@@ -44,9 +51,17 @@ const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDE
 
 function verifiedContribution(result: ATSResult | null | undefined) {
   const categories = Object.values(result?.breakdown || {});
-  const scored = categories.filter((category) => category.weighted_points != null);
-  return scored.length
-    ? scored.reduce((total, category) => total + Number(category.weighted_points || 0), 0)
+  const verified = categories.filter((category) => (
+    category.verified_weighted_points != null
+    || (category.evidence_status === 'SCORED' && category.weighted_points != null)
+  ));
+  return verified.length
+    ? verified.reduce(
+      (total, category) => total + Number(
+        category.verified_weighted_points ?? category.weighted_points ?? 0
+      ),
+      0,
+    )
     : null;
 }
 
@@ -54,32 +69,66 @@ function scoreLabel(result: ATSResult | null | undefined) {
   if (result && result.total_score != null && Number.isFinite(Number(result.total_score))) {
     return Number(result.total_score).toFixed(1) + '/100';
   }
-  const contribution = verifiedContribution(result);
-  return contribution == null ? '—' : contribution.toFixed(1) + '* /100';
+  // A verified subtotal is not an ATS score and must never be displayed in
+  // the score column where HR could mistake it for a rejection score.
+  return result ? 'Score withheld' : '—';
 }
 
 function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
   const contribution = verifiedContribution(result);
+  const coverage = (result?.coverage_weight_pct ?? 0).toFixed(1) + '%';
+  const reviewLabels: Record<string, string> = {
+    skills: 'Technical skills',
+    experience: 'Experience',
+    education: 'Education',
+    projects: 'Projects',
+    certifications: 'Certifications',
+    location: 'Location',
+  };
+  const reviewCategories = Object.entries(result?.breakdown || {})
+    .filter(([, category]) => Number(category.weight ?? 0) > 0 && ['INVALID_EVIDENCE', 'MANUAL_REVIEW', 'PENDING_EVIDENCE'].includes((category.evidence_status || '').toUpperCase()))
+    .map(([key]) => reviewLabels[key] || key);
+
   if (result && result.total_score == null && contribution != null) {
-    return 'Verified weighted contribution only · ' +
-      (result.coverage_weight_pct ?? 0).toFixed(1) +
-      '% evidence coverage · overall ATS score withheld pending HR verification';
+    return 'Score withheld · ' + coverage + ' of applicable weight verified · verified contribution ' +
+      contribution.toFixed(1) + ' pts (not an ATS score) · HR review required; not a rejection. Verify ' +
+      (reviewCategories.join(', ') || 'remaining evidence') + ' in candidate details';
   }
   if (result?.total_score != null) {
-    const coverage = (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
     if ((result.screening_status || '').toUpperCase() === 'MANUAL_REVIEW') {
       return 'Provisional score · ' + coverage + ' verified evidence · HR verification required';
     }
     return 'Evidence coverage: ' + coverage;
   }
   const status = (result?.screening_status || processingStatus || '').toUpperCase();
-  if (status === 'PENDING') return 'Waiting for the resume-screening worker to claim this application.';
+  if (status === 'PENDING') return 'Awaiting the resume-screening worker.';
   if (status === 'PROCESSING') return 'Resume extraction and ATS evaluation are in progress.';
-  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'Score withheld because verified evidence coverage is below the configured minimum.';
-  if (status === 'MANUAL_REVIEW') return result?.explanation || 'Score withheld until the cited resume evidence is verified.';
-  if (status === 'FAILED') return 'Screening failed. Open Processing History to see the failed stage and reason.';
-  if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result. Check Processing History.';
+  if (status === 'PENDING_EVIDENCE') return 'Score withheld · ' + coverage + ' verified evidence; more evidence is required.';
+  if (status === 'MANUAL_REVIEW') {
+    return 'Score withheld · HR verification required; not a rejection. Verify ' +
+      (reviewCategories.join(', ') || 'source evidence') + ' in candidate details.';
+  }
+  if (status === 'FAILED') return 'Screening failed · open Processing History for the failed stage.';
+  if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result · check Processing History.';
   return 'No ATS screening result is available yet.';
+}
+
+function roleMismatchHint(result: ATSResult | null | undefined) {
+  const skillCategory = result?.breakdown?.skills;
+  const profileSkills = (result?.candidate_evidence?.skills || [])
+    .filter((item) => Boolean(item.name?.trim()) && item.evidence?.some((quote) => Boolean(quote.text?.trim())));
+  const assessments = result?.job_fit_assessment?.skills || [];
+  if (
+    !skillCategory
+    || Number(skillCategory.weight ?? 0) <= 0
+    || skillCategory.evidence_status !== 'SCORED'
+    || profileSkills.length === 0
+    || assessments.length === 0
+    || assessments.some((item) => !['MATCH', 'PARTIAL', 'NO_MATCH'].includes(item.status))
+    || !assessments.every((item) => item.status === 'NO_MATCH')
+  ) return '';
+  const names = profileSkills.slice(0, 3).map((item) => item.name);
+  return 'Potential role mismatch · verified profile: ' + names.join(', ') + (profileSkills.length > 3 ? ', +' + (profileSkills.length - 3) + ' more' : '');
 }
 
 function screeningLabel(result: ATSResult | null | undefined, processingStatus: string) {
@@ -424,11 +473,15 @@ export default function CandidatesList() {
                     <span className={screeningBadgeClass(row.ats_score, row.processing_status)}>
                       {screeningLabel(row.ats_score, row.processing_status)}
                     </span>
-                    {row.ats_score?.total_score != null && (
+                    {roleMismatchHint(row.ats_score) ? (
+                      <div className="text-xs mt-4" style={{ color: '#8a5a16', maxWidth: 230, lineHeight: 1.4 }}>
+                        {roleMismatchHint(row.ats_score)}
+                      </div>
+                    ) : row.ats_score?.total_score != null ? (
                       <div className="text-xs text-slate mt-4">
                         Human review required
                       </div>
-                    )}
+                    ) : null}
                   </td>
                   <td>{statusLabel(row.status)}</td>
                   <td><span className={processingBadgeClass(row.processing_status)}>{statusLabel(row.processing_status)}</span></td>

@@ -202,22 +202,40 @@ class ATSConfigUpdate(StrictSchema):
             raise ValueError("Select at least one experience type when practical-experience scoring is configured.")
         if criteria.experience_required and criteria.minimum_relevant_experience_months is None:
             raise ValueError("Mandatory practical experience requires a minimum experience duration in months.")
-        # A positive weight does not require a manually entered target for
-        # every category. Categories without explicit criteria use a
-        # source-verified profile assessment against the approved JD.
         # HR weights are preserved exactly and must still total 100%.
+        # The scoring service requires explicit experience/education/location
+        # criteria for positive weights; skills, projects and certifications
+        # use their source-backed JD-fit rubrics.
         return self
 
 
 def _normalize_source(value: str) -> str:
-    """Normalize PDF line wrapping and equivalent Unicode punctuation."""
+    """Normalize Unicode typography, PDF wrapping and line-end hyphenation."""
     normalized = unicodedata.normalize("NFKC", value or "").casefold()
     normalized = normalized.replace("\u00ad", "")
     normalized = re.sub(r"[\u2010-\u2015\u2212]", "-", normalized)
     normalized = re.sub(r"[\u2018\u2019\u02bc]", "'", normalized)
     normalized = re.sub(r"[\u201c\u201d]", '"', normalized)
     normalized = normalized.replace("\u2022", " ")
+    # PDF extractors often split a word at a visual line boundary and retain
+    # the line-end hyphen (for example "micro-\nservices"). Remove only
+    # that line-break hyphen; preserve meaningful in-line hyphens.
+    normalized = re.sub(r"(?<=[a-z0-9])-\s*(?:\r\n|\r|\n)\s*(?=[a-z0-9])", "", normalized)
     return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _source_contains_excerpt(normalized_source: str, excerpt: str) -> bool:
+    """Match a normalized source excerpt without accepting partial-word hits.
+
+    Both sides are case/Unicode/whitespace normalized. Word boundaries prevent
+    a citation such as "Java" from being accepted from "JavaScript", while
+    still allowing technical tokens such as C#, C++, .NET and Node.js.
+    """
+    normalized_excerpt = _normalize_source(excerpt)
+    if not normalized_excerpt:
+        return False
+    pattern = r"(?<!\w)" + re.escape(normalized_excerpt) + r"(?!\w)"
+    return re.search(pattern, normalized_source, flags=re.UNICODE) is not None
 
 
 class ATSEvaluateApplicationRequest(StrictSchema):
@@ -243,7 +261,7 @@ class ATSEvaluateApplicationRequest(StrictSchema):
             quotes.extend(self.evidence.location.evidence)
 
         for quote in quotes:
-            if _normalize_source(quote.text) not in source:
+            if not _source_contains_excerpt(source, quote.text):
                 raise ValueError(
                     "Every evidence quote must be an exact excerpt from resume_text "
                     "(whitespace and letter case may differ)."
@@ -264,6 +282,13 @@ class ATSCategoryEvaluation(StrictSchema):
     score: float | None = Field(default=None, ge=0, le=100)
     weight: float = Field(ge=0, le=100)
     weighted_points: float | None = Field(default=None, ge=0, le=100)
+    # A category can have some independently verified requirements while
+    # remaining incomplete. These fields report that share without pretending
+    # it is a complete category score or an overall ATS score.
+    verified_weight_pct: float = Field(default=0, ge=0, le=100)
+    verified_weighted_points: float = Field(default=0, ge=0, le=100)
+    verified_requirement_count: int = Field(default=0, ge=0)
+    total_requirement_count: int = Field(default=0, ge=0)
     evidence_status: Literal[
         "SCORED",
         "PENDING_EVIDENCE",
@@ -278,8 +303,21 @@ class ATSCategoryEvaluation(StrictSchema):
     def score_matches_evidence_status(self):
         if self.evidence_status == "SCORED" and self.score is None:
             raise ValueError("SCORED categories must include a score.")
-        if self.evidence_status not in {"SCORED", "MANUAL_REVIEW"} and self.score is not None:
-            raise ValueError("Only scored or provisional manual-review categories may include a score.")
+        if self.evidence_status != "SCORED" and self.score is not None:
+            raise ValueError(
+                "Only fully evidence-verified categories may publish a category score. "
+                "Unresolved categories must report verified contribution separately."
+            )
+        if self.verified_weight_pct > self.weight + 0.0001:
+            raise ValueError("Verified category weight cannot exceed the configured category weight.")
+        if self.verified_weighted_points > self.verified_weight_pct + 0.0001:
+            raise ValueError("Verified weighted contribution cannot exceed its verified category weight.")
+        if self.verified_requirement_count > self.total_requirement_count:
+            raise ValueError("Verified requirement count cannot exceed the total requirement count.")
+        if self.evidence_status == "NOT_APPLICABLE" and (
+            self.verified_weight_pct or self.verified_weighted_points
+        ):
+            raise ValueError("A non-applicable category cannot contribute verified weight or points.")
         return self
 
 
@@ -327,7 +365,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0"} and (
+        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0", "2.13.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(
@@ -366,6 +404,18 @@ class ATSResultSyncRequest(StrictSchema):
 class ATSProcessingFailureRequest(StrictSchema):
     application_id: int = Field(gt=0)
     resume_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-    failure_stage: Literal["CONTEXT", "CONFIGURATION", "EXTRACTION", "MODEL", "PERSISTENCE", "SYNCHRONIZATION"]
-    failure_code: Literal["CONTEXT_UNAVAILABLE", "INVALID_CONFIGURATION", "INVALID_EVIDENCE", "MODEL_UNAVAILABLE", "RESULT_PERSISTENCE_FAILED", "RESULT_SYNC_FAILED", "PROCESSING_FAILED"]
+    failure_stage: Literal[
+        "CONTEXT", "CONFIGURATION", "RESUME_DOWNLOAD", "RESUME_EXTRACTION",
+        "MODEL", "MODEL_RESPONSE", "SCORING", "PERSISTENCE", "SYNCHRONIZATION",
+    ]
+    failure_code: Literal[
+        "CONTEXT_UNAVAILABLE", "INVALID_CONFIGURATION", "RESUME_DOWNLOAD_FAILED",
+        "RESUME_FINGERPRINT_MISMATCH", "RESUME_EMPTY", "PDF_PASSWORD_PROTECTED",
+        "PDF_INVALID_OR_DAMAGED", "PDF_HAS_NO_PAGES", "PDF_PAGE_LIMIT_EXCEEDED",
+        "PDF_PAGE_EXTRACTION_FAILED", "PDF_SCANNED_PAGES", "RESUME_NO_SELECTABLE_TEXT",
+        "RESUME_TEXT_LIMIT_EXCEEDED", "DOCX_INVALID_OR_DAMAGED",
+        "UNSUPPORTED_RESUME_TYPE", "MODEL_UNAVAILABLE", "MODEL_REQUEST_FAILED",
+        "MODEL_RESPONSE_INVALID", "SCORING_FAILED", "RESULT_PERSISTENCE_FAILED",
+        "RESULT_SYNC_FAILED", "PROCESSING_FAILED",
+    ]
     retryable: bool = True

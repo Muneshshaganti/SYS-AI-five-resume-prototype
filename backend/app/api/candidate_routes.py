@@ -61,10 +61,35 @@ def _read_upload(upload: UploadFile, *, kind: str, maximum_bytes: int) -> tuple[
     if suffix == ".docx":
         try:
             with zipfile.ZipFile(BytesIO(content)) as archive:
-                if "word/document.xml" not in archive.namelist():
-                    raise ValueError("Missing Word document part")
-        except (zipfile.BadZipFile, ValueError) as exc:
+                entries = archive.infolist()
+                names = [entry.filename for entry in entries]
+                if (
+                    len(entries) > 500
+                    or len(names) != len(set(names))
+                    or "[Content_Types].xml" not in names
+                    or "word/document.xml" not in names
+                ):
+                    raise ValueError("Invalid or excessive DOCX archive structure")
+                total_uncompressed = 0
+                for entry in entries:
+                    if entry.flag_bits & 0x1:
+                        raise ValueError("Encrypted DOCX archive entries are not supported")
+                    if entry.file_size < 0 or entry.compress_size < 0:
+                        raise ValueError("Invalid DOCX archive member size")
+                    total_uncompressed += entry.file_size
+                    if entry.file_size > 30 * 1024 * 1024:
+                        raise ValueError("A DOCX archive member exceeds the extraction limit")
+                    if (
+                        entry.file_size > 1024 * 1024
+                        and (entry.compress_size == 0 or entry.file_size / entry.compress_size > 1000)
+                    ):
+                        raise ValueError("DOCX compression ratio exceeds the safe limit")
+                if total_uncompressed > 80 * 1024 * 1024:
+                    raise ValueError("DOCX expanded archive size exceeds the extraction limit")
+        except zipfile.BadZipFile as exc:
             raise HTTPException(status_code=415, detail="The uploaded resume is not a valid DOCX file.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=413, detail="The DOCX file is structurally invalid or exceeds safe extraction limits.") from exc
     if suffix in {".jpg", ".jpeg"} and not content.startswith(b"\xff\xd8\xff"):
         raise HTTPException(status_code=415, detail="The uploaded reference photo is not a valid JPEG file.")
     if suffix == ".png" and not content.startswith(b"\x89PNG\r\n\x1a\n"):
