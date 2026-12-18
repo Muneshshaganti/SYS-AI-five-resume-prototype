@@ -1390,6 +1390,40 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertIsNone(parsed["candidate_evidence"].skills)
         self.assertEqual(parsed["job_fit_assessment"].skills, [])
 
+    def test_project_assessment_cannot_reuse_a_skill_excerpt_as_project_evidence(self):
+        resume = "Java is listed under Skills. Built a static landing page with HTML and CSS."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Java",
+                    "evidence": [{"source": "Resume", "text": "Java is listed under Skills.", "page": 1, "section": "Skills"}],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [{
+                    "title": "Static landing page",
+                    "summary": "Built a static landing page.",
+                    "evidence": [{"source": "Resume", "text": "Built a static landing page with HTML and CSS.", "page": 1, "section": "Projects"}],
+                }],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [],
+                "projects": [{
+                    "requirement": "Role relevance",
+                    "status": "MATCH",
+                    "rationale": "Claimed project match.",
+                    "evidence": [{"source": "Resume", "text": "Java is listed under Skills.", "page": 1, "section": "Skills"}],
+                }],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], ["projects"])
+        self.assertIsNone(parsed["candidate_evidence"].projects)
+        self.assertEqual(parsed["job_fit_assessment"].projects, [])
+
     def test_nested_experience_and_education_quotes_are_verified(self):
         resume = "Python Developer at Acme, 2021 to 2024. B.Tech in Computer Science at Example University, 2022."
         payload = {
