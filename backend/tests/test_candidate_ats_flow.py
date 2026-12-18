@@ -652,8 +652,11 @@ class CandidateATSFlowTests(unittest.TestCase):
         )
         category_scores = {
             "skills": {
-                "score": 100, "weight": 80, "weighted_points": 80,
-                "evidence_status": "SCORED", "explanation": "Python is supported.",
+                "score": None, "weight": 80, "weighted_points": None,
+                "verified_weight_pct": 72, "verified_weighted_points": 65,
+                "verified_requirement_count": 1, "total_requirement_count": 2,
+                "evidence_status": "MANUAL_REVIEW",
+                "explanation": "One of two weighted skill requirements remains unresolved; the verified requirement share is retained.",
                 "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
             },
             "education": {
@@ -722,8 +725,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             "result_identity": result_identity, "application_id": application_id, "candidate_id": candidate_id,
             "job_id": job_id, "resume_fingerprint": "a" * 64, "scoring_version": SCORING_VERSION,
             "config_version": 1, "config_fingerprint": config["fingerprint"], "jd_role": self.JD_ROLE,
-            "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 100,
-            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 90, "applicable_weight_pct": 100,
+            "jd_version_number": 1, "jd_content_sha256": jd_hash, "overall_score": 91.46,
+            "screening_status": "MANUAL_REVIEW", "coverage_weight_pct": 82, "applicable_weight_pct": 100,
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
             "job_fit_assessment": {
@@ -768,9 +771,12 @@ class CandidateATSFlowTests(unittest.TestCase):
             saved = db.query(ATSResult).filter(ATSResult.result_identity == result_identity).one()
             application = db.query(Application).filter(Application.id == application_id).one()
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
-            self.assertEqual(saved.overall_score, 100)
+            self.assertEqual(saved.overall_score, 91.46)
+            self.assertEqual(saved.coverage_weight_pct, 82)
             self.assertEqual(saved.scoring_version, SCORING_VERSION)
-            self.assertEqual(saved.scoring_version, "2.12.0")
+            self.assertEqual(saved.scoring_version, "2.13.0")
+            self.assertEqual(saved.category_scores["skills"]["evidence_status"], "MANUAL_REVIEW")
+            self.assertEqual(saved.category_scores["skills"]["verified_weight_pct"], 72)
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
