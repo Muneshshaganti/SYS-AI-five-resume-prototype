@@ -1300,6 +1300,46 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         self.assertEqual(parsed["invalid_categories"], [])
 
+    def test_non_resume_source_label_is_rejected_even_when_text_appears_in_resume(self):
+        resume = "Built Python APIs for the recruitment platform."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Job Description",
+                        "text": "Built Python APIs for the recruitment platform.",
+                        "page": None,
+                        "section": "Skills",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The candidate demonstrates Python API development.",
+                    "evidence": [{
+                        "source": "Job Description",
+                        "text": "Built Python APIs for the recruitment platform.",
+                        "page": None,
+                        "section": "Skills",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+        self.assertEqual(parsed["invalid_categories"], ["skills"])
+        self.assertIsNone(parsed["candidate_evidence"].skills)
+        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+
     def test_citation_does_not_match_a_substring_inside_a_different_skill(self):
         resume = "JavaScript developer building responsive web applications."
         payload = {
