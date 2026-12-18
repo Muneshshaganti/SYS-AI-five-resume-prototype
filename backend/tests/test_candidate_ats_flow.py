@@ -609,6 +609,11 @@ class CandidateATSFlowTests(unittest.TestCase):
             application_id=application_id, resume_fingerprint="a" * 64,
             jd_role=self.JD_ROLE, jd_version_number=1, jd_content_sha256=jd_hash,
             scoring_version=SCORING_VERSION, config_version=1, config_fingerprint=config["fingerprint"],
+            candidate_work_preferences={
+                "current_location": "Hyderabad",
+                "willing_to_relocate": None,
+                "preferred_locations": [],
+            },
         )
         category_scores = {
             "skills": {
