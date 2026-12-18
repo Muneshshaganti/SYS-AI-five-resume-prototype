@@ -419,6 +419,41 @@ export default function CandidateDetail() {
       'This is decision-support information; HR makes the final recruitment decision.',
     ].filter(Boolean).join(' ');
 
+  // A role mismatch is shown only when the profile contains source-backed
+  // skills, the technical category has a valid score, and every configured
+  // technical requirement was assessed as NO_MATCH. Invalid/missing evidence
+  // must never be interpreted as proof that the candidate is unsuitable.
+  const skillFitAssessments = result?.job_fit_assessment?.skills || [];
+  const verifiedProfileSkills = (evidence?.skills || [])
+    .filter((item) => Boolean(item.name?.trim()) && item.evidence?.some((quote) => Boolean(quote.text?.trim())))
+    .map((item) => item.name);
+  const skillCategoryStatus = breakdown.skills?.evidence_status;
+  const skillAssessmentIsComplete = skillFitAssessments.length > 0
+    && skillFitAssessments.every((item) => ['MATCH', 'PARTIAL', 'NO_MATCH'].includes(item.status));
+  const potentialRoleMismatch = Boolean(
+    result
+    && (breakdown.skills?.weight ?? 0) > 0
+    && skillCategoryStatus === 'SCORED'
+    && verifiedProfileSkills.length > 0
+    && skillAssessmentIsComplete
+    && skillFitAssessments.every((item) => item.status === 'NO_MATCH')
+  );
+  const roleAlignmentNeedsReview = Boolean(
+    result
+    && (breakdown.skills?.weight ?? 0) > 0
+    && !potentialRoleMismatch
+    && (
+      skillCategoryStatus !== 'SCORED'
+      || !skillAssessmentIsComplete
+      || evidence?.skills == null
+    )
+  );
+  const suggestedDecisionReason = potentialRoleMismatch
+    ? `Source-backed screening summary for ${activeApplication?.job_title || 'this role'}: the resume lists ${verifiedProfileSkills.join(', ')}, but none of the configured technical requirements were matched (${skillFitAssessments.map((item) => item.requirement).join(', ')}). This indicates a potential role mismatch. HR must confirm the original resume and role requirements before finalizing the decision.`
+    : result?.screening_status === 'BELOW_THRESHOLD' && result.total_score != null
+      ? `The candidate received ${result.total_score.toFixed(1)}/100, below the approved screening threshold. HR reviewed the verified category scores and requirement gaps before making this decision.`
+      : '';
+
   const selectApplication = (nextId: number) => {
     setResumePreviewUrl('');
     setActiveTab('overview');
@@ -441,11 +476,17 @@ export default function CandidateDetail() {
 
   const updateDecision = async (decision: Decision) => {
     if (!activeApplication) return;
+    const enteredReason = decisionReason.trim();
+    const finalReason = enteredReason || (decision === 'REJECTED' ? suggestedDecisionReason : '');
+    if (decision === 'REJECTED' && !finalReason) {
+      toast.error('Add an HR decision reason after reviewing the original resume. Unverified evidence is not a valid reason by itself.');
+      return;
+    }
     setDecisionSaving(true);
     try {
       await api.post(`/candidates/applications/${activeApplication.id}/decision`, {
         decision,
-        reason: decisionReason.trim() || null,
+        reason: finalReason || null,
       });
       toast.success('Application decision updated.');
       await loadCandidate();
@@ -616,6 +657,30 @@ export default function CandidateDetail() {
       ) : (
         <>
           <p className="cp-fit-summary__intro">{fitSummary}</p>
+
+          {potentialRoleMismatch && (
+            <div className="cp-role-fit-callout cp-role-fit-callout--mismatch">
+              <strong>Potential role mismatch — HR confirmation required</strong>
+              <p>
+                Source-backed resume skills: {verifiedProfileSkills.join(', ')}.
+                None of the configured technical requirements for {activeApplication?.job_title || 'this job'} were matched:
+                {' '}{skillFitAssessments.map((item) => item.requirement).join(', ')}.
+              </p>
+              <p>
+                This is a screening signal, not an automatic rejection. HR should inspect the original resume,
+                projects and experience before deciding whether the candidate is suitable for this or another role.
+              </p>
+            </div>
+          )}
+          {roleAlignmentNeedsReview && (
+            <div className="cp-role-fit-callout cp-role-fit-callout--review">
+              <strong>Role alignment cannot be determined yet</strong>
+              <p>
+                The technical evidence is missing, incomplete or unverified. Do not treat this as a skills mismatch
+                or rejection. Verify the original resume and rerun screening after the extraction/evidence issue is resolved.
+              </p>
+            </div>
+          )}
 
           {result.job_fit_assessment && (
             <div className="cp-gemini-assessments">
@@ -947,14 +1012,27 @@ export default function CandidateDetail() {
   const renderDecisionCard = () => canDecide ? (
     <section className="cp-card cp-decision-card">
       <SectionHeading icon={<ClipboardCheck size={17} />} title="HR decision" description="The ATS result supports review; the hiring decision remains with HR." />
-      <label className="cp-field-label" htmlFor="decision-reason">Decision notes <span>Optional</span></label>
+      {suggestedDecisionReason && (
+        <div className="cp-decision-summary">
+          <strong>Suggested HR decision summary</strong>
+          <p>{suggestedDecisionReason}</p>
+          <span>Generated only from verified screening evidence. Review and edit the reason before submitting.</span>
+        </div>
+      )}
+      {result?.screening_status === 'MANUAL_REVIEW' && !suggestedDecisionReason && (
+        <div className="cp-decision-summary cp-decision-summary--review">
+          <strong>Manual verification required</strong>
+          <p>The ATS cannot produce a reliable rejection summary because one or more weighted evidence categories are unverified. Review the original resume and enter your own reason if you decide to reject.</p>
+        </div>
+      )}
+      <label className="cp-field-label" htmlFor="decision-reason">Decision notes <span>Required for rejection unless a verified summary is available</span></label>
       <textarea
         id="decision-reason"
         className="cp-textarea"
         rows={3}
         value={decisionReason}
         onChange={(event) => setDecisionReason(event.target.value)}
-        placeholder="Record the reason for this decision…"
+        placeholder="Record the HR decision rationale…"
       />
       <div className="cp-decision-actions">
         <button className="cp-button cp-button--success" disabled={!activeApplication || decisionSaving} onClick={() => void updateDecision('SHORTLISTED')}>Shortlist</button>
