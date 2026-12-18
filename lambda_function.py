@@ -669,46 +669,94 @@ def _cached_result_is_current(cached, identity, context_data):
 def _process_application_resume(bucket, key, context_data, result_key, result_identity):
     config = context_data["ats_config"]
     jd = context_data["approved_jd"]
-    if context_data.get("scoring_version") != SCORING_VERSION:
-        raise ValueError("FastAPI and Lambda scoring versions do not match.")
-    if configuration_fingerprint(config) != config.get("fingerprint"):
-        raise ValueError("ATS configuration fingerprint validation failed.")
-    validate_weighted_criteria_defined(config["criteria"], config.get("weights"))
-    criteria = validate_criteria_against_jd(
-        config["criteria"],
-        jd["content"],
-        config.get("weights"),
-    )
-    from jd_versioning import calculate_content_hash
-
-    jd_hash = calculate_content_hash(jd["content"])
-    if jd_hash != jd.get("content_sha256"):
-        raise ValueError("Approved JD content fingerprint validation failed.")
-    response = s3.get_object(Bucket=bucket, Key=key)
     try:
-        raw_bytes = response["Body"].read()
-    finally:
-        response["Body"].close()
+        if context_data.get("scoring_version") != SCORING_VERSION:
+            raise ValueError("FastAPI and Lambda scoring versions do not match.")
+        if configuration_fingerprint(config) != config.get("fingerprint"):
+            raise ValueError("ATS configuration fingerprint validation failed.")
+        validate_weighted_criteria_defined(config["criteria"], config.get("weights"))
+        criteria = validate_criteria_against_jd(
+            config["criteria"],
+            jd["content"],
+            config.get("weights"),
+        )
+        from jd_versioning import calculate_content_hash
+
+        jd_hash = calculate_content_hash(jd["content"])
+        if jd_hash != jd.get("content_sha256"):
+            raise ValueError("Approved JD content fingerprint validation failed.")
+    except Exception as exc:
+        raise ProcessingStageError(
+            "CONFIGURATION", "INVALID_CONFIGURATION",
+            "The approved ATS configuration, JD fingerprint, or API/Lambda scorer version is inconsistent.",
+            retryable=False,
+        ) from exc
+    try:
+        response = s3.get_object(Bucket=bucket, Key=key)
+        try:
+            raw_bytes = response["Body"].read()
+        finally:
+            response["Body"].close()
+    except Exception as exc:
+        raise ProcessingStageError(
+            "RESUME_DOWNLOAD", "RESUME_DOWNLOAD_FAILED",
+            "The resume object could not be downloaded from private storage.",
+            retryable=_is_transient_aws_error(exc),
+        ) from exc
+
     resume_fingerprint = hashlib.sha256(raw_bytes).hexdigest()
     if resume_fingerprint != context_data.get("resume_fingerprint"):
-        raise ValueError("Resume object fingerprint does not match the candidate application record.")
+        raise ProcessingStageError(
+            "RESUME_DOWNLOAD", "RESUME_FINGERPRINT_MISMATCH",
+            "The downloaded resume does not match the fingerprint stored with the application.",
+            retryable=False,
+        )
     resume_text, resume_pages = extract_resume_document(key, raw_bytes)
     prompt = build_evidence_extraction_prompt(criteria, jd["content"], resume_text)
-    model_response = generate_evidence_content(prompt)
+
+    try:
+        model_response = generate_evidence_content(prompt)
+    except Exception as exc:
+        retryable = _is_transient_gemini_error(exc)
+        raise ProcessingStageError(
+            "MODEL", "MODEL_UNAVAILABLE" if retryable else "MODEL_REQUEST_FAILED",
+            "Gemini could not complete the structured resume extraction request.",
+            retryable=retryable,
+        ) from exc
     if not getattr(model_response, "text", None):
-        raise ValueError("Gemini returned an empty evidence extraction.")
-    extracted = parse_response(model_response.text, resume_text, jd["content"], resume_pages=resume_pages)
-    if extracted.get("job_fit_assessment") is None:
-        raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
-    scored = calculate_ats_score(
-        criteria,
-        extracted["candidate_evidence"],
-        config["weights"],
-        config["thresholds"],
-        invalid_categories=extracted["invalid_categories"],
-        candidate_work_preferences=context_data.get("candidate_work_preferences"),
-        job_fit_assessment=extracted.get("job_fit_assessment"),
-    )
+        raise ProcessingStageError(
+            "MODEL_RESPONSE", "MODEL_RESPONSE_INVALID",
+            "Gemini returned an empty extraction response.",
+            retryable=True,
+        )
+    try:
+        extracted = parse_response(
+            model_response.text, resume_text, jd["content"], resume_pages=resume_pages
+        )
+        if extracted.get("job_fit_assessment") is None:
+            raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
+    except Exception as exc:
+        raise ProcessingStageError(
+            "MODEL_RESPONSE", "MODEL_RESPONSE_INVALID",
+            "Gemini returned a response that did not satisfy the candidate evidence contract.",
+            retryable=True,
+        ) from exc
+    try:
+        scored = calculate_ats_score(
+            criteria,
+            extracted["candidate_evidence"],
+            config["weights"],
+            config["thresholds"],
+            invalid_categories=extracted["invalid_categories"],
+            candidate_work_preferences=context_data.get("candidate_work_preferences"),
+            job_fit_assessment=extracted.get("job_fit_assessment"),
+        )
+    except Exception as exc:
+        raise ProcessingStageError(
+            "SCORING", "SCORING_FAILED",
+            "The deterministic ATS scoring engine could not calculate a valid result from the validated evidence.",
+            retryable=False,
+        ) from exc
     usage = getattr(model_response, "usage_metadata", None)
     now = datetime.now(timezone.utc).isoformat()
     output = {
@@ -737,12 +785,27 @@ def _process_application_resume(bucket, key, context_data, result_key, result_id
         "output_tokens": getattr(usage, "candidates_token_count", None) if usage else None,
         "created_at": now, "processing_timestamp": now,
     }
-    s3.put_object(Bucket=bucket, Key=result_key, Body=json.dumps(output, ensure_ascii=False).encode("utf-8"), ContentType="application/json")
-    save_screening_result(result_identity, result_key, output)
+    try:
+        serialized = json.dumps(output, ensure_ascii=False).encode("utf-8")
+        s3.put_object(Bucket=bucket, Key=result_key, Body=serialized, ContentType="application/json")
+        save_screening_result(result_identity, result_key, output)
+    except Exception as exc:
+        raise ProcessingStageError(
+            "PERSISTENCE", "RESULT_PERSISTENCE_FAILED",
+            "The deterministic ATS result could not be durably saved to private storage.",
+            retryable=_is_transient_aws_error(exc),
+        ) from exc
     try:
         _sync_output_to_api(output)
     except Exception as exc:
-        raise ResultSynchronizationError("ATS result synchronization failed.") from exc
+        retryable = (
+            exc.retryable if isinstance(exc, InternalAPIError)
+            else _is_transient_aws_error(exc)
+        )
+        raise ResultSynchronizationError(
+            "ATS result synchronization failed.",
+            retryable=retryable,
+        ) from exc
     return output
 
 
