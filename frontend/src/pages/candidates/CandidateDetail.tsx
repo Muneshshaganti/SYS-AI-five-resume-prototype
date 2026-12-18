@@ -451,11 +451,12 @@ export default function CandidateDetail() {
   const suggestedDecisionReason = potentialRoleMismatch
     ? `Source-backed screening summary for ${activeApplication?.job_title || 'this role'}: the resume lists ${verifiedProfileSkills.join(', ')}, but none of the configured technical requirements were matched (${skillFitAssessments.map((item) => item.requirement).join(', ')}). This indicates a potential role mismatch. HR must confirm the original resume and role requirements before finalizing the decision.`
     : result?.screening_status === 'BELOW_THRESHOLD' && result.total_score != null
-      ? `The candidate received ${result.total_score.toFixed(1)}/100, below the approved screening threshold. HR reviewed the verified category scores and requirement gaps before making this decision.`
+      ? `ATS screening recorded ${result.total_score.toFixed(1)}/100, below the approved minimum threshold. Review the verified category scores and requirement gaps against the original resume before finalizing the HR decision.`
       : '';
 
   const selectApplication = (nextId: number) => {
     setResumePreviewUrl('');
+    setDecisionReason('');
     setActiveTab('overview');
     setSearchParams({ applicationId: String(nextId) });
   };
