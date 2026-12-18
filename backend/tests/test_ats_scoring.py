@@ -1211,6 +1211,84 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["invalid_categories"], [])
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Microservices")
 
+    def test_pdf_citation_must_match_its_claimed_physical_page(self):
+        resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": 2, "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The resume shows Python API implementation.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": 2, "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(
+            json.dumps(payload),
+            resume,
+            resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
+        )
+        self.assertEqual(parsed["invalid_categories"], ["skills"])
+        self.assertIsNone(parsed["candidate_evidence"].skills)
+        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+
+    def test_pdf_page_citations_are_one_based_and_null_page_remains_supported(self):
+        resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": 1, "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The resume shows Python API implementation.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": None, "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(
+            json.dumps(payload),
+            resume,
+            resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
+        )
+        self.assertEqual(parsed["invalid_categories"], [])
+
     def test_citation_does_not_match_a_substring_inside_a_different_skill(self):
         resume = "JavaScript developer building responsive web applications."
         payload = {
