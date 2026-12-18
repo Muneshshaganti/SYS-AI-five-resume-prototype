@@ -111,17 +111,26 @@ def _latest_result(db: Session, application: Application, job: Job):
     criteria = config.get("criteria") or {}
     if not application.resume_sha256 or not is_hr_approved_config(config):
         return None
+    try:
+        config_version = int(config["version"])
+        jd_version_number = int(config["jd_version_number"])
+        jd_role = criteria["jd_role"]
+        jd_content_sha256 = config["jd_content_sha256"]
+        if not jd_role or not jd_content_sha256:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
     return (
         db.query(ATSResult)
         .filter(
             ATSResult.application_id == application.id,
             ATSResult.resume_fingerprint == application.resume_sha256,
             ATSResult.scoring_version == SCORING_VERSION,
-            ATSResult.config_version == int(config["version"]),
+            ATSResult.config_version == config_version,
             ATSResult.config_fingerprint == config["fingerprint"],
-            ATSResult.jd_role == criteria.get("jd_role"),
-            ATSResult.jd_version_number == int(config["jd_version_number"]),
-            ATSResult.jd_content_sha256 == config["jd_content_sha256"],
+            ATSResult.jd_role == jd_role,
+            ATSResult.jd_version_number == jd_version_number,
+            ATSResult.jd_content_sha256 == jd_content_sha256,
         )
         .order_by(ATSResult.id.desc())
         .first()
