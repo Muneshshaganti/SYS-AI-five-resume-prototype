@@ -1370,9 +1370,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_csharp_cpp_and_dotnet_tokens_remain_valid_citations(self):
         resume = "Built services with C#, C++, and .NET."
@@ -1554,9 +1555,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Python")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_project_assessment_cannot_reuse_a_skill_excerpt_as_project_evidence(self):
         resume = "Java is listed under Skills. Built a static landing page with HTML and CSS."
