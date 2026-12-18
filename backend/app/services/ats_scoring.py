@@ -9,7 +9,7 @@ from typing import Any
 from app.schemas.ats import ATSJobCriteria, ATSThresholds, ATSWeights, CandidateEvidence, CandidateWorkPreferences, EvidenceQuote, JobFitAssessment
 
 
-SCORING_VERSION = "2.9.0"
+SCORING_VERSION = "2.10.0"
 
 # The project category is a five-dimension portfolio evaluation, distinct from
 # technical-skills scoring. Importance weights are internal to the project
