@@ -156,7 +156,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(category["evidence_status"], "SCORED")
         self.assertEqual(category["score"], 100.0)
         self.assertIn("at least 4 months", category["explanation"])
-        self.assertEqual(result["scoring_version"], "2.11.0")
+        self.assertEqual(result["scoring_version"], "2.12.0")
 
     def test_score_with_enough_coverage_but_pending_evidence_is_provisional_review(self):
         criteria = ATSJobCriteria(
@@ -1422,13 +1422,15 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         category = result["category_scores"]["skills"]
         self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
-        self.assertEqual(category["score"], 50.0)
-        self.assertEqual(category["weighted_points"], 50.0)
-        self.assertEqual(result["coverage_weight_pct"], 0.0)
-        self.assertEqual(result["assessed_weight_pct"], 0.0)
+        self.assertIsNone(category["score"])
+        self.assertIsNone(category["weighted_points"])
+        self.assertEqual(category["verified_weight_pct"], 50.0)
+        self.assertEqual(category["verified_weighted_points"], 50.0)
+        self.assertEqual(result["coverage_weight_pct"], 50.0)
+        self.assertEqual(result["assessed_weight_pct"], 50.0)
         self.assertIsNone(result["overall_score"])
         self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
-        self.assertIn("zero provisional credit", category["explanation"])
+        self.assertIn("insufficient evidence", category["explanation"])
 
     def test_certification_entries_without_gemini_relevance_assessment_are_zero_and_reviewable(self):
         criteria = ATSJobCriteria(jd_role="ui_ux_designer_intern")
@@ -1442,8 +1444,9 @@ class DeterministicATSScoringTests(unittest.TestCase):
         ])
         result = calculate_ats_score(criteria, evidence, weights, job_fit_assessment=JobFitAssessment())
         category = result["category_scores"]["certifications"]
-        self.assertEqual(category["score"], 0.0)
-        self.assertEqual(category["weighted_points"], 0.0)
+        self.assertIsNone(category["score"])
+        self.assertIsNone(category["weighted_points"])
+        self.assertEqual(category["verified_weight_pct"], 0.0)
         self.assertEqual(category["evidence_status"], "MANUAL_REVIEW")
         self.assertIn("Gemini did not supply a JD-relevance assessment", category["explanation"])
         self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
@@ -1627,6 +1630,119 @@ class DeterministicATSScoringTests(unittest.TestCase):
         invalid = parse_evidence_response(json.dumps(payload), resume)
         self.assertEqual(invalid["invalid_categories"], ["education"])
         self.assertIsNone(invalid["candidate_evidence"].education)
+
+    def test_parser_recovers_explicit_education_and_dated_internships_from_resume(self):
+        resume = """PRATAPA V N SIDDHARDHA
+UI/UX Designer • Frontend Developer
+EXPERIENCE
+GAMEPROS
+UI/UX Design Intern • Vijayawada, India • Jul 2022 – Aug 2022
+• Designed and delivered pixel-accurate, user-friendly interfaces using Figma.
+VXL IT SOLUTIONS
+Full Stack Developer Intern • Vijayawada, India • Jan 2023 – May 2023
+• Translated UI designs into working HTML5, CSS3, and JavaScript front-ends.
+EDUCATION
+Master of Computer Applications (M.C.A) — GPA: 9.36 / 10
+KL University, Vijayawada • 2023 – 2025
+Bachelor of Science (B.Sc) — GPA: 8.56 / 10
+KBN College, Vijayawada • 2020 – 2023
+CERTIFICATIONS & AWARDS
+UI/UX Design | 2D & 3D Game Design"""
+        payload = {
+            "candidate_evidence": {
+                "skills": [],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(json.dumps(payload), resume)
+
+        self.assertEqual(parsed["invalid_categories"], [])
+        recovered = parsed["candidate_evidence"]
+        self.assertEqual(len(recovered.experience.positions), 2)
+        self.assertEqual(
+            [item.role_title for item in recovered.experience.positions],
+            ["UI/UX Design Intern", "Full Stack Developer Intern"],
+        )
+        self.assertEqual(
+            [item.experience_type for item in recovered.experience.positions],
+            ["internship", "internship"],
+        )
+        self.assertEqual(
+            [(item.start_date, item.end_date) for item in recovered.experience.positions],
+            [("Jul 2022", "Aug 2022"), ("Jan 2023", "May 2023")],
+        )
+        self.assertEqual(
+            [item.company for item in recovered.experience.positions],
+            ["GAMEPROS", "VXL IT SOLUTIONS"],
+        )
+        self.assertEqual(
+            [item.qualification for item in recovered.education.records],
+            ["Master of Computer Applications", "Bachelor of Science"],
+        )
+        self.assertEqual(
+            [item.institution for item in recovered.education.records],
+            ["KL University, Vijayawada", "KBN College, Vijayawada"],
+        )
+        self.assertEqual(
+            [item.graduation_year for item in recovered.education.records],
+            [2025, 2023],
+        )
+        for position in recovered.experience.positions:
+            self.assertTrue(position.evidence)
+            self.assertTrue(experience_position_dates_are_evidence_backed(position))
+
+    def test_partial_semantic_evidence_is_not_published_as_a_category_or_overall_score_below_gate(self):
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Figma"),
+            SkillRequirement(name="Typography"),
+        ])
+        weights = ATSWeights(
+            skills=40, experience=0, education=0,
+            projects=60, certifications=0, location=0,
+        )
+        evidence = CandidateEvidence(skills=[
+            SkillEvidence(name="Figma", evidence=[quote("Designed wireframes and prototypes in Figma")]),
+        ], projects=[])
+        fit = JobFitAssessment(
+            skills=[
+                JobRequirementAssessment(
+                    requirement="Figma", status="MATCH",
+                    rationale="The resume explicitly demonstrates Figma.",
+                    evidence=[quote("Designed wireframes and prototypes in Figma")],
+                ),
+                JobRequirementAssessment(
+                    requirement="Typography", status="INSUFFICIENT_EVIDENCE",
+                    rationale="No sufficiently clear source excerpt was supplied.",
+                    evidence=[],
+                ),
+            ],
+            projects=project_assessments(),
+        )
+        result = calculate_ats_score(
+            criteria, evidence, weights,
+            thresholds=ATSThresholds(minimum_evidence_coverage=80),
+            job_fit_assessment=fit,
+        )
+        skills = result["category_scores"]["skills"]
+        self.assertEqual(skills["evidence_status"], "MANUAL_REVIEW")
+        self.assertIsNone(skills["score"])
+        self.assertIsNone(skills["weighted_points"])
+        self.assertEqual(skills["verified_weight_pct"], 20.0)
+        self.assertEqual(skills["verified_weighted_points"], 20.0)
+        self.assertEqual(result["coverage_weight_pct"], 80.0)
+        self.assertIsNotNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+        self.assertIn("not a rejection", result["explanation"].lower())
 
     def test_invalid_resume_quote_triggers_manual_review_without_publishing_evidence_or_score(self):
         response = {
