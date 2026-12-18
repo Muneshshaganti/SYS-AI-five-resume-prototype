@@ -1259,9 +1259,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             resume,
             resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
         )
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_pdf_page_citations_are_one_based_and_null_page_remains_supported(self):
         resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
@@ -1337,9 +1338,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["skills"])
-        self.assertIsNone(parsed["candidate_evidence"].skills)
-        self.assertEqual(parsed["job_fit_assessment"].skills, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
     def test_citation_does_not_match_a_substring_inside_a_different_skill(self):
         resume = "JavaScript developer building responsive web applications."
@@ -1586,9 +1588,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
             },
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(parsed["invalid_categories"], ["projects"])
-        self.assertIsNone(parsed["candidate_evidence"].projects)
-        self.assertEqual(parsed["job_fit_assessment"].projects, [])
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(len(parsed["candidate_evidence"].projects), 1)
+        self.assertEqual(parsed["job_fit_assessment"].projects[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].projects[0].evidence, [])
 
     def test_nested_experience_and_education_quotes_are_verified(self):
         resume = "Python Developer at Acme, 2021 to 2024. B.Tech in Computer Science at Example University, 2022."
@@ -1629,8 +1632,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["candidate_evidence"].experience.positions[0].company, "Acme")
         payload["candidate_evidence"]["education"]["records"][0]["evidence"][0]["text"] = "An invented university excerpt"
         invalid = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(invalid["invalid_categories"], ["education"])
-        self.assertIsNone(invalid["candidate_evidence"].education)
+        self.assertEqual(invalid["invalid_categories"], [])
+        self.assertIsNotNone(invalid["candidate_evidence"].education)
+        self.assertEqual(invalid["candidate_evidence"].education.qualification, "B.Tech")
+        self.assertEqual(invalid["candidate_evidence"].education.records, [])
 
     def test_parser_recovers_explicit_education_and_dated_internships_from_resume(self):
         resume = """PRATAPA V N SIDDHARDHA
@@ -2491,7 +2496,7 @@ UI/UX Design | 2D & 3D Game Design"""
         self.assertTrue(all("text" not in item for item in parsed["evidence_validation_diagnostics"]))
 
     def test_pdf_page_mismatch_downgrades_only_the_affected_requirement(self):
-        resume = "Built Python APIs.\\n\\nBuilt Java microservices."
+        resume = "Built Python APIs.\n\nBuilt Java microservices."
         pages = ["Built Python APIs.", "Built Java microservices."]
         response = {
             "candidate_evidence": {
