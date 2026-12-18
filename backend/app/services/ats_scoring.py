@@ -170,10 +170,33 @@ def _certification_title(value: str) -> str:
     return title.strip()
 
 
-def _location_components(value: str) -> set[str]:
-    """Return the full location and explicit comma/slash-delimited components."""
-    parts = [value, *re.split(r"[,;/|]+", value or "")]
-    return {normalize(part) for part in parts if normalize(part)}
+def _location_components(value: str) -> list[str]:
+    """Return ordered, normalized location components from most to least specific."""
+    return [normalize(part) for part in re.split(r"[,;/|]+", value or "") if normalize(part)]
+
+
+def _location_matches(candidate_location: str | None, allowed_location: str) -> bool:
+    """Match a candidate's stated geography without treating a broad region as a city match.
+
+    Examples:
+    - Hyderabad, India matches an India-eligible role.
+    - Hyderabad matches an allowed Hyderabad, Telangana, India region.
+    - India alone does not match a Hyderabad-only role.
+    """
+    candidate = (candidate_location or "").strip()
+    allowed = (allowed_location or "").strip()
+    if not candidate or not allowed:
+        return False
+    candidate_key, allowed_key = normalize(candidate), normalize(allowed)
+    if not candidate_key or not allowed_key:
+        return False
+    if candidate_key == allowed_key or _phrase_in(candidate, allowed):
+        return True
+    candidate_parts = _location_components(candidate)
+    allowed_parts = _location_components(allowed)
+    # A city-only application answer can match a more detailed HR-approved
+    # region when the most-specific named component is identical.
+    return bool(candidate_parts and allowed_parts and candidate_parts[0] == allowed_parts[0])
 
 
 def _jd_supports_experience_target(jd_text: str, years: float) -> bool:
@@ -1165,66 +1188,114 @@ def _score_location(
     weight: float,
     candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
 ):
-    # A positive Location weight is meaningful only when HR defines allowed
-    # regions. Remote eligibility does not make every candidate location a
-    # perfect match; remote roles may still specify eligible countries/regions.
+    """Score only explicit candidate location preferences against HR-eligible regions."""
     allowed = criteria.allowed_locations or ([criteria.location] if criteria.location else [])
-
     preferences = (
         CandidateWorkPreferences.model_validate(candidate_work_preferences)
         if candidate_work_preferences is not None
         else CandidateWorkPreferences()
     )
-    resume_location = evidence.location.location if evidence.location and _quotes_contain(evidence.location.evidence, evidence.location.location) else None
+    resume_location = (
+        evidence.location.location
+        if evidence.location and _quotes_contain(evidence.location.evidence, evidence.location.location)
+        else None
+    )
     candidate_location = preferences.current_location or resume_location
     preferred_locations = preferences.preferred_locations or []
-    allowed_parts = set().union(*(_location_components(value) for value in allowed))
-    candidate_parts = _location_components(candidate_location or "")
-    preferred_parts = set().union(*(_location_components(value) for value in preferred_locations)) if preferred_locations else set()
 
     if not allowed:
         return _empty_category(
             weight,
             "MANUAL_REVIEW",
-            "Location has a positive HR weight but no eligible work location is configured. Candidate location presence alone cannot earn location points.",
+            "Location has a positive HR weight but no eligible work location is configured. Candidate location presence alone cannot earn points.",
         )
 
-    if candidate_parts.intersection(allowed_parts) or preferred_parts.intersection(allowed_parts):
+    form_citations: list[dict[str, Any]] = []
+    if preferences.current_location:
+        form_citations.append({
+            "source": "Application form",
+            "text": f"Current location: {preferences.current_location}",
+            "page": None,
+            "section": "Work preferences",
+        })
+    if preferred_locations:
+        form_citations.append({
+            "source": "Application form",
+            "text": "Preferred locations: " + ", ".join(preferred_locations),
+            "page": None,
+            "section": "Work preferences",
+        })
+    if preferences.willing_to_relocate is not None:
+        form_citations.append({
+            "source": "Application form",
+            "text": "Willing to relocate: " + ("Yes" if preferences.willing_to_relocate else "No"),
+            "page": None,
+            "section": "Work preferences",
+        })
+    location_citations = (
+        form_citations
+        if form_citations
+        else _quote_dicts(evidence.location.evidence if evidence.location else [])
+    )
+
+    current_matches = any(_location_matches(candidate_location, item) for item in allowed)
+    preferred_matches = any(
+        _location_matches(candidate, item)
+        for candidate in preferred_locations
+        for item in allowed
+    )
+    if current_matches or preferred_matches:
+        matched_from = "preferred location" if preferred_matches and not current_matches else "current location"
         return {
-            "score": 100.0, "weight": weight, "weighted_points": None,
+            "score": 100.0,
+            "weight": weight,
+            "weighted_points": None,
             "evidence_status": "SCORED",
-            "explanation": "The candidate's current or preferred location matches an allowed work location based on the application preferences.",
-            "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
+            "explanation": (
+                f"The candidate's {matched_from} matches an HR-approved eligible work region "
+                f"({', '.join(allowed)}), based on the application form or verified resume location."
+            ),
+            "evidence": location_citations,
         }
 
     if candidate_location and preferences.willing_to_relocate is True:
         return {
-            "score": 100.0, "weight": weight, "weighted_points": None,
+            "score": 50.0,
+            "weight": weight,
+            "weighted_points": None,
             "evidence_status": "SCORED",
             "explanation": (
-                f"The candidate's current location is {candidate_location!r}, outside the listed locations, "
-                "but the application confirms willingness to relocate."
+                f"The candidate is currently outside the eligible work regions ({', '.join(allowed)}) "
+                "but explicitly indicated willingness to relocate. This receives partial location credit; "
+                "HR should confirm relocation timing and feasibility."
             ),
-            "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
+            "evidence": location_citations,
         }
 
     if not candidate_location and not preferred_locations:
-        return _empty_category(weight, "PENDING_EVIDENCE", "Candidate work-location preferences are unavailable; HR must confirm location suitability.")
+        return _empty_category(
+            weight,
+            "PENDING_EVIDENCE",
+            "Candidate work-location preferences are unavailable; HR must confirm location suitability.",
+        )
 
     if preferences.willing_to_relocate is None:
         return _empty_category(
-            weight, "PENDING_EVIDENCE",
+            weight,
+            "PENDING_EVIDENCE",
             f"Candidate location does not currently match {', '.join(allowed)} and relocation preference was not provided. This must be confirmed by HR; it is not scored as a zero.",
         )
 
     return {
-        "score": 0.0, "weight": weight, "weighted_points": None,
+        "score": 0.0,
+        "weight": weight,
+        "weighted_points": None,
         "evidence_status": "SCORED",
         "explanation": (
             f"Candidate location and preferred locations do not match {', '.join(allowed)}, "
             "and the application states that the candidate is not willing to relocate."
         ),
-        "evidence": _quote_dicts(evidence.location.evidence if evidence.location else []),
+        "evidence": location_citations,
     }
 
 
