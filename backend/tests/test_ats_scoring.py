@@ -1556,7 +1556,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         }
         parsed = parse_evidence_response(json.dumps(payload), resume)
         self.assertEqual(parsed["invalid_categories"], [])
-        self.assertEqual(parsed["candidate_evidence"].skills, [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Python")
         self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
         self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
 
