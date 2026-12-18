@@ -1239,10 +1239,13 @@ def _score_location(
     )
 
     current_matches = any(_location_matches(candidate_location, item) for item in allowed)
-    preferred_matches = any(
-        _location_matches(candidate, item)
-        for candidate in preferred_locations
-        for item in allowed
+    preferred_matches = (
+        (preferences.willing_to_relocate is True or not candidate_location)
+        and any(
+            _location_matches(candidate, item)
+            for candidate in preferred_locations
+            for item in allowed
+        )
     )
     if current_matches or preferred_matches:
         matched_from = "preferred location" if preferred_matches and not current_matches else "current location"
