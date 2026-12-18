@@ -538,8 +538,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 willing_to_relocate=False,
             ),
         )
-        self.assertEqual(willing["category_scores"]["location"]["score"], 100.0)
+        self.assertEqual(willing["category_scores"]["location"]["score"], 50.0)
         self.assertEqual(not_willing["category_scores"]["location"]["score"], 0.0)
+        self.assertIn("partial location credit", willing["category_scores"]["location"]["explanation"])
+        self.assertEqual(willing["category_scores"]["location"]["evidence"][0]["source"], "Application form")
 
     def test_preferred_location_can_match_job_location(self):
         criteria = ATSJobCriteria(allowed_locations=["Hyderabad"])
@@ -893,6 +895,36 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(result["category_scores"]["projects"]["score"], 100)
         self.assertEqual(result["category_scores"]["certifications"]["score"], 100)
         self.assertEqual(result["category_scores"]["location"]["score"], 100)
+
+    def test_country_only_candidate_location_does_not_match_city_restricted_role(self):
+        criteria = ATSJobCriteria(
+            location="Hyderabad, Telangana, India",
+            allowed_locations=["Hyderabad, Telangana, India"],
+            remote_allowed=False,
+        )
+        weights = ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100)
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(),
+            weights,
+            candidate_work_preferences=CandidateWorkPreferences(current_location="India"),
+        )
+        self.assertEqual(result["category_scores"]["location"]["score"], 0.0)
+
+    def test_city_only_candidate_location_matches_detailed_approved_region(self):
+        criteria = ATSJobCriteria(
+            location="Hyderabad, Telangana, India",
+            allowed_locations=["Hyderabad, Telangana, India"],
+            remote_allowed=False,
+        )
+        weights = ATSWeights(skills=0, experience=0, education=0, projects=0, certifications=0, location=100)
+        result = calculate_ats_score(
+            criteria,
+            CandidateEvidence(),
+            weights,
+            candidate_work_preferences=CandidateWorkPreferences(current_location="Hyderabad"),
+        )
+        self.assertEqual(result["category_scores"]["location"]["score"], 100.0)
 
     def test_remote_location_weight_is_scored_from_explicit_candidate_profile(self):
         criteria = ATSJobCriteria(
