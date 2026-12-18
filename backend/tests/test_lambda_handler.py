@@ -495,7 +495,11 @@ class TestLambdaHandler(unittest.TestCase):
 
         with (
             patch.object(lambda_function, "get_gemini_client", return_value=client),
-            patch.object(lambda_function, "extract_text", return_value=resume_text),
+            patch.object(
+                lambda_function,
+                "extract_resume_document",
+                return_value=(resume_text, []),
+            ),
             patch.object(lambda_function.s3, "get_object", return_value=s3_response),
             patch.object(lambda_function.s3, "put_object") as put_object,
             patch.object(lambda_function, "save_screening_result") as save_result,
