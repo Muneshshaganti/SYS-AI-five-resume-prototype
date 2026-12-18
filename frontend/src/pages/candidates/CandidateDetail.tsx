@@ -92,6 +92,15 @@ type CategoryScore = {
   evidence: EvidenceQuote[];
 };
 
+type EvidenceValidationDiagnostic = {
+  category: string;
+  evidence_kind: 'candidate_evidence' | 'job_fit_assessment';
+  requirement: string;
+  quote_index?: number | null;
+  reason_code: string;
+  action: string;
+};
+
 type ATSResult = {
   id: number;
   total_score: number | null;
@@ -103,6 +112,7 @@ type ATSResult = {
   evidence: Record<string, unknown>;
   candidate_evidence?: CandidateEvidence | null;
   job_fit_assessment?: JobFitAssessment | null;
+  evidence_validation_diagnostics?: EvidenceValidationDiagnostic[];
   explanation: string;
   scoring_version: string;
   config_version: number;
@@ -191,6 +201,27 @@ const statusTone = (value?: string | null) => {
   if (['BELOW_THRESHOLD', 'REJECTED', 'FAILED', 'INVALID_EVIDENCE', 'NO_MATCH'].includes(normalized)) return 'danger';
   if (['PENDING', 'PENDING_EVIDENCE', 'PROCESSING', 'HOLD', 'REVIEW_REQUIRED', 'MANUAL_REVIEW', 'PARTIAL', 'INSUFFICIENT_EVIDENCE'].includes(normalized)) return 'warning';
   return 'neutral';
+};
+
+const evidenceDiagnosticDescription = (diagnostic: EvidenceValidationDiagnostic) => {
+  if (diagnostic.action === 'PAGE_CITATION_CORRECTED') {
+    return 'The exact excerpt was found on one unique PDF page; Python corrected the page reference.';
+  }
+  const descriptions: Record<string, string> = {
+    SOURCE_NOT_RESUME: 'The citation source was not labelled as the original resume.',
+    QUOTE_NOT_FOUND_IN_RESUME: 'The quoted text could not be found in the extracted resume.',
+    PAGE_OUT_OF_RANGE: 'The cited PDF page number is outside the document.',
+    PAGE_REQUIRED_FOR_PDF: 'A physical PDF page number is required.',
+    PAGE_NOT_ALLOWED_FOR_DOCX: 'DOCX citations cannot use unstable physical page numbers.',
+    QUOTE_NOT_FOUND_ON_CITED_PAGE: 'The exact excerpt was not found on the cited PDF page.',
+    PDF_PAGE_MATCH_AMBIGUOUS: 'The exact excerpt appears on multiple PDF pages, so Python did not guess which page was intended.',
+    UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT: 'Evidence was removed because the assessment was not MATCH or PARTIAL.',
+    PROJECT_QUOTE_NOT_LINKED_TO_EXTRACTED_PROJECT: 'The excerpt could not be linked to a separately extracted project record.',
+    CERTIFICATION_QUOTE_NOT_LINKED_TO_EXTRACTED_CREDENTIAL: 'The excerpt could not be linked to a separately extracted certification record.',
+    NO_VALID_SOURCE_CITATION: 'No supporting citation remained after validation; the requirement needs HR verification.',
+    ROLE_DATES_NOT_SUPPORTED_BY_CITATION: 'A date was removed because the role citation did not support it.',
+  };
+  return descriptions[diagnostic.reason_code] || formatStatus(diagnostic.reason_code);
 };
 
 function StatusPill({ value }: { value?: string | null }) {
@@ -882,6 +913,24 @@ export default function CandidateDetail() {
               <ul>
                 {manualReviewCategories.map(({ key, label, category }) => (
                   <li key={key}><b>{label}:</b> {category?.explanation}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {(result?.evidence_validation_diagnostics?.length || 0) > 0 && (
+            <div className="cp-review-callout">
+              <strong>Evidence validation details</strong>
+              <p>These checks explain why a citation was accepted, corrected or withheld. Resume excerpts are not stored in this diagnostic list.</p>
+              <ul>
+                {result?.evidence_validation_diagnostics?.map((item, index) => (
+                  <li key={`${item.category}-${item.requirement}-${item.quote_index ?? 'n'}-${index}`}>
+                    <b>{item.requirement}:</b> {evidenceDiagnosticDescription(item)}
+                    <span className="cp-evidence-source">
+                      {formatStatus(item.category)} · {formatStatus(item.evidence_kind)}
+                      {item.quote_index == null ? '' : ` · Quote ${item.quote_index + 1}`}
+                      {item.action ? ` · ${formatStatus(item.action)}` : ''}
+                    </span>
+                  </li>
                 ))}
               </ul>
             </div>
