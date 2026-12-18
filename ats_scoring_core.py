@@ -265,7 +265,9 @@ def _recover_experience(
                 re.IGNORECASE,
             ):
                 break
-            if _is_section_heading(candidate_line):
+            if _is_section_heading(candidate_line) or (
+                candidate_line.isupper() and len(candidate_line) <= 160
+            ):
                 break
             quote = _source_quote(
                 candidate_line, candidate_page, "Experience", resume_text, resume_pages
