@@ -434,6 +434,21 @@ def synchronize_processing_failure(payload: ATSProcessingFailureRequest, db: Ses
         raise HTTPException(status_code=404, detail="Application not found.")
     if payload.resume_fingerprint and payload.resume_fingerprint != application.resume_sha256:
         raise HTTPException(status_code=409, detail="The failure belongs to a different application resume version.")
+    if payload.scoring_version is not None:
+        config = application.job.ats_config or {}
+        criteria = config.get("criteria") or {}
+        current_identity_matches = (
+            is_hr_approved_config(config)
+            and payload.scoring_version == SCORING_VERSION
+            and payload.config_version == config.get("version")
+            and payload.config_fingerprint == config.get("fingerprint")
+            and payload.jd_role == criteria.get("jd_role")
+            and payload.jd_version_number == config.get("jd_version_number")
+            and payload.jd_content_sha256 == config.get("jd_content_sha256")
+            and payload.resume_fingerprint == application.resume_sha256
+        )
+        if not current_identity_matches:
+            return {"status": "stale_failure_ignored", "application_id": application.id}
     completed = _current_result_for_application(db, application)
     if completed:
         _reconcile_application_processing_status(db, application, completed)
