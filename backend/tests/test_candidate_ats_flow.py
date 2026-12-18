@@ -886,6 +886,31 @@ class CandidateATSFlowTests(unittest.TestCase):
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()
         _candidate_id, application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            job = db.query(Job).filter(Job.id == job_id).one()
+            config = job.ats_config
+            db.add(ATSResult(
+                application_id=application_id,
+                overall_score=72.0,
+                screening_status="MANUAL_REVIEW",
+                coverage_weight_pct=90.0,
+                scoring_version="2.12.0",
+                config_version=config["version"],
+                result_identity="e" * 64,
+                resume_fingerprint="a" * 64,
+                config_fingerprint=config["fingerprint"],
+                jd_role=config["criteria"]["jd_role"],
+                jd_version_number=config["jd_version_number"],
+                jd_content_sha256=config["jd_content_sha256"],
+                applicable_weight_pct=100.0,
+                human_review_required=True,
+                category_scores={},
+                matched_skills=[],
+                missing_skills=[],
+                evidence={},
+                explanation="Legacy scorer result.",
+            ))
+            db.commit()
         path = "/api/v1/internal/ats/failures"
         payload = {
             "application_id": application_id,
