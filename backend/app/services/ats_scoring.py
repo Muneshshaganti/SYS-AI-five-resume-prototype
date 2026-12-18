@@ -224,7 +224,7 @@ def validate_criteria_against_jd(
     # Check geographic restrictions against the JD only for non-remote
     # roles. Remote roles keep a positive HR location weight, but use the
     # candidate's explicitly supplied location as profile evidence instead.
-    if active("location") and not criteria.remote_allowed:
+    if active("location"):
         requirements.extend((item, "allowed location") for item in criteria.allowed_locations)
         if criteria.location:
             requirements.append((criteria.location, "location requirement"))
