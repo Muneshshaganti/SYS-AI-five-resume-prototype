@@ -139,6 +139,45 @@ class TestLambdaHandler(unittest.TestCase):
         get_secret.assert_called_once()
         client.assert_called_once_with(api_key="aws-test-key")
 
+    def test_processing_failure_callback_includes_current_run_identity(self):
+        context = {
+            "scoring_version": "2.13.0",
+            "resume_fingerprint": "a" * 64,
+            "ats_config": {
+                "version": 3,
+                "fingerprint": "b" * 64,
+            },
+            "approved_jd": {
+                "role": "java_developer_intern",
+                "version_number": 2,
+                "content_sha256": "c" * 64,
+            },
+        }
+        with patch.object(
+            lambda_function,
+            "_signed_api_request",
+            return_value={"status": "failure_recorded"},
+        ) as request:
+            response = lambda_function._record_processing_failure(
+                42,
+                screening_context=context,
+                failure_stage="MODEL",
+                failure_code="MODEL_UNAVAILABLE",
+                retryable=True,
+            )
+
+        self.assertEqual(response["status"], "failure_recorded")
+        method, path, payload = request.call_args.args
+        self.assertEqual(method, "POST")
+        self.assertEqual(path, "/api/v1/internal/ats/failures")
+        self.assertEqual(payload["scoring_version"], "2.13.0")
+        self.assertEqual(payload["resume_fingerprint"], "a" * 64)
+        self.assertEqual(payload["config_version"], 3)
+        self.assertEqual(payload["config_fingerprint"], "b" * 64)
+        self.assertEqual(payload["jd_role"], "java_developer_intern")
+        self.assertEqual(payload["jd_version_number"], 2)
+        self.assertEqual(payload["jd_content_sha256"], "c" * 64)
+
     def test_retries_structured_transient_http_status(self):
         error = RuntimeError("temporary API failure")
         error.status_code = 503
