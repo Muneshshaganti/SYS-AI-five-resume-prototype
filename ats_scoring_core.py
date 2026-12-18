@@ -27,6 +27,7 @@ from app.schemas.ats import (  # noqa: E402
     JobFitAssessment,
     _normalize_source,
     _source_contains_excerpt,
+)
 
 from app.services.ats_scoring import (  # noqa: E402
     SCORING_VERSION,
