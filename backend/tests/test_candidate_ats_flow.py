@@ -101,10 +101,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             "thresholds": ATSThresholds().model_dump(),
             "criteria": ATSJobCriteria(
                 jd_role=self.JD_ROLE,
-                required_skills=[
-                SkillRequirement(name="Python", importance=7),
-                SkillRequirement(name="Java", importance=1),
-            ],
+                required_skills=[SkillRequirement(name="Python")],
             ).model_dump(),
             "jd_version_number": 1,
             "jd_content_sha256": self.JD_HASH,
@@ -554,7 +551,10 @@ class CandidateATSFlowTests(unittest.TestCase):
         }
         config["criteria"] = ATSJobCriteria(
             jd_role=self.JD_ROLE,
-            required_skills=[SkillRequirement(name="Python")],
+            required_skills=[
+                SkillRequirement(name="Python", importance=7),
+                SkillRequirement(name="Java", importance=1),
+            ],
             minimum_experience_years=2,
             minimum_education_level="B.Tech",
             relevant_education_fields=["Computer Science"],
