@@ -306,6 +306,9 @@ def synchronize_screening_result(payload: ATSResultSyncRequest, db: Session = De
             if payload.job_fit_assessment is not None
             else None
         ),
+        "evidence_validation_diagnostics": [
+            item.model_dump() for item in payload.evidence_validation_diagnostics
+        ],
     }
     result = ATSResult(
         application_id=application.id,
