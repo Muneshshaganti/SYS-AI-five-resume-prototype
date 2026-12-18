@@ -338,16 +338,16 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "jd_role": self.JD_ROLE,
                 "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
                 "minimum_experience_years": 2,
-                "minimum_education_level": None,
+                "minimum_education_level": "Bachelor",
                 "relevant_education_fields": [],
                 "project_keywords": [],
                 "required_certifications": [],
-                "location": None,
-                "allowed_locations": [],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad"],
                 "remote_allowed": False,
             },
         }
-        approved_jd = self.JD_TEXT + " 2+ years of Java experience."
+        approved_jd = self.JD_TEXT + " 2+ years of Java experience. Minimum qualification: Bachelor. Allowed work location: Hyderabad."
         with patch("jd_routes.get_latest_approved_jd", return_value={
             "role": self.JD_ROLE,
             "version_number": "1",
