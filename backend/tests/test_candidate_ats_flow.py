@@ -786,6 +786,10 @@ class CandidateATSFlowTests(unittest.TestCase):
             "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
         }):
             response = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
+            with TestSessionLocal() as db:
+                stale_state = db.query(Application).filter(Application.id == application_id).one()
+                stale_state.processing_status = "PROCESSING"
+                db.commit()
             duplicate = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["status"], "synchronized")
@@ -803,6 +807,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
             self.assertIn("ATS_PROCESSING_STARTED", [event.event_type for event in events])
             self.assertIn("ATS_RESULT_SYNCHRONIZED", [event.event_type for event in events])
+            self.assertIn("ATS_RESULT_STATE_RECONCILED", [event.event_type for event in events])
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
@@ -811,7 +816,7 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertIsNone(saved.recommendation)
             self.assertNotIn("recommendation", saved.evidence)
             self.assertEqual(application.status, "APPLIED")
-            self.assertEqual(len(events), 2)
+            self.assertEqual(len(events), 3)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
         self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
