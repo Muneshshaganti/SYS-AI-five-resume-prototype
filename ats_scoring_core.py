@@ -43,7 +43,6 @@ from app.services.ats_scoring import (  # noqa: E402
     validate_weighted_criteria_defined,
     experience_position_dates_are_evidence_backed,
     EDUCATION_EVIDENCE_PATTERNS,
-    _rank_from_education_text,
 )
 
 
@@ -130,6 +129,8 @@ def _source_quote(
 ) -> EvidenceQuote | None:
     """Create an exact source quote only when it can be located in the source."""
     excerpt = line.strip()
+    if len(excerpt) > 2000:
+        return None
     if not excerpt or not _source_contains_excerpt(_normalize_source(resume_text), excerpt):
         return None
     if resume_pages and page_number is not None:
