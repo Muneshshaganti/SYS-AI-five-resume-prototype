@@ -538,8 +538,17 @@ class DeterministicATSScoringTests(unittest.TestCase):
                 willing_to_relocate=False,
             ),
         )
+        preferred_but_not_willing = calculate_ats_score(
+            criteria, evidence, weights,
+            candidate_work_preferences=CandidateWorkPreferences(
+                current_location="Pune",
+                willing_to_relocate=False,
+                preferred_locations=["Hyderabad"],
+            ),
+        )
         self.assertEqual(willing["category_scores"]["location"]["score"], 50.0)
         self.assertEqual(not_willing["category_scores"]["location"]["score"], 0.0)
+        self.assertEqual(preferred_but_not_willing["category_scores"]["location"]["score"], 0.0)
         self.assertIn("partial location credit", willing["category_scores"]["location"]["explanation"])
         self.assertEqual(willing["category_scores"]["location"]["evidence"][0]["source"], "Application form")
 
