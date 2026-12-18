@@ -897,8 +897,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
     def test_remote_location_weight_is_scored_from_explicit_candidate_profile(self):
         criteria = ATSJobCriteria(
             required_skills=[SkillRequirement(name="Python")],
-            location="Old Office Location",
-            allowed_locations=["Old Office Location"],
+            location="India",
+            allowed_locations=["India"],
             remote_allowed=True,
         )
         weights = ATSWeights(
@@ -907,11 +907,11 @@ class DeterministicATSScoringTests(unittest.TestCase):
         )
         evidence = CandidateEvidence(
             skills=[SkillEvidence(name="Python", evidence=[quote("Python development")])],
-            location=LocationEvidence(location="Hyderabad", evidence=[quote("Based in Hyderabad")]),
+            location=LocationEvidence(location="Hyderabad, India", evidence=[quote("Based in Hyderabad, India")]),
         )
         result = calculate_ats_score(
             criteria, evidence, weights,
-            candidate_work_preferences={"current_location": "Hyderabad"},
+            candidate_work_preferences={"current_location": "Hyderabad, India"},
         )
         self.assertEqual(result["category_scores"]["location"]["evidence_status"], "SCORED")
         self.assertEqual(result["category_scores"]["location"]["weight"], 5)
@@ -934,6 +934,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
             required_skills=[SkillRequirement(name="Python")],
             minimum_experience_years=2,
             minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
         )
         evidence = CandidateEvidence(skills=[], experience=None, education=None)
         result = calculate_ats_score(criteria, evidence)
@@ -1537,6 +1538,9 @@ class DeterministicATSScoringTests(unittest.TestCase):
         criteria = ATSJobCriteria(
             jd_role="java_developer",
             required_skills=[SkillRequirement(name="Python")],
+            minimum_experience_years=2,
+            minimum_education_level="Bachelor",
+            allowed_locations=["Hyderabad"],
         )
         weights = ATSWeights()
         validated = validate_weighted_criteria_defined(criteria, weights)
@@ -1550,6 +1554,8 @@ class DeterministicATSScoringTests(unittest.TestCase):
         criteria = ATSJobCriteria(
             jd_role="java_developer",
             required_skills=[SkillRequirement(name="Python")],
+            location="India",
+            allowed_locations=["India"],
             remote_allowed=True,
         )
         weights = ATSWeights(
@@ -1595,15 +1601,23 @@ class DeterministicATSScoringTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "required skill"):
             validate_criteria_against_jd(criteria, "Java Developer role requiring Java.", weights)
 
-    def test_remote_location_is_not_required_in_approved_jd(self):
+    def test_remote_eligible_regions_must_be_present_in_approved_jd(self):
         criteria = ATSJobCriteria(
             jd_role="java_developer_intern",
             required_skills=[SkillRequirement(name="Python")],
-            location="Hyderabad",
-            allowed_locations=["Hyderabad"],
+            location="India",
+            allowed_locations=["India"],
             remote_allowed=True,
         )
-        validate_criteria_against_jd(criteria, "Java Developer role requiring Python experience. Remote role.")
+        validate_criteria_against_jd(
+            criteria,
+            "Java Developer role requiring Python experience. Remote role. Eligible locations: India.",
+        )
+        with self.assertRaisesRegex(ValueError, "allowed location"):
+            validate_criteria_against_jd(
+                criteria,
+                "Java Developer role requiring Python experience. Remote role.",
+            )
 
     def test_approved_jd_validation_reports_all_missing_requirements(self):
         criteria = ATSJobCriteria(
