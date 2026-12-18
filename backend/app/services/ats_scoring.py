@@ -1496,7 +1496,8 @@ def calculate_ats_score(
                 f"{applicable_weight:g}% applicable weight ({coverage:g}% evidence coverage).",
                 "Manual review is required for unresolved or malformed evidence: " + "; ".join(invalid_details) + ".",
                 "Only determinate, source-verified requirements contribute to the provisional score. "
-                "Unresolved items remain excluded and must be reviewed by HR before a hiring decision.",
+                "Unresolved items remain excluded and must be reviewed by HR before a hiring decision. "
+                "This is not an automatic rejection or a substitute for HR judgment.",
             ]
         elif pending_details:
             status = "REVIEW_REQUIRED"
