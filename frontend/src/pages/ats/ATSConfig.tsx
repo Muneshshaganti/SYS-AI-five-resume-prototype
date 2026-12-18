@@ -276,7 +276,7 @@ const parseApprovedJdCriteria = (content: string, job?: JobOption) => {
     educationFields: splitJdValues(educationFields).join(', '),
     projectKeywords: splitJdValues(projects).join(', '),
     requiredCertifications: splitJdValues(certifications).join(', '),
-    allowedLocations: remoteAllowed ? '' : splitJdValues(locations).join(', '),
+    allowedLocations: splitJdValues(locations).join(', '),
     remoteAllowed,
   };
 };
@@ -315,7 +315,8 @@ const makeJdDraftContent = (job: JobOption, values: {
     splitList(values.educationFields).length ? 'Relevant education fields: ' + splitList(values.educationFields).join(', ') : '',
     splitList(values.projectKeywords).length ? 'Relevant project requirements: ' + splitList(values.projectKeywords).join(', ') : '',
     splitList(values.requiredCertifications).length ? 'Required certifications: ' + splitList(values.requiredCertifications).join(', ') : '',
-    values.remoteAllowed ? 'Work arrangement: Remote.' : (splitList(values.allowedLocations).length ? 'Allowed work locations: ' + splitList(values.allowedLocations).join(', ') : ''),
+    values.remoteAllowed ? 'Work arrangement: Remote.' : '',
+    splitList(values.allowedLocations).length ? 'Eligible work locations: ' + splitList(values.allowedLocations).join(', ') : '',
   ].filter((line) => line !== '');
   return lines.join('\n');
 };
@@ -1333,7 +1334,7 @@ export default function ATSConfig() {
             </div>
             <div className="field">
               <label htmlFor="allowed-locations">Allowed work locations</label>
-              <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder="Hyderabad, Bengaluru" disabled={remoteAllowed} />
+              <input id="allowed-locations" value={allowedLocations} onChange={(event) => setAllowedLocations(event.target.value)} placeholder={remoteAllowed ? "India, Telangana, Hyderabad (eligible remote regions)" : "Hyderabad, Bengaluru"} />
             </div>
             </div>
             <label className="flex items-center gap-8 text-sm">
@@ -1341,16 +1342,14 @@ export default function ATSConfig() {
                 type="checkbox"
                 checked={remoteAllowed}
                 onChange={(event) => {
-                  const enabled = event.target.checked;
-                  setRemoteAllowed(enabled);
-                  if (enabled) setAllowedLocations('');
+                  setRemoteAllowed(event.target.checked);
                 }}
               />
-              Remote role — no default geographic restriction (HR-selected Location weight is retained)
+              Remote role — define eligible regions when Location has a positive weight
             </label>
             {remoteAllowed && (
               <p className="text-xs text-slate mt-6">
-                No geographic restriction is assumed for a remote role. A positive Location weight uses the candidate's explicitly supplied profile location; HR can set Location to 0% when it should not contribute.
+                Remote work can still be limited to eligible countries or regions. Enter those regions above when Location has a positive weight; set Location to 0% when geography should not affect scoring.
               </p>
             )}
 
