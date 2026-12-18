@@ -70,7 +70,7 @@ function scoreHint(result: ATSResult | null | undefined, processingStatus: strin
     location: 'Location',
   };
   const reviewCategories = Object.entries(result?.breakdown || {})
-    .filter(([, category]) => category.weight > 0 && ['INVALID_EVIDENCE', 'MANUAL_REVIEW', 'PENDING_EVIDENCE'].includes((category.evidence_status || '').toUpperCase()))
+    .filter(([, category]) => Number(category.weight ?? 0) > 0 && ['INVALID_EVIDENCE', 'MANUAL_REVIEW', 'PENDING_EVIDENCE'].includes((category.evidence_status || '').toUpperCase()))
     .map(([key]) => reviewLabels[key] || key);
 
   if (result && result.total_score == null && contribution != null) {
