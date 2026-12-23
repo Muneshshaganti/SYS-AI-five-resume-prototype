@@ -112,7 +112,6 @@ export default function Exam() {
   // Browser proctoring state
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [warningMessage, setWarningMessage] = useState('');
-  const [finalWarning, setFinalWarning] = useState(false);
   const [assessmentFlagged, setAssessmentFlagged] = useState(false);
   const [internetDisconnected, setInternetDisconnected] = useState(false);
 
@@ -314,7 +313,6 @@ export default function Exam() {
             `Warning ${count}/${MAX_TAB_SWITCHES}: You switched away from the assessment. Please stay on the assessment tab.`
           );
         } else {
-          setFinalWarning(true);
           setAssessmentFlagged(true);
 
           showWarning(
