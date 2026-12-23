@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from email.mime import application
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ from app.db.session import get_db
 from app.models.assessment import (
     AssessmentAnswer, AssessmentAttempt, AssessmentBlueprint, AssessmentInvitation,
     AssessmentQuestion, AssessmentQuestionVersion, AssessmentResult, AssessmentSection,
-    NotificationDelivery,
+    NotificationDelivery, ProctoringEvent, ProctoringReviewAction,
 )
 from app.models.job import Job
 from app.models.recruitment import Application, ApplicationEvent, Candidate
@@ -24,16 +25,20 @@ from app.models.user import User
 from app.schemas.assessment import (
     AnswerSaveRequest, BlueprintCreate, BlueprintUpdate, ConsentRequest,
     HRReviewRequest, InvitationCreate, QuestionInput,
+    ProctoringEventRequest, ProctoringReviewRequest, CodeExecutionRequest,
 )
 from app.services import assessment_notifications
+from app.services.code_execution import (
+    CodeExecutionNotConfigured, CodeExecutionProviderError, execute_candidate_code,
+)
 
 
 router = APIRouter(prefix="/api/v1/assessments", tags=["Assessments"])
 candidate_router = APIRouter(prefix="/api/v1/candidate-assessments", tags=["Candidate Assessments"])
 HR = ("HR Admin", "Recruiter")
 REVIEWERS = ("HR Admin", "Recruiter", "Interviewer", "Reviewer")
-
-
+PROCTORING_CONSENT_VERSION = "browser-telemetry-v1"
+WEBCAM_CONSENT_VERSION = "webcam-preview-v1"
 def _now() -> datetime:
     return datetime.utcnow()
 
@@ -51,14 +56,22 @@ def _question_snapshot(question: AssessmentQuestion) -> dict:
         "options": question.options or [],
         "answer_key": question.answer_key,
         "rubric": question.rubric,
+        "test_cases": question.test_cases or [],
         "source": question.source,
     }
 
 
-def _blueprint_payload(blueprint: AssessmentBlueprint, *, include_keys: bool = True) -> dict:
+
+def _blueprint_payload(
+    blueprint: AssessmentBlueprint,
+    *,
+    include_keys: bool = True,
+) -> dict:
     sections = []
+
     for section in blueprint.sections:
         questions = []
+
         for question in section.questions:
             item = {
                 "id": question.id,
@@ -71,22 +84,55 @@ def _blueprint_payload(blueprint: AssessmentBlueprint, *, include_keys: bool = T
                 "version": question.version,
                 "active": question.active,
             }
+
             if include_keys:
+                # HR/Admin gets the complete question configuration
                 item["answer_key"] = question.answer_key
                 item["rubric"] = question.rubric
+
+                # Include full test cases for admin view
+                item["test_cases"] = question.test_cases or []
+
+            elif question.question_type == "CODING":
+                # Candidate gets only visible test inputs.
+                # Never expose expected output or hidden test cases.
+                item["test_cases"] = [
+                    {
+                        "id": tc.get("id"),
+                        "input": tc.get("input", ""),
+                    }
+                    for tc in (question.test_cases or [])
+                    if isinstance(tc, dict)
+                    and not tc.get("is_hidden", False)
+                ]
+
             questions.append(item)
+
         sections.append({
-            "id": section.id, "name": section.name, "description": section.description,
-            "position": section.position, "duration_minutes": section.duration_minutes,
+            "id": section.id,
+            "name": section.name,
+            "description": section.description,
+            "position": section.position,
+            "duration_minutes": section.duration_minutes,
             "questions": questions,
         })
+
     return {
-        "id": blueprint.id, "job_id": blueprint.job_id, "title": blueprint.title,
-        "description": blueprint.description, "duration_minutes": blueprint.duration_minutes,
-        "passing_score": blueprint.passing_score, "status": blueprint.status,
-        "version": blueprint.version, "published_at": blueprint.published_at,
-        "created_at": blueprint.created_at, "sections": sections,
-        "question_count": sum(len(section["questions"]) for section in sections),
+        "id": blueprint.id,
+        "job_id": blueprint.job_id,
+        "title": blueprint.title,
+        "description": blueprint.description,
+        "duration_minutes": blueprint.duration_minutes,
+        "passing_score": blueprint.passing_score,
+        "status": blueprint.status,
+        "version": blueprint.version,
+        "published_at": blueprint.published_at,
+        "created_at": blueprint.created_at,
+        "sections": sections,
+        "question_count": sum(
+            len(section["questions"])
+            for section in sections
+        ),
     }
 
 
@@ -142,6 +188,7 @@ def _write_sections(db: Session, blueprint: AssessmentBlueprint, sections, actor
                     options=question_data.options,
                     answer_key=question_data.answer_key,
                     rubric=question_data.rubric,
+                    test_cases=getattr(question_data, "test_cases", []) or [],
                     source=question_data.source,
                 )
                 db.add(question)
@@ -163,6 +210,7 @@ def _write_sections(db: Session, blueprint: AssessmentBlueprint, sections, actor
             question.options = question_data.options
             question.answer_key = question_data.answer_key
             question.rubric = question_data.rubric
+            question.test_cases = getattr(question_data, "test_cases", []) or []
             question.source = question_data.source
             current_snapshot = _question_snapshot(question)
             if current_snapshot != previous_snapshot:
@@ -235,6 +283,10 @@ def _invitation_summary(invitation: AssessmentInvitation) -> dict:
         "status": invitation.status,
         "expires_at": invitation.expires_at,
         "consented_at": invitation.consented_at,
+        "proctoring_enabled": invitation.proctoring_consented_at is not None,
+        "proctoring_consent_version": invitation.proctoring_consent_version,
+        "webcam_enabled": invitation.webcam_consented_at is not None,
+        "webcam_consent_version": invitation.webcam_consent_version,
         "candidate_name": invitation.application.candidate.full_name,
         "job_title": invitation.application.job.title,
         "assessment_title": invitation.blueprint.title,
@@ -259,31 +311,85 @@ def _record_delivery(
         )
         .count()
     )
+
     attempt_number = previous_attempt + 1
-    idem = hashlib.sha256(f"assessment-invitation:{invitation.id}:{channel}:{attempt_number}".encode()).hexdigest()
+
+    idem = hashlib.sha256(
+        f"assessment-invitation:{invitation.id}:{channel}:{attempt_number}".encode()
+    ).hexdigest()
+
+    delivery_reference = secrets.token_urlsafe(24)
+
     if channel == "EMAIL":
+        candidate_name = invitation.application.candidate.full_name
+        job_title = invitation.application.job.title
+        assessment_title = invitation.blueprint.title
+        duration = invitation.blueprint.duration_minutes
+        expiry = invitation.expires_at.strftime("%d %B %Y, %I:%M %p UTC")
+
+        subject = (
+            f"Congratulations! Your Profile Has Been Shortlisted - {job_title}"
+        )
+
+        body = (
+            f"Dear {candidate_name},\n\n"
+            "Greetings from SYS AI Recruitment Team!\n\n"
+            "We are pleased to inform you that your profile has been "
+            f"shortlisted for the position of {job_title}.\n\n"
+            "As the next step in our recruitment process, "
+            "you are invited to complete an online assessment.\n\n"
+            "ASSESSMENT DETAILS\n"
+            "------------------------------\n"
+            f"Position: {job_title}\n"
+            f"Assessment: {assessment_title}\n"
+            f"Duration: {duration} minutes\n"
+            f"Valid Until: {expiry}\n\n"
+            "START YOUR ASSESSMENT\n"
+            f"{invitation_url}\n\n"
+            "Please complete the assessment before the expiry time "
+            "using the secure link provided above.\n\n"
+            "We wish you the very best!\n\n"
+            "Best Regards,\n"
+            "SYS AI Recruitment Team\n"
+            "SYS AI Recruitment & Assessment Platform"
+        )
+
         result = assessment_notifications.send_email(
             recipient,
-            f"Assessment invitation: {invitation.blueprint.title}",
-            f"Hello {invitation.application.candidate.full_name},\n\nYou are invited to complete {invitation.blueprint.title} for {invitation.application.job.title}.\nOpen your secure assessment link: {invitation_url}\n\nThis link expires at {invitation.expires_at.isoformat()} UTC.",
+            subject,
+            body,
+            delivery_reference=delivery_reference,
         )
+
     else:
-        result = assessment_notifications.send_whatsapp(recipient, invitation_url)
+        result = assessment_notifications.send_whatsapp(
+            recipient,
+            invitation_url,
+            delivery_reference=delivery_reference
+        )
+
     delivery = NotificationDelivery(
         invitation_id=invitation.id,
         idempotency_key=idem,
         channel=channel,
         provider=result.get("provider", "UNKNOWN"),
         recipient=recipient,
+        delivery_reference=delivery_reference,
         status=result["status"],
         provider_message_id=result.get("message_id"),
         response_code=result.get("status"),
         response_summary=result.get("summary", "Provider response recorded."),
         attempt_count=1,
     )
-    db.add(delivery)
-    return {"channel": channel, "status": delivery.status, "provider": delivery.provider, "summary": delivery.response_summary}
 
+    db.add(delivery)
+
+    return {
+        "channel": channel,
+        "status": delivery.status,
+        "provider": delivery.provider,
+        "summary": delivery.response_summary,
+    }
 
 def _create_invitation(
     db: Session,
@@ -294,11 +400,15 @@ def _create_invitation(
     channels: list[str],
 ) -> tuple[AssessmentInvitation, list[dict], str]:
     existing = db.query(AssessmentInvitation).filter(
-        AssessmentInvitation.application_id == application.id,
-        AssessmentInvitation.blueprint_id == blueprint.id,
-    ).first()
+    AssessmentInvitation.application_id == application.id,
+    AssessmentInvitation.blueprint_id == blueprint.id,
+).first()
+
     if existing:
-        raise HTTPException(status_code=409, detail=f"Application {application.id} already has an invitation for this assessment.")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Application {application.id} already has an invitation for this assessment."
+        )
     token = secrets.token_urlsafe(48)
     invitation = AssessmentInvitation(
         application_id=application.id,
@@ -342,12 +452,14 @@ def _create_invitation(
 
 
 def _attempt_questions(blueprint: AssessmentBlueprint) -> list[dict]:
+    """Return candidate-safe questions; never expose test-case expected outputs."""
     result = []
     for section in blueprint.sections:
         for question in section.questions:
             if not question.active:
                 continue
-            result.append({
+
+            item = {
                 "id": question.id,
                 "section": section.name,
                 "question_text": question.question_text,
@@ -355,7 +467,16 @@ def _attempt_questions(blueprint: AssessmentBlueprint) -> list[dict]:
                 "difficulty": question.difficulty,
                 "marks": question.marks,
                 "options": question.options or [],
-            })
+            }
+
+            if question.question_type == "CODING":
+                item["test_cases"] = [
+                    {"id": case.get("id", index + 1), "input": case.get("input", "")}
+                    for index, case in enumerate(question.test_cases or [])
+                    if isinstance(case, dict) and not case.get("is_hidden", False)
+                ]
+
+            result.append(item)
     return result
 
 
@@ -366,18 +487,81 @@ def create_blueprint(
     actor: User = Depends(require_roles(*HR)),
 ):
     job = db.query(Job).filter(Job.id == payload.job_id).first()
+
     if not job:
         raise HTTPException(status_code=404, detail="Job not found.")
-    blueprint = AssessmentBlueprint(
-        job_id=job.id, title=payload.title.strip(), description=payload.description,
-        duration_minutes=payload.duration_minutes, passing_score=payload.passing_score,
-        status="DRAFT", version=1, created_by=actor.id,
+
+    title = payload.title.strip()
+
+    # Check whether a draft assessment already exists.
+    existing_draft = (
+        db.query(AssessmentBlueprint)
+        .filter(
+            AssessmentBlueprint.job_id == job.id,
+            AssessmentBlueprint.title == title,
+            AssessmentBlueprint.status == "DRAFT",
+        )
+        .order_by(AssessmentBlueprint.version.desc())
+        .first()
     )
-    db.add(blueprint)
-    db.flush()
-    _write_sections(db, blueprint, payload.sections, actor.id)
-    db.commit()
-    return _blueprint_payload(_load_blueprint(db, blueprint.id))
+
+    if existing_draft:
+        # Reuse the existing draft instead of creating a duplicate.
+        blueprint = existing_draft
+
+        blueprint.description = payload.description
+        blueprint.duration_minutes = payload.duration_minutes
+        blueprint.passing_score = payload.passing_score
+
+    else:
+        # Find the latest version for this job and title.
+        latest = (
+            db.query(AssessmentBlueprint)
+            .filter(
+                AssessmentBlueprint.job_id == job.id,
+                AssessmentBlueprint.title == title,
+            )
+            .order_by(AssessmentBlueprint.version.desc())
+            .first()
+        )
+
+        next_version = latest.version + 1 if latest else 1
+
+        blueprint = AssessmentBlueprint(
+            job_id=job.id,
+            title=title,
+            description=payload.description,
+            duration_minutes=payload.duration_minutes,
+            passing_score=payload.passing_score,
+            status="DRAFT",
+            version=next_version,
+            created_by=actor.id,
+        )
+
+        db.add(blueprint)
+        db.flush()
+
+    try:
+        _write_sections(
+            db,
+            blueprint,
+            payload.sections,
+            actor.id,
+        )
+
+        db.commit()
+
+    except IntegrityError as exc:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="An assessment with this job, title, and version already exists.",
+        ) from exc
+
+    return _blueprint_payload(
+        _load_blueprint(db, blueprint.id)
+    )
 
 
 @router.get("/")
@@ -432,9 +616,11 @@ def publish_blueprint(
     blueprint = _load_blueprint(db, blueprint_id)
     if blueprint.status == "PUBLISHED":
         return {"status": "already_published", "assessment": _blueprint_payload(blueprint)}
+
     questions = [q for section in blueprint.sections for q in section.questions if q.active]
     if not questions:
         raise HTTPException(status_code=409, detail="Add at least one active question before publishing.")
+
     for question in questions:
         if question.question_type == "MCQ":
             options = question.options or []
@@ -446,7 +632,29 @@ def publish_blueprint(
                 or not isinstance(question.answer_key, str)
                 or question.answer_key not in options
             ):
-                raise HTTPException(status_code=409, detail=f"MCQ question {question.id} needs unique options and a correct answer that exactly matches one option.")
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"MCQ question {question.id} needs unique options and a correct answer that exactly matches one option.",
+                )
+
+        elif question.question_type == "CODING":
+            cases = question.test_cases
+            if not isinstance(cases, list) or not cases:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Coding question {question.id} needs at least one test case before publishing.",
+                )
+            for index, case in enumerate(cases, start=1):
+                if not isinstance(case, dict):
+                    raise HTTPException(status_code=409, detail=f"Coding question {question.id}, test case {index} must be an object.")
+                if not isinstance(case.get("input", ""), str) or not isinstance(case.get("expected_output"), str):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Coding question {question.id}, test case {index} must contain string input and expected_output values.",
+                    )
+                if "is_hidden" in case and not isinstance(case["is_hidden"], bool):
+                    raise HTTPException(status_code=409, detail=f"Coding question {question.id}, test case {index} has an invalid is_hidden value.")
+
     blueprint.status = "PUBLISHED"
     blueprint.published_at = _now()
     db.commit()
@@ -480,6 +688,7 @@ def create_question(
         options=payload.options,
         answer_key=payload.answer_key,
         rubric=payload.rubric,
+        test_cases=getattr(payload, "test_cases", []) or [],
         source=payload.source,
     )
     db.add(question)
@@ -499,75 +708,356 @@ def create_question(
     }
 
 
+
 @router.post("/{blueprint_id}/generate")
 def generate_questions(
     blueprint_id: int,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(*HR)),
 ):
+    import logging
+
+    logger = logging.getLogger(__name__)
+
     blueprint = _load_blueprint(db, blueprint_id)
+
     if blueprint.status != "DRAFT":
-        raise HTTPException(status_code=409, detail="Questions can only be generated for a draft assessment.")
-    api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        raise HTTPException(
+            status_code=409,
+            detail="Questions can only be generated for a draft assessment."
+        )
+
+    api_key = (
+        os.getenv("GEMINI_API_KEY")
+        or os.getenv("GOOGLE_API_KEY")
+    )
+
     if not api_key:
-        raise HTTPException(status_code=503, detail="GEMINI_API_KEY or GOOGLE_API_KEY is not configured for the FastAPI service.")
-    job = db.query(Job).filter(Job.id == blueprint.job_id).first()
+        raise HTTPException(
+            status_code=503,
+            detail="GEMINI_API_KEY or GOOGLE_API_KEY is not configured."
+        )
+
+    job = db.query(Job).filter(
+        Job.id == blueprint.job_id
+    ).first()
+
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Job not found."
+        )
+
     prompt = {
-        "task": "Generate interview assessment questions for the job. Return strict JSON only.",
-        "job": {"title": job.title, "department": job.department, "description": job.description or "", "skills": job.skills or []},
-        "assessment": {"title": blueprint.title, "sections": [{"name": s.name, "description": s.description} for s in blueprint.sections]},
-        "schema": {"questions": [{"section_name": "section name", "question_text": "question", "question_type": "MCQ or SUBJECTIVE or SCENARIO", "difficulty": "Easy/Medium/Hard", "marks": 5, "options": ["A","B","C","D"], "correct_option": "A", "rubric": {"criteria": ["criterion"]}}]},
-        "rules": ["Generate four choices and correct_option for MCQ.", "For subjective and scenario questions, include a rubric, but do not assign a candidate score.", "Do not include candidate personal data.", "Generate up to 5 questions per section."],
+        "task": (
+            "Generate interview assessment questions for the job. "
+            "Return valid JSON only."
+        ),
+        "job": {
+            "title": job.title,
+            "department": job.department,
+            "description": job.description or "",
+            "skills": job.skills or [],
+        },
+        "assessment": {
+            "title": blueprint.title,
+            "sections": [
+                {
+                    "name": section.name,
+                    "description": section.description,
+                }
+                for section in blueprint.sections
+            ],
+        },
+        "schema": {
+            "questions": [
+                {
+                    "section_name": "section name",
+                    "question_text": "question",
+                    "question_type": "MCQ or SUBJECTIVE or SCENARIO or CODING or DEBUGGING or SITUATIONAL",
+                    "difficulty": "Easy/Medium/Hard",
+                    "marks": 5,
+                    "options": ["A", "B", "C", "D"],
+                    "correct_option": "A",
+                    "rubric": {
+                        "criteria": ["criterion"]
+                    },
+                    "test_cases": [
+                        {"input": "2 3", "expected_output": "5", "is_hidden": False},
+                        {"input": "10 20", "expected_output": "30", "is_hidden": True}
+                    ],
+                }
+            ]
+        },
+        "rules": [
+            "Generate four choices and correct_option for MCQ.",
+            "For subjective and scenario questions, include a rubric.",
+            "For CODING questions, include at least 2 test_cases with input, expected_output, and is_hidden fields.",
+            "Include both visible sample cases (is_hidden false) and hidden grading cases (is_hidden true).",
+            "For non-CODING questions, test_cases must be an empty list.",
+            "Do not assign candidate scores.",
+            "Do not include candidate personal data.",
+            "Generate up to 5 questions per section.",
+            "Use the exact section names provided.",
+            "Return JSON only.",
+        ],
     }
+
+    # Call Gemini
+    
+    # Call Gemini with retry handling for temporary provider errors.
+    import time
+
     try:
         from google import genai
+
         client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            contents=json.dumps(prompt, ensure_ascii=False),
-            config={"response_mime_type": "application/json"},
+
+        model_name = os.getenv(
+            "GEMINI_MODEL",
+            "gemini-3.5-flash-lite"
         )
-        generated = json.loads(response.text or "{}").get("questions", [])
-    except Exception:
-        raise HTTPException(status_code=502, detail="The configured AI provider did not return valid assessment questions.")
-    sections_by_name = {section.name.casefold(): section for section in blueprint.sections}
-    existing_text_by_section = {
-        section.id: {question.question_text.strip().casefold() for question in section.questions if question.active}
+
+        response = None
+        max_attempts = 3
+
+        for attempt_number in range(1, max_attempts + 1):
+            try:
+                logger.info(
+                    "Generating assessment questions. Attempt %s/%s",
+                    attempt_number,
+                    max_attempts,
+                )
+
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=json.dumps(
+                        prompt,
+                        ensure_ascii=False
+                    ),
+                    config={
+                        "response_mime_type": "application/json"
+                    },
+                )
+
+                break
+
+            except Exception as exc:
+                # Identify temporary provider errors.
+                status_code = (
+                    getattr(exc, "code", None)
+                    or getattr(exc, "status_code", None)
+                )
+
+                try:
+                    status_code = int(status_code)
+                except (TypeError, ValueError):
+                    status_code = None
+
+                error_message = str(exc).lower()
+
+                retryable_statuses = {
+                    429, 500, 502, 503, 504
+                }
+
+                retryable_messages = (
+                    "unavailable",
+                    "overloaded",
+                    "high demand",
+                    "resource exhausted",
+                    "too many requests",
+                    "deadline exceeded",
+                )
+
+                is_retryable = (
+                    status_code in retryable_statuses
+                    or any(
+                        message in error_message
+                        for message in retryable_messages
+                    )
+                )
+
+                if not is_retryable:
+                    logger.exception(
+                        "Non-retryable Gemini question generation error"
+                    )
+
+                    raise HTTPException(
+                        status_code=502,
+                        detail="Gemini question generation failed. "
+                               "Please check the API configuration."
+                    ) from exc
+
+                if attempt_number == max_attempts:
+                    logger.exception(
+                        "Gemini remained unavailable after %s attempts",
+                        max_attempts,
+                    )
+
+                    raise HTTPException(
+                        status_code=503,
+                        detail=(
+                            "Gemini is temporarily unavailable or "
+                            "experiencing high demand. "
+                            "Please try generating questions again later."
+                        )
+                    ) from exc
+
+                wait_seconds = 2 ** attempt_number
+
+                logger.warning(
+                    "Gemini temporarily unavailable. Retrying in %s seconds.",
+                    wait_seconds,
+                )
+
+                time.sleep(wait_seconds)
+
+        if response is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Gemini did not return a response."
+            )
+
+        response_text = response.text
+
+        if not response_text:
+            raise ValueError("Gemini returned an empty response.")
+
+        parsed_response = json.loads(response_text)
+
+        # Handle both JSON dictionary and JSON list responses.
+        if isinstance(parsed_response, list):
+            generated = parsed_response
+
+        elif isinstance(parsed_response, dict):
+            generated = parsed_response.get("questions", [])
+
+        else:
+            raise ValueError(
+                "Gemini returned an unsupported JSON format."
+            )
+
+        if not isinstance(generated, list):
+            raise ValueError(
+                "Gemini response does not contain a questions list."
+            )
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        logger.exception(
+            "Assessment question generation failed"
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Assessment question generation failed. "
+                   "The AI response could not be processed."
+        ) from exc
+
+
+    # Match generated questions with assessment sections.
+    sections_by_name = {
+        section.name.strip().casefold(): section
         for section in blueprint.sections
     }
+
+    # IMPORTANT: Track existing active questions to avoid duplicates.
+    existing_text_by_section = {
+        section.id: {
+            question.question_text.strip().casefold()
+            for question in section.questions
+            if question.active
+        }
+        for section in blueprint.sections
+    }
+
     generated_by_section: dict[int, int] = {}
+
     valid_candidates = 0
     saved = 0
+
     for item in generated:
+
         if not isinstance(item, dict):
             continue
-        section = sections_by_name.get(str(item.get("section_name", "")).casefold())
-        if not section or generated_by_section.get(section.id, 0) >= 5:
+
+        section_name = str(
+            item.get("section_name", "")
+        ).strip().casefold()
+
+        section = sections_by_name.get(section_name)
+
+        if not section:
             continue
+
+        if generated_by_section.get(section.id, 0) >= 5:
+            continue
+
         question_text = item.get("question_text")
+
         if not isinstance(question_text, str):
             continue
+
         question_text = question_text.strip()
+
         if len(question_text) < 8 or len(question_text) > 5000:
             continue
+
         normalized_text = question_text.casefold()
-        qtype = str(item.get("question_type", "SUBJECTIVE")).upper()
-        if qtype not in {"MCQ", "SUBJECTIVE", "SCENARIO"}:
+
+        qtype = str(
+            item.get("question_type", "SUBJECTIVE")
+        ).upper()
+
+        if qtype not in {
+            "MCQ",
+            "SUBJECTIVE",
+            "SCENARIO",
+            "CODING",
+            "DEBUGGING",
+            "SITUATIONAL"
+        }:
             qtype = "SUBJECTIVE"
-        options = item.get("options", []) if qtype == "MCQ" else []
+
+        options = (
+            item.get("options", [])
+            if qtype == "MCQ"
+            else []
+        )
+
         if qtype == "MCQ":
+
             if (
                 not isinstance(options, list)
                 or len(options) < 2
                 or len(options) > 10
-                or any(not isinstance(option, str) or not option.strip() for option in options)
-                or len({option.strip().casefold() for option in options}) != len(options)
+                or any(
+                    not isinstance(option, str)
+                    or not option.strip()
+                    for option in options
+                )
+                or len({
+                    option.strip().casefold()
+                    for option in options
+                }) != len(options)
             ):
                 continue
-            options = [option.strip() for option in options]
+
+            options = [
+                option.strip()
+                for option in options
+            ]
+
             answer_key = item.get("correct_option")
-            if not isinstance(answer_key, str) or answer_key not in options:
+
+            if (
+                not isinstance(answer_key, str)
+                or answer_key not in options
+            ):
                 continue
+
         else:
             answer_key = None
 
@@ -575,13 +1065,51 @@ def generate_questions(
             marks = float(item.get("marks", 5))
         except (TypeError, ValueError):
             continue
+
         if not 0 < marks <= 100:
             continue
-        difficulty = str(item.get("difficulty", "Medium"))[:30]
-        rubric = item.get("rubric") if isinstance(item.get("rubric"), dict) else None
+
+        difficulty = str(
+            item.get("difficulty", "Medium")
+        )[:30]
+
+        rubric = (
+            item.get("rubric")
+            if isinstance(item.get("rubric"), dict)
+            else None
+        )
+
+        raw_test_cases = item.get("test_cases", [])
+        test_cases = []
+        if qtype == "CODING" and isinstance(raw_test_cases, list):
+            for case in raw_test_cases[:20]:
+                if not isinstance(case, dict):
+                    continue
+                case_input = case.get("input", "")
+                expected_output = case.get("expected_output", "")
+                is_hidden = case.get("is_hidden", False)
+                if (
+                    isinstance(case_input, str)
+                    and isinstance(expected_output, str)
+                    and isinstance(is_hidden, bool)
+                    and len(case_input) <= 10000
+                    and len(expected_output) <= 10000
+                ):
+                    test_cases.append({
+                        "input": case_input,
+                        "expected_output": expected_output,
+                        "is_hidden": is_hidden,
+                    })
+        if qtype == "CODING" and not test_cases:
+            # Reject generated coding items without usable grading cases.
+            continue
+
         valid_candidates += 1
+
+        # Skip duplicate questions.
         if normalized_text in existing_text_by_section[section.id]:
             continue
+
         question = AssessmentQuestion(
             section_id=section.id,
             question_text=question_text,
@@ -591,25 +1119,68 @@ def generate_questions(
             options=options,
             answer_key=answer_key,
             rubric=rubric,
+            test_cases=test_cases,
             source="AI_GENERATED",
         )
+
         db.add(question)
         db.flush()
-        db.add(AssessmentQuestionVersion(
-            question_id=question.id, version_number=1,
-            snapshot=_question_snapshot(question), changed_by=actor.id,
-        ))
-        existing_text_by_section[section.id].add(normalized_text)
-        generated_by_section[section.id] = generated_by_section.get(section.id, 0) + 1
+
+        db.add(
+            AssessmentQuestionVersion(
+                question_id=question.id,
+                version_number=1,
+                snapshot=_question_snapshot(question),
+                changed_by=actor.id,
+            )
+        )
+
+        existing_text_by_section[section.id].add(
+            normalized_text
+        )
+
+        generated_by_section[section.id] = (
+            generated_by_section.get(section.id, 0) + 1
+        )
+
         saved += 1
+
     if not saved and not valid_candidates:
         db.rollback()
-        raise HTTPException(status_code=502, detail="The AI provider returned no new valid questions for the configured sections.")
-    db.commit()
+
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "The AI provider returned no new valid "
+                "questions for the configured sections."
+            )
+        )
+
+    try:
+        db.commit()
+
+    except Exception as exc:
+        db.rollback()
+
+        logger.exception(
+            "Failed to save generated assessment questions"
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to save generated assessment questions."
+        ) from exc
+
     return {
-        "status": "generated" if saved else "already_up_to_date",
+        "status": (
+            "generated"
+            if saved
+            else "already_up_to_date"
+        ),
         "generated_count": saved,
-        "assessment": _blueprint_payload(_load_blueprint(db, blueprint.id)),
+        "assessment": _blueprint_payload(
+            _load_blueprint(db, blueprint.id)
+        ),
     }
 
 
@@ -638,6 +1209,7 @@ def update_question(
     question.options = payload.options
     question.answer_key = payload.answer_key
     question.rubric = payload.rubric
+    question.test_cases = getattr(payload, "test_cases", []) or []
     question.source = payload.source
     question.updated_at = _now()
     db.add(AssessmentQuestionVersion(
@@ -672,6 +1244,257 @@ def deactivate_question(
     return {"status": "deactivated", "question_id": question.id}
 
 
+
+@router.get("/proctoring/events")
+def list_proctoring_events(
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    rows = (
+        db.query(ProctoringEvent)
+        .order_by(ProctoringEvent.received_at.desc(), ProctoringEvent.id.desc())
+        .limit(500)
+        .all()
+    )
+    events = []
+    for event in rows:
+        invitation = event.invitation
+        application = invitation.application
+        actions = [
+            {
+                "id": action.id,
+                "action": action.action,
+                "reason": action.reason,
+                "reviewer": action.reviewer.full_name if action.reviewer else None,
+                "reviewed_at": action.created_at,
+            }
+            for action in event.review_actions
+        ]
+        events.append({
+            "id": event.id,
+            "attempt_id": event.attempt_id,
+            "application_id": application.id,
+            "candidate_name": application.candidate.full_name,
+            "job_title": application.job.title,
+            "assessment_title": invitation.blueprint.title,
+            "event_type": event.event_type,
+            "occurred_at": event.occurred_at,
+            "received_at": event.received_at,
+            "evidence_quality": "UNVERIFIED_CLIENT_REPORTED",
+            "event_data": event.event_data,
+            "review_actions": actions,
+            "latest_action": actions[-1]["action"] if actions else "UNREVIEWED",
+        })
+    return {
+        "total": len(events),
+        "events": events,
+        "evidence_note": "Browser events are client-reported indicators, not proof of misconduct. Webcam or microphone media is not collected.",
+    }
+
+
+@router.post("/proctoring/events/{event_id}/review")
+def review_proctoring_event(
+    event_id: int,
+    payload: ProctoringReviewRequest,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    event = db.query(ProctoringEvent).filter(ProctoringEvent.id == event_id).first()
+    if event is None:
+        raise HTTPException(status_code=404, detail="Proctoring event not found.")
+    action = ProctoringReviewAction(
+        event_id=event.id,
+        reviewer_id=actor.id,
+        action=payload.action,
+        reason=payload.reason,
+    )
+    db.add(action)
+    db.commit()
+    db.refresh(action)
+    return {
+        "status": "review_recorded",
+        "event_id": event.id,
+        "action_id": action.id,
+        "action": action.action,
+        "reviewed_at": action.created_at,
+    }
+
+
+@router.get("/monitoring/sessions")
+def list_live_exam_sessions(
+    db: Session = Depends(get_db),
+    _actor: User = Depends(require_roles(*REVIEWERS)),
+):
+    """Return exam-session metadata for active, expired, and submitted attempts."""
+
+    attempts = (
+        db.query(AssessmentAttempt)
+        .options(
+            joinedload(AssessmentAttempt.invitation)
+                .joinedload(AssessmentInvitation.application)
+                .joinedload(Application.candidate),
+            joinedload(AssessmentAttempt.invitation)
+                .joinedload(AssessmentInvitation.application)
+                .joinedload(Application.job),
+            joinedload(AssessmentAttempt.invitation)
+                .joinedload(AssessmentInvitation.blueprint)
+                .joinedload(AssessmentBlueprint.sections)
+                .joinedload(AssessmentSection.questions),
+            joinedload(AssessmentAttempt.answers)
+                .joinedload(AssessmentAnswer.question),
+        )
+        .filter(
+            AssessmentAttempt.status.in_(
+                ["IN_PROGRESS", "SUBMITTED"]
+            )
+        )
+        .order_by(
+            AssessmentAttempt.started_at.desc(),
+            AssessmentAttempt.id.desc(),
+        )
+        .all()
+    )
+
+    observed_at = _now()
+    sessions = []
+
+    attempt_ids = [attempt.id for attempt in attempts]
+
+    # Load browser proctoring events for these attempts in one query.
+    event_rows = (
+        db.query(ProctoringEvent)
+        .filter(ProctoringEvent.attempt_id.in_(attempt_ids))
+        .order_by(
+            ProctoringEvent.received_at.desc(),
+            ProctoringEvent.id.desc(),
+        )
+        .all()
+    ) if attempt_ids else []
+
+    event_summary = {}
+
+    for event in event_rows:
+        attempt_id = event.attempt_id
+
+        if attempt_id not in event_summary:
+            event_summary[attempt_id] = {
+                "count": 0,
+                "last_event_at": event.received_at,
+                "last_event_type": event.event_type,
+            }
+
+        event_summary[attempt_id]["count"] += 1
+
+    for attempt in attempts:
+        invitation = attempt.invitation
+        application = invitation.application
+        candidate = application.candidate
+        job = application.job
+        blueprint = invitation.blueprint
+
+        total_questions = sum(
+            1
+            for section in blueprint.sections
+            for question in section.questions
+            if question.active
+        )
+
+        answered_ids = {
+            answer.question_id
+            for answer in attempt.answers
+            if answer.question is not None
+            and answer.question.active
+        }
+
+        answered_count = min(
+            len(answered_ids),
+            total_questions,
+        )
+
+        if attempt.status == "SUBMITTED":
+            session_status = "SUBMITTED"
+        elif attempt.expires_at <= observed_at:
+            session_status = "TIME_EXPIRED"
+        else:
+            session_status = "IN_PROGRESS"
+
+        proctoring = event_summary.get(
+            attempt.id,
+            {
+                "count": 0,
+                "last_event_at": None,
+                "last_event_type": None,
+            },
+        )
+
+        sessions.append({
+            "attempt_id": attempt.id,
+            "invitation_id": invitation.id,
+            "application_id": application.id,
+            "candidate_name": (
+                candidate.full_name
+                if candidate
+                else "Unknown candidate"
+            ),
+            "candidate_email": (
+                candidate.email
+                if candidate
+                else None
+            ),
+            "job_id": job.id if job else None,
+            "job_title": (
+                job.title
+                if job
+                else "Unknown job"
+            ),
+            "assessment_title": blueprint.title,
+            "status": session_status,
+            "started_at": attempt.started_at,
+            "expires_at": attempt.expires_at,
+            "last_saved_at": attempt.last_saved_at,
+            "last_activity_at": (
+                attempt.last_saved_at
+                or attempt.started_at
+            ),
+            "answered_questions": answered_count,
+            "total_questions": total_questions,
+            "progress_pct": (
+                round(
+                    answered_count / total_questions * 100,
+                    1,
+                )
+                if total_questions
+                else 0.0
+            ),
+            "proctoring_event_count": proctoring["count"],
+            "last_proctoring_event_at": proctoring["last_event_at"],
+            "last_proctoring_event_type": proctoring["last_event_type"],
+            "proctoring_evidence_quality": (
+                "UNVERIFIED_CLIENT_REPORTED"
+                if proctoring["count"] > 0
+                else None
+            ),
+        })
+
+    return {
+        "observed_at": observed_at,
+        "total": len(sessions),
+        "active_count": sum(
+            item["status"] == "IN_PROGRESS"
+            for item in sessions
+        ),
+        "expired_count": sum(
+            item["status"] == "TIME_EXPIRED"
+            for item in sessions
+        ),
+        "submitted_count": sum(
+            item["status"] == "SUBMITTED"
+            for item in sessions
+        ),
+        "sessions": sessions,
+    }
+
+
 @router.get("/provider-status")
 def provider_status(_actor: User = Depends(require_roles(*REVIEWERS))):
     smtp_ready = bool(os.getenv("SMTP_HOST", "").strip() and os.getenv("SMTP_FROM", "").strip())
@@ -686,7 +1509,7 @@ def provider_status(_actor: User = Depends(require_roles(*REVIEWERS))):
         "whatsapp": "CONFIGURED" if whatsapp_ready else "NOT_CONFIGURED",
         "assessment_ai": "CONFIGURED" if gemini_ready else "NOT_CONFIGURED",
         "proctoring": "NOT_CONFIGURED",
-        "code_execution": "NOT_CONFIGURED",
+        "code_execution": "CONFIGURED" if os.getenv("CODE_EXECUTION_API_KEY") else "NOT_CONFIGURED",
     }
 
 
@@ -919,6 +1742,7 @@ def candidate_invitation_status(
     return _invitation_summary(invitation)
 
 
+
 @candidate_router.post("/invitation/consent")
 def candidate_consent(
     payload: ConsentRequest,
@@ -926,16 +1750,239 @@ def candidate_consent(
     db: Session = Depends(get_db),
 ):
     invitation = _public_invitation(db, token)
+
     if not payload.consent:
         invitation.status = "DECLINED"
         db.commit()
-        raise HTTPException(status_code=403, detail="Assessment consent was declined.")
+        raise HTTPException(
+            status_code=403,
+            detail="Assessment consent was declined."
+        )
+
     if invitation.attempt and invitation.attempt.status == "SUBMITTED":
-        raise HTTPException(status_code=409, detail="This assessment has already been submitted.")
+        raise HTTPException(
+            status_code=409,
+            detail="This assessment has already been submitted."
+        )
+
+    # Record assessment consent
     invitation.consented_at = _now()
+
+    # Record optional browser telemetry consent
+    if payload.proctoring_consent:
+        invitation.proctoring_consented_at = _now()
+        invitation.proctoring_consent_version = PROCTORING_CONSENT_VERSION
+    else:
+        invitation.proctoring_consented_at = None
+        invitation.proctoring_consent_version = None
+
+    # Record optional webcam consent separately
+    if payload.webcam_consent:
+        invitation.webcam_consented_at = _now()
+        invitation.webcam_consent_version = WEBCAM_CONSENT_VERSION
+    else:
+        invitation.webcam_consented_at = None
+        invitation.webcam_consent_version = None
+
     invitation.status = "CONSENTED"
+
     db.commit()
-    return {"status": "consented", "invitation": _invitation_summary(invitation)}
+    db.refresh(invitation)
+
+    return {
+        "status": "consented",
+        "invitation": _invitation_summary(invitation)
+    }
+
+
+
+@candidate_router.post("/monitoring/events", status_code=201)
+def record_proctoring_event(
+    payload: ProctoringEventRequest,
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+
+    if invitation.proctoring_consented_at is None:
+        raise HTTPException(
+            status_code=403,
+            detail="Optional browser telemetry consent was not recorded."
+        )
+
+    if not attempt:
+        raise HTTPException(
+            status_code=409,
+            detail="An assessment attempt is required."
+        )
+
+    # If already submitted due to termination, return the current state
+    if attempt.status == "SUBMITTED":
+        return {
+            "status": "already_submitted",
+            "attempt_status": attempt.status
+        }
+
+    if attempt.status != "IN_PROGRESS":
+        raise HTTPException(
+            status_code=409,
+            detail="An active assessment attempt is required."
+        )
+
+    if attempt.expires_at <= _now():
+        _submit_attempt(db, invitation, attempt)
+        db.commit()
+        return {
+            "status": "time_expired_submitted",
+            "attempt_status": attempt.status
+        }
+
+    # Prevent duplicate event submission
+    existing = db.query(ProctoringEvent).filter(
+        ProctoringEvent.attempt_id == attempt.id,
+        ProctoringEvent.client_event_id == payload.client_event_id,
+    ).first()
+
+    if existing:
+        return {
+            "status": "duplicate",
+            "event_id": existing.id
+        }
+
+    if db.query(ProctoringEvent).filter(
+        ProctoringEvent.attempt_id == attempt.id
+    ).count() >= 1000:
+        raise HTTPException(
+            status_code=429,
+            detail="The telemetry event limit has been reached."
+        )
+
+    occurred_at = payload.occurred_at
+
+    if occurred_at.tzinfo is not None:
+        from datetime import timezone
+        occurred_at = occurred_at.astimezone(
+            timezone.utc
+        ).replace(tzinfo=None)
+
+    if abs((_now() - occurred_at).total_seconds()) > 86400:
+        raise HTTPException(
+            status_code=422,
+            detail="Client event timestamp is outside the accepted time window."
+        )
+
+    event_data = {
+        "source": "browser_client",
+        "client_reported": True,
+    }
+
+    # Frontend must send PROCTOR_WARNING for a warning shown to candidate
+    if payload.event_type == "PROCTOR_WARNING":
+        event_data["warning_reason"] = "Candidate proctoring warning"
+
+    event = ProctoringEvent(
+        attempt_id=attempt.id,
+        invitation_id=invitation.id,
+        client_event_id=payload.client_event_id,
+        event_type=payload.event_type,
+        occurred_at=occurred_at,
+        event_data=event_data,
+    )
+
+    db.add(event)
+    db.flush()
+
+    # Count unique warnings saved for this attempt
+    warning_count = db.query(ProctoringEvent).filter(
+        ProctoringEvent.attempt_id == attempt.id,
+        ProctoringEvent.event_type == "PROCTOR_WARNING",
+    ).count()
+
+    # Automatically terminate on third warning
+    if warning_count >= 3:
+        result = _submit_attempt(db, invitation, attempt)
+
+        # Attach termination information to existing result breakdown
+        breakdown = result.breakdown or {}
+        breakdown["termination"] = {
+            "terminated": True,
+            "reason": "ASSESSMENT_TERMINATED_AFTER_3_WARNINGS",
+            "warning_count": warning_count,
+            "termination_event": payload.event_type,
+        }
+        result.breakdown = breakdown
+        result.requires_hr_review = True
+        result.review_status = "PENDING"
+
+        db.add(ApplicationEvent(
+            application_id=invitation.application_id,
+            event_type="ASSESSMENT_TERMINATED",
+            status="SUBMITTED",
+            message="Assessment automatically terminated after 3 proctoring warnings.",
+            details={
+                "attempt_id": attempt.id,
+                "warning_count": warning_count,
+                "termination_reason": "ASSESSMENT_TERMINATED_AFTER_3_WARNINGS",
+            },
+        ))
+
+        db.commit()
+
+        return {
+            "status": "terminated",
+            "attempt_status": attempt.status,
+            "warning_count": warning_count,
+            "reason": "ASSESSMENT_TERMINATED_AFTER_3_WARNINGS",
+            "submitted_at": attempt.submitted_at,
+        }
+
+    db.commit()
+    db.refresh(event)
+
+    return {
+        "status": "recorded",
+        "event_id": event.id,
+        "warning_count": warning_count,
+        "warnings_remaining": max(0, 3 - warning_count),
+    }
+
+@candidate_router.post("/invitation/execute")
+def run_candidate_code(
+    payload: CodeExecutionRequest,
+    token: str = Header(..., alias="X-Assessment-Token"),
+    db: Session = Depends(get_db),
+):
+    invitation = _public_invitation(db, token)
+    attempt = invitation.attempt
+    if not attempt or attempt.status != "IN_PROGRESS" or attempt.expires_at <= _now():
+        raise HTTPException(status_code=409, detail="An active assessment attempt is required.")
+    question = (
+        db.query(AssessmentQuestion).join(AssessmentSection)
+        .filter(
+            AssessmentQuestion.id == payload.question_id,
+            AssessmentSection.blueprint_id == invitation.blueprint_id,
+            AssessmentQuestion.active.is_(True),
+        )
+        .first()
+    )
+    if question is None:
+        raise HTTPException(status_code=404, detail="Question does not belong to this assessment.")
+    if question.question_type != "CODING":
+        raise HTTPException(status_code=422, detail="Code execution is only available for CODING questions.")
+    try:
+        result = execute_candidate_code(
+            source_code=payload.source_code,
+            language=payload.language,
+            stdin=payload.stdin,
+        )
+    except CodeExecutionNotConfigured as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except CodeExecutionProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"question_id": question.id, **result}
 
 
 @candidate_router.post("/invitation/start")
@@ -955,7 +2002,7 @@ def start_attempt(
             _submit_attempt(db, invitation, invitation.attempt)
             db.commit()
             raise HTTPException(status_code=410, detail="The assessment time limit expired. The attempt was submitted automatically.")
-        return {"attempt_id": invitation.attempt.id, "status": invitation.attempt.status, "expires_at": invitation.attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
+        return {"attempt_id": invitation.attempt.id, "status": invitation.attempt.status, "expires_at": invitation.attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "proctoring_enabled": invitation.proctoring_consented_at is not None}
     attempt = AssessmentAttempt(
         invitation_id=invitation.id,
         status="IN_PROGRESS",
@@ -965,7 +2012,7 @@ def start_attempt(
     invitation.status = "IN_PROGRESS"
     db.commit()
     db.refresh(attempt)
-    return {"attempt_id": attempt.id, "status": attempt.status, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint)}
+    return {"attempt_id": attempt.id, "status": attempt.status, "expires_at": attempt.expires_at, "questions": _attempt_questions(invitation.blueprint), "proctoring_enabled": invitation.proctoring_consented_at is not None}
 
 
 @candidate_router.get("/invitation/questions")
@@ -999,15 +2046,38 @@ def save_answer(
         _submit_attempt(db, invitation, attempt)
         db.commit()
         raise HTTPException(status_code=410, detail="The assessment time limit expired. Your saved answers were submitted automatically.")
-    if len(_answer_text(payload.answer)) > 20000:
-        raise HTTPException(status_code=422, detail="Answer is too long. Maximum 20,000 characters.")
+
     question = (
         db.query(AssessmentQuestion).join(AssessmentSection)
-        .filter(AssessmentQuestion.id == payload.question_id, AssessmentSection.blueprint_id == invitation.blueprint_id, AssessmentQuestion.active.is_(True))
+        .filter(
+            AssessmentQuestion.id == payload.question_id,
+            AssessmentSection.blueprint_id == invitation.blueprint_id,
+            AssessmentQuestion.active.is_(True),
+        )
         .first()
     )
     if not question:
         raise HTTPException(status_code=404, detail="Question does not belong to this assessment.")
+
+    answer_payload = payload.answer
+    if question.question_type == "CODING":
+        # Accept the new {source_code, language} shape and legacy plain-string code.
+        if isinstance(answer_payload, dict):
+            source_code = answer_payload.get("source_code", answer_payload.get("code", ""))
+            language = answer_payload.get("language", "python")
+        else:
+            source_code = answer_payload
+            language = "python"
+
+        if not isinstance(source_code, str):
+            raise HTTPException(status_code=422, detail="Coding answer source_code must be a string.")
+        if not isinstance(language, str) or not language.strip():
+            raise HTTPException(status_code=422, detail="Coding answer language must be a non-empty string.")
+        answer_payload = {"source_code": source_code, "language": language.strip().lower()}
+
+    if len(_answer_text(answer_payload)) > 20000:
+        raise HTTPException(status_code=422, detail="Answer is too long. Maximum 20,000 characters.")
+
     answer = db.query(AssessmentAnswer).filter(
         AssessmentAnswer.attempt_id == attempt.id,
         AssessmentAnswer.question_id == question.id,
@@ -1015,7 +2085,7 @@ def save_answer(
     if answer is None:
         answer = AssessmentAnswer(attempt_id=attempt.id, question_id=question.id)
         db.add(answer)
-    answer.answer_payload = payload.answer
+    answer.answer_payload = answer_payload
     attempt.last_saved_at = _now()
     db.commit()
     return {"status": "saved", "question_id": question.id, "saved_at": answer.saved_at}
@@ -1034,30 +2104,128 @@ def _objective_match(question: AssessmentQuestion, answer: Any) -> bool:
     return _answer_text(answer).strip().casefold() == _answer_text(key).strip().casefold()
 
 
-def _submit_attempt(db: Session, invitation: AssessmentInvitation, attempt: AssessmentAttempt) -> AssessmentResult:
+def _submit_attempt(
+    db: Session,
+    invitation: AssessmentInvitation,
+    attempt: AssessmentAttempt,
+) -> AssessmentResult:
     if attempt.status == "SUBMITTED" and attempt.result:
         return attempt.result
+
     answers = {item.question_id: item.answer_payload for item in attempt.answers}
     questions = [
-        question for section in invitation.blueprint.sections for question in section.questions
+        question
+        for section in invitation.blueprint.sections
+        for question in section.questions
         if question.active
     ]
+
     total_marks = sum(float(question.marks) for question in questions)
     objective_max = 0.0
     auto_score = 0.0
     requires_review = False
     breakdown = []
+
     for question in questions:
         answer = answers.get(question.id)
+
         if question.question_type == "MCQ" and question.answer_key not in (None, "", [], {}):
             objective_max += float(question.marks)
             awarded = float(question.marks) if _objective_match(question, answer) else 0.0
             auto_score += awarded
-            breakdown.append({"question_id": question.id, "question_type": question.question_type, "marks": question.marks, "awarded": awarded, "grading": "OBJECTIVE"})
-        else:
-            requires_review = True
-            breakdown.append({"question_id": question.id, "question_type": question.question_type, "marks": question.marks, "awarded": None, "grading": "MANUAL_REVIEW"})
-    percentage = round(auto_score / objective_max * 100, 2) if objective_max and not requires_review else None
+            breakdown.append({
+                "question_id": question.id,
+                "question_type": question.question_type,
+                "marks": question.marks,
+                "awarded": awarded,
+                "grading": "OBJECTIVE",
+            })
+            continue
+
+        if question.question_type == "CODING":
+            test_cases = question.test_cases or []
+            objective_max += float(question.marks)
+
+            if isinstance(answer, dict):
+                source_code = answer.get("source_code", answer.get("code", ""))
+                language = answer.get("language", "python")
+            else:  # backwards compatibility with answers saved as plain code strings
+                source_code = answer if isinstance(answer, str) else ""
+                language = "python"
+
+            if not isinstance(source_code, str) or not source_code.strip():
+                breakdown.append({
+                    "question_id": question.id, "question_type": "CODING", "marks": question.marks,
+                    "awarded": 0.0, "passed_test_cases": 0, "total_test_cases": len(test_cases),
+                    "grading": "CODE_NOT_SUBMITTED",
+                })
+                continue
+
+            if not isinstance(test_cases, list) or not test_cases:
+                requires_review = True
+                breakdown.append({
+                    "question_id": question.id, "question_type": "CODING", "marks": question.marks,
+                    "awarded": None, "grading": "MANUAL_REVIEW", "reason": "No test cases configured.",
+                })
+                continue
+
+            passed_test_cases = 0
+            execution_failed = False
+            for test_case in test_cases:
+                if not isinstance(test_case, dict):
+                    execution_failed = True
+                    break
+                test_input = test_case.get("input", "")
+                expected_output = test_case.get("expected_output", "")
+                if not isinstance(test_input, str) or not isinstance(expected_output, str):
+                    execution_failed = True
+                    break
+                try:
+                    execution_result = execute_candidate_code(
+                        source_code=source_code,
+                        language=str(language or "python").lower(),
+                        stdin=test_input,
+                    )
+                except (CodeExecutionNotConfigured, CodeExecutionProviderError, ValueError, Exception):
+                    execution_failed = True
+                    break
+
+                actual_output = execution_result.get("stdout", "")
+                execution_status = str(execution_result.get("status", "")).upper()
+                if execution_status not in {"SUCCESS", "COMPLETED", "OK"}:
+                    execution_failed = True
+                    break
+                if str(actual_output).strip() == expected_output.strip():
+                    passed_test_cases += 1
+
+            if execution_failed:
+                requires_review = True
+                breakdown.append({
+                    "question_id": question.id, "question_type": "CODING", "marks": question.marks,
+                    "awarded": None, "passed_test_cases": passed_test_cases,
+                    "total_test_cases": len(test_cases), "grading": "EXECUTION_ERROR_REVIEW",
+                })
+                continue
+
+            awarded = round(float(question.marks) * passed_test_cases / len(test_cases), 2)
+            auto_score += awarded
+            breakdown.append({
+                "question_id": question.id, "question_type": "CODING", "marks": question.marks,
+                "awarded": awarded, "passed_test_cases": passed_test_cases,
+                "total_test_cases": len(test_cases), "grading": "CODE_AUTO_GRADED",
+            })
+            continue
+
+        requires_review = True
+        breakdown.append({
+            "question_id": question.id,
+            "question_type": question.question_type,
+            "marks": question.marks,
+            "awarded": None,
+            "grading": "MANUAL_REVIEW",
+        })
+
+    percentage = round(auto_score / total_marks * 100, 2) if total_marks and not requires_review else None
     result = AssessmentResult(
         attempt_id=attempt.id,
         auto_score=auto_score,
@@ -1066,7 +2234,7 @@ def _submit_attempt(db: Session, invitation: AssessmentInvitation, attempt: Asse
         breakdown={"questions": breakdown, "objective_max_marks": objective_max, "auto_score": auto_score},
         requires_hr_review=requires_review,
         review_status="PENDING" if requires_review else "AUTO_GRADED",
-        scoring_version="objective-v1",
+        scoring_version="objective-code-v2",
     )
     db.add(result)
     attempt.status = "SUBMITTED"

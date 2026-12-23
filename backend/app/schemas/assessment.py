@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -57,6 +59,26 @@ class InvitationCreate(StrictSchema):
 
 class ConsentRequest(StrictSchema):
     consent: bool
+    proctoring_consent: bool = False
+    webcam_consent: bool = False
+
+
+class ProctoringEventRequest(StrictSchema):
+    client_event_id: str = Field(min_length=8, max_length=64)
+    event_type: str = Field(pattern="^(TAB_HIDDEN|TAB_VISIBLE|FULLSCREEN_EXIT|WINDOW_BLUR|WINDOW_FOCUS|COPY|PASTE|OFFLINE|ONLINE)$")
+    occurred_at: datetime
+
+
+class ProctoringReviewRequest(StrictSchema):
+    action: str = Field(pattern="^(FLAG|DISMISS|ESCALATE)$")
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class CodeExecutionRequest(StrictSchema):
+    question_id: int = Field(gt=0)
+    language: str = Field(pattern="^(python|bash|java|javascript|cpp)$")
+    source_code: str = Field(min_length=1, max_length=20000)
+    stdin: str = Field(default="", max_length=4000)
 
 
 class AnswerSaveRequest(StrictSchema):

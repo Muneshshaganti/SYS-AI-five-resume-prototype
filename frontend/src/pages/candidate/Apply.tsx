@@ -28,6 +28,8 @@ export default function Apply() {
   const [phone, setPhone] = useState('');
   const [location, setLocation] = useState('');
   const [experience, setExperience] = useState('');
+  const [willingToRelocate, setWillingToRelocate] = useState('');
+  const [preferredLocations, setPreferredLocations] = useState('');
   const [identityConsent, setIdentityConsent] = useState(false);
 
   const [resume, setResume] = useState<File | null>(null);
@@ -89,6 +91,10 @@ export default function Apply() {
       formData.append('phone', phone.trim());
       formData.append('location', location.trim());
       formData.append('experience', experience.trim());
+      if (willingToRelocate !== '') {
+        formData.append('willing_to_relocate', willingToRelocate);
+      }
+      formData.append('preferred_locations', preferredLocations.trim());
       formData.append('resume', resume);
       formData.append('photo', photo);
       formData.append('identity_verification_consent', 'true');
@@ -173,8 +179,25 @@ export default function Apply() {
               <input placeholder="City, State, Country" value={location} onChange={e => setLocation(e.target.value)} required />
             </div>
             <div className="field">
-              <label>Total Experience</label>
-              <input placeholder="5 years" value={experience} onChange={e => setExperience(e.target.value)} />
+              <label>Total Experience (optional)</label>
+              <input placeholder="e.g. 1 year, fresher, or not applicable" value={experience} onChange={e => setExperience(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>Willing to relocate? (optional)</label>
+              <select value={willingToRelocate} onChange={e => setWillingToRelocate(e.target.value)}>
+                <option value="">Not specified</option>
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Preferred work locations (optional)</label>
+              <input
+                placeholder="e.g. Hyderabad, Bengaluru"
+                value={preferredLocations}
+                onChange={e => setPreferredLocations(e.target.value)}
+              />
+              <small className="text-xs text-slate">Share cities you can work from. If you leave relocation preference blank, HR may confirm it later.</small>
             </div>
           </div>
 

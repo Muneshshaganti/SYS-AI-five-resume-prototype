@@ -20,6 +20,7 @@ from sqlalchemy.pool import StaticPool
 from app.core.security import hash_password
 from app.db.session import Base, get_db
 from app.models.job import Job
+from app.models.recruitment import Application, Candidate
 from app.models.user import Role, User
 from app.services.ats_scoring import configuration_fingerprint
 
@@ -148,6 +149,92 @@ class JobPublishingTests(unittest.TestCase):
         public_jobs = self.client.get("/api/v1/jobs/open")
         self.assertEqual(public_jobs.status_code, 200, public_jobs.text)
         self.assertEqual([item["id"] for item in public_jobs.json()["jobs"]], [job_id])
+
+    def test_job_list_returns_real_application_counts_per_job(self):
+        first_job_id = self.add_job()
+        second_job_id = self.add_job()
+
+        with TestSessionLocal() as db:
+            first_candidate = Candidate(
+                full_name="First Candidate",
+                email="first-candidate@example.com",
+            )
+            second_candidate = Candidate(
+                full_name="Second Candidate",
+                email="second-candidate@example.com",
+            )
+            db.add_all([first_candidate, second_candidate])
+            db.flush()
+            db.add_all([
+                Application(candidate_id=first_candidate.id, job_id=first_job_id),
+                Application(candidate_id=second_candidate.id, job_id=first_job_id),
+                Application(candidate_id=first_candidate.id, job_id=second_job_id),
+            ])
+            db.commit()
+
+        response = self.client.get("/api/v1/jobs/", headers=self.login("hr-admin@example.com"))
+        self.assertEqual(response.status_code, 200, response.text)
+        jobs = {item["id"]: item for item in response.json()["jobs"]}
+        self.assertEqual(jobs[first_job_id]["applications_count"], 2)
+        self.assertEqual(jobs[second_job_id]["applications_count"], 1)
+
+    def set_job_status(self, job_id, status):
+        with TestSessionLocal() as db:
+            job = db.query(Job).filter(Job.id == job_id).one()
+            job.status = status
+            db.commit()
+
+    def test_hr_admin_can_close_open_job_and_public_listing_excludes_it(self):
+        job_id = self.add_job(ats_config=self.approved_config())
+        self.set_job_status(job_id, "open")
+
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/close",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["job"]["status"], "closed")
+
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Job).filter(Job.id == job_id).one().status, "closed")
+
+        public_jobs = self.client.get("/api/v1/jobs/open")
+        self.assertEqual(public_jobs.status_code, 200, public_jobs.text)
+        self.assertEqual(public_jobs.json()["jobs"], [])
+
+    def test_reopening_closed_job_requires_approved_ats_configuration(self):
+        job_id = self.add_job()
+        self.set_job_status(job_id, "closed")
+
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/reopen",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("ATS configuration", response.json()["detail"])
+
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Job).filter(Job.id == job_id).one().status, "closed")
+
+    def test_hr_admin_can_reopen_closed_job_with_approved_ats_configuration(self):
+        job_id = self.add_job(ats_config=self.approved_config())
+        self.set_job_status(job_id, "closed")
+
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/reopen",
+            headers=self.login("hr-admin@example.com"),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["job"]["status"], "open")
+
+    def test_recruiter_cannot_close_job(self):
+        job_id = self.add_job(ats_config=self.approved_config())
+        self.set_job_status(job_id, "open")
+        response = self.client.post(
+            f"/api/v1/jobs/{job_id}/close",
+            headers=self.login("recruiter@example.com"),
+        )
+        self.assertEqual(response.status_code, 403, response.text)
 
     def test_only_draft_jobs_can_be_published(self):
         job_id = self.add_job(ats_config=self.approved_config())

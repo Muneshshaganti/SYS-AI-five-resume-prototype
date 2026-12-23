@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { api } from '../../lib/api';
 
+type ATSCategory = {
+  evidence_status?: string;
+  explanation?: string;
+};
 type ATSResult = {
   total_score: number | null;
   screening_status?: string;
@@ -10,6 +14,7 @@ type ATSResult = {
   matched_skills?: string[];
   missing_skills?: string[];
   explanation?: string;
+  breakdown?: Record<string, ATSCategory>;
 };
 
 type CandidateApplication = {
@@ -32,12 +37,57 @@ type JobOption = { id: number; title: string; status?: string };
 
 const STATUS_OPTIONS = ['APPLIED', 'SHORTLISTED', 'HOLD', 'REJECTED', 'SELECTED', 'INVITED'];
 const SCREENING_OPTIONS = ['STRONG_MATCH', 'REVIEW_REQUIRED', 'BELOW_THRESHOLD', 'PENDING_EVIDENCE', 'MANUAL_REVIEW'];
+const PROCESSING_OPTIONS = ['PENDING', 'PROCESSING', 'COMPLETED', 'PENDING_EVIDENCE', 'MANUAL_REVIEW', 'FAILED'];
 
 function scoreLabel(result: ATSResult | null | undefined) {
-  if (result?.screening_status === 'MANUAL_REVIEW') return 'Manual Review';
-  return result?.total_score === null || result?.total_score === undefined
-    ? 'Pending'
-    : result.total_score.toFixed(1) + '/100';
+  if (result && result.total_score != null && Number.isFinite(Number(result.total_score))) {
+    return Number(result.total_score).toFixed(1) + '/100';
+  }
+  return '—';
+}
+
+function scoreHint(result: ATSResult | null | undefined, processingStatus: string) {
+  if (result?.total_score != null) {
+    return 'Evidence coverage: ' + (result.coverage_weight_pct ?? 0).toFixed(1) + '%';
+  }
+  const status = (result?.screening_status || processingStatus || '').toUpperCase();
+  if (status === 'PENDING') return 'Waiting for the resume-screening worker to claim this application.';
+  if (status === 'PROCESSING') return 'Resume extraction and ATS evaluation are in progress.';
+  if (status === 'PENDING_EVIDENCE') return result?.explanation || 'Score withheld because verified evidence coverage is below the configured minimum.';
+  if (status === 'MANUAL_REVIEW') return result?.explanation || 'Score withheld until the cited resume evidence is verified.';
+  if (status === 'FAILED') return 'Screening failed. Open Processing History to see the failed stage and reason.';
+  if (status === 'COMPLETED') return 'Processing completed without a publishable ATS result. Check Processing History.';
+  return 'No ATS screening result is available yet.';
+}
+
+function screeningLabel(result: ATSResult | null | undefined, processingStatus: string) {
+  if (result?.screening_status) return statusLabel(result.screening_status);
+  const status = (processingStatus || '').toUpperCase();
+  if (status === 'PENDING') return 'Awaiting worker';
+  if (status === 'PROCESSING') return 'Processing';
+  if (status === 'FAILED') return 'Processing failed';
+  if (status === 'PENDING_EVIDENCE') return 'Pending evidence';
+  if (status === 'MANUAL_REVIEW') return 'Manual review';
+  if (status === 'COMPLETED') return 'Result missing';
+  return 'Not screened';
+}
+
+function screeningBadgeClass(result: ATSResult | null | undefined, processingStatus: string) {
+  const status = (result?.screening_status || processingStatus || '').toUpperCase();
+  if (status === 'STRONG_MATCH' || status === 'COMPLETED') return 'badge badge-green';
+  if (status === 'REVIEW_REQUIRED' || status === 'PENDING_EVIDENCE' || status === 'MANUAL_REVIEW') return 'badge badge-amber';
+  if (status === 'BELOW_THRESHOLD' || status === 'FAILED') return 'badge badge-red';
+  if (status === 'PROCESSING') return 'badge badge-blue';
+  return 'badge badge-gray';
+}
+
+function processingBadgeClass(processingStatus: string) {
+  const status = (processingStatus || '').toUpperCase();
+  if (status === 'COMPLETED') return 'badge badge-green';
+  if (status === 'PROCESSING') return 'badge badge-blue';
+  if (status === 'FAILED') return 'badge badge-red';
+  if (status === 'PENDING_EVIDENCE' || status === 'MANUAL_REVIEW') return 'badge badge-amber';
+  return 'badge badge-gray';
 }
 
 function statusLabel(value: string) {
@@ -46,6 +96,7 @@ function statusLabel(value: string) {
 
 export default function CandidatesList() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [rows, setRows] = useState<CandidateApplication[]>([]);
   const [jobs, setJobs] = useState<JobOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,9 +104,10 @@ export default function CandidatesList() {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [jobId, setJobId] = useState('');
+  const [jobId, setJobId] = useState(() => searchParams.get('jobId') || '');
   const [applicationStatus, setApplicationStatus] = useState('');
   const [screeningStatus, setScreeningStatus] = useState('');
+  const [processingStatus, setProcessingStatus] = useState('');
   const [sortBy, setSortBy] = useState<'created_at' | 'name' | 'score'>('created_at');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
@@ -83,6 +135,7 @@ export default function CandidatesList() {
           job_id: jobId || undefined,
           status: applicationStatus || undefined,
           screening_status: screeningStatus || undefined,
+          processing_status: processingStatus || undefined,
           sort_by: sortBy,
           sort_order: sortOrder,
           page,
@@ -100,10 +153,23 @@ export default function CandidatesList() {
     } finally {
       setLoading(false);
     }
-  }, [search, jobId, applicationStatus, screeningStatus, sortBy, sortOrder, page, pageSize]);
+  }, [search, jobId, applicationStatus, screeningStatus, processingStatus, sortBy, sortOrder, page, pageSize]);
 
   useEffect(() => { void loadJobs(); }, [loadJobs]);
   useEffect(() => { void loadCandidates(); }, [loadCandidates]);
+
+  // Keep pending and in-flight rows current without repeatedly polling completed applications.
+  useEffect(() => {
+    const hasActiveProcessing = rows.some((row) =>
+      ['PENDING', 'PROCESSING'].includes((row.processing_status || '').toUpperCase()),
+    );
+    if (!hasActiveProcessing) return undefined;
+
+    const timer = window.setInterval(() => {
+      if (!loading) void loadCandidates();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [rows, loading, loadCandidates]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const selectedOnPage = useMemo(
@@ -133,6 +199,7 @@ export default function CandidatesList() {
           job_id: jobId || undefined,
           status: applicationStatus || undefined,
           screening_status: screeningStatus || undefined,
+          processing_status: processingStatus || undefined,
         },
         responseType: 'blob',
       });
@@ -176,6 +243,7 @@ export default function CandidatesList() {
     setJobId('');
     setApplicationStatus('');
     setScreeningStatus('');
+    setProcessingStatus('');
     setSortBy('created_at');
     setSortOrder('desc');
     setPage(1);
@@ -188,12 +256,19 @@ export default function CandidatesList() {
           <h1>Candidate Management</h1>
           <div className="sub">{total.toLocaleString()} application record(s) · Search, screen and review candidates by job</div>
         </div>
-        <div className="flex gap-8">
+        <div className="flex gap-8 flex-wrap">
+          <button className="btn btn-outline" onClick={() => void loadCandidates()} disabled={loading}>
+            {loading ? 'Refreshing…' : 'Refresh'}
+          </button>
           <button className="btn btn-outline" onClick={() => void exportCsv()} disabled={exporting || loading}>
             {exporting ? 'Exporting…' : 'Export CSV'}
           </button>
           <button className="btn btn-primary" onClick={() => navigate('/assessment')}>Assessment Setup</button>
         </div>
+      </div>
+
+      <div className="alert alert-amber mb-16" role="note">
+        <b>How to read ATS results:</b> A numerical score appears only when verified evidence meets the configured coverage rule. Review Required and Below Threshold have valid scores. Pending Evidence and Manual Review intentionally withhold a score. Awaiting worker means screening has not started; Processing means the worker is evaluating the resume.
       </div>
 
       <div className="card card-pad mb-16">
@@ -227,6 +302,13 @@ export default function CandidatesList() {
             <select id="screening-status" value={screeningStatus} onChange={(event) => { setScreeningStatus(event.target.value); setPage(1); }}>
               <option value="">All screening statuses</option>
               {SCREENING_OPTIONS.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="processing-status">Processing status</label>
+            <select id="processing-status" value={processingStatus} onChange={(event) => { setProcessingStatus(event.target.value); setPage(1); }}>
+              <option value="">All processing stages</option>
+              {PROCESSING_OPTIONS.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
             </select>
           </div>
         </div>
@@ -274,9 +356,9 @@ export default function CandidatesList() {
               <th>Candidate</th>
               <th>Job</th>
               <th>ATS Score</th>
-              <th>Screening</th>
+              <th>ATS outcome</th>
               <th>Application Status</th>
-              <th>Processing</th>
+              <th>Worker state</th>
               <th>Applied</th>
               <th>Action</th>
             </tr>
@@ -310,10 +392,24 @@ export default function CandidatesList() {
                     <div>{row.job_title}</div>
                     <div className="text-xs text-slate">{row.job_code || 'Job ID ' + row.job_id}</div>
                   </td>
-                  <td className="mono"><b>{scoreLabel(row.ats_score)}</b></td>
-                  <td><span className="badge badge-indigo">{statusLabel(row.ats_score?.screening_status || 'PENDING')}</span></td>
+                  <td className="mono">
+                    <b>{scoreLabel(row.ats_score)}</b>
+                    <div className="text-xs text-slate mt-4" style={{ maxWidth: 230, lineHeight: 1.4 }}>
+                      {scoreHint(row.ats_score, row.processing_status)}
+                    </div>
+                  </td>
+                  <td>
+                    <span className={screeningBadgeClass(row.ats_score, row.processing_status)}>
+                      {screeningLabel(row.ats_score, row.processing_status)}
+                    </span>
+                    {row.ats_score?.total_score != null && (
+                      <div className="text-xs text-slate mt-4">
+                        Human review required
+                      </div>
+                    )}
+                  </td>
                   <td>{statusLabel(row.status)}</td>
-                  <td>{statusLabel(row.processing_status)}</td>
+                  <td><span className={processingBadgeClass(row.processing_status)}>{statusLabel(row.processing_status)}</span></td>
                   <td>{new Date(row.created_at).toLocaleDateString('en-IN')}</td>
                   <td>
                     <button

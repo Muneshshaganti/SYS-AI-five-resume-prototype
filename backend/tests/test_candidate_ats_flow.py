@@ -90,7 +90,10 @@ class CandidateATSFlowTests(unittest.TestCase):
     def approved_config(self):
         values = {
             "version": 1,
-            "weights": ATSWeights().model_dump(),
+            "weights": ATSWeights(
+                skills=100, experience=0, education=0, projects=0,
+                certifications=0, location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": ATSJobCriteria(
                 jd_role=self.JD_ROLE,
@@ -105,11 +108,23 @@ class CandidateATSFlowTests(unittest.TestCase):
         values["fingerprint"] = configuration_fingerprint(values)
         return values
 
-    def add_job(self, *, status="open", ats_config="default"):
+    def add_job(
+        self,
+        *,
+        status="open",
+        ats_config="default",
+        title="Java Developer Intern",
+        employment_type=None,
+    ):
         with TestSessionLocal() as db:
             job = Job(
-                title="Java Developer Intern", department="Engineering", location="Hyderabad",
-                status=status, created_by=self.admin_id, ats_config=self.approved_config() if ats_config == "default" else ats_config,
+                title=title,
+                department="Engineering",
+                location="Hyderabad",
+                employment_type=employment_type,
+                status=status,
+                created_by=self.admin_id,
+                ats_config=self.approved_config() if ats_config == "default" else ats_config,
             )
             db.add(job)
             db.commit()
@@ -156,6 +171,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         form = {
             "job_id": str(job_id), "full_name": "Submitted Name", "email": "candidate@example.com",
             "phone": "5550111", "location": "Bengaluru", "experience": "3 years",
+            "willing_to_relocate": "true", "preferred_locations": "Hyderabad, Bengaluru",
             "identity_verification_consent": "true",
         }
         files = {
@@ -177,6 +193,11 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(candidate.full_name, "Existing Profile")
             self.assertEqual(candidate.location, "Hyderabad")
             self.assertEqual(application.candidate_reported_experience, "3 years")
+            self.assertEqual(application.work_preferences, {
+                "current_location": "Bengaluru",
+                "willing_to_relocate": True,
+                "preferred_locations": ["Hyderabad", "Bengaluru"],
+            })
             self.assertTrue(application.identity_verification_consented)
             self.assertEqual(application.resume_sha256, hashlib.sha256(b"%PDF-1.7\nvalid pdf bytes").hexdigest())
             self.assertEqual(event.event_type, "APPLICATION_SUBMITTED")
@@ -204,12 +225,119 @@ class CandidateATSFlowTests(unittest.TestCase):
     def test_ats_configuration_is_versioned_and_bound_to_approved_jd(self):
         job_id = self.add_job(ats_config=None)
         payload = {
-            "weights": ATSWeights().model_dump(),
+            "recruitment_profile": "fresher_internship",
+            "weights": ATSWeights(
+                skills=40,
+                experience=0,
+                education=20,
+                projects=35,
+                certifications=5,
+                location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": {
                 "jd_role": self.JD_ROLE,
                 "required_skills": [{"name": "Python", "aliases": ["Python3"], "importance": 2}],
                 "minimum_experience_years": None,
+                "minimum_education_level": "B.Tech",
+                "relevant_education_fields": ["Computer Science"],
+                "project_keywords": ["RAG"],
+                "required_certifications": ["AWS Certified Developer"],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        fresher_jd = (
+            self.JD_TEXT
+            + " Minimum qualification B.Tech. Relevant education field Computer Science."
+            + " Relevant project requirement RAG. Required certification AWS Certified Developer."
+        )
+        fresher_jd_hash = calculate_content_hash(fresher_jd)
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE, "version_number": "1", "content": fresher_jd, "content_sha256": fresher_jd_hash,
+        }):
+            response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()
+        self.assertTrue(saved["configured"])
+        self.assertEqual(saved["approval_status"], "HR_APPROVED")
+        self.assertEqual(saved["recruitment_profile"], "fresher_internship")
+        self.assertEqual(saved["weights"]["experience"], 0)
+        self.assertEqual(saved["weights"]["location"], 0)
+        self.assertEqual(saved["version"], 1)
+        self.assertEqual(saved["jd_version_number"], 1)
+        self.assertEqual(len(saved["fingerprint"]), 64)
+
+    def test_fresher_configuration_accepts_optional_practical_experience_and_location(self):
+        job_id = self.add_job(ats_config=None)
+        weights = ATSWeights(
+            skills=35,
+            experience=15,
+            education=15,
+            projects=25,
+            certifications=5,
+            location=5,
+        )
+        payload = {
+            "recruitment_profile": "fresher_internship",
+            "weights": weights.model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": None,
+                "minimum_relevant_experience_months": 3,
+                "experience_required": False,
+                "counted_experience_types": ["employment", "internship", "apprenticeship", "trainee"],
+                "minimum_education_level": "B.Tech",
+                "relevant_education_fields": ["Computer Science"],
+                "project_keywords": ["RAG"],
+                "required_certifications": ["AWS Certified Developer"],
+                "location": "Hyderabad",
+                "allowed_locations": ["Hyderabad"],
+                "remote_allowed": False,
+            },
+        }
+        approved_jd = (
+            self.JD_TEXT
+            + " Minimum 3 months relevant practical experience for internship or trainee applicants."
+            + " Minimum qualification B.Tech. Relevant education field Computer Science."
+            + " Relevant project requirement RAG. Required certification AWS Certified Developer."
+            + " Work location Hyderabad."
+        )
+        jd_hash = calculate_content_hash(approved_jd)
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": self.JD_ROLE,
+            "version_number": "1",
+            "content": approved_jd,
+            "content_sha256": jd_hash,
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = response.json()
+        self.assertEqual(saved["weights"]["skills"], 35)
+        self.assertEqual(saved["weights"]["experience"], 15)
+        self.assertEqual(saved["weights"]["location"], 5)
+        self.assertEqual(saved["criteria"]["minimum_relevant_experience_months"], 3)
+        self.assertFalse(saved["criteria"]["experience_required"])
+        self.assertEqual(saved["criteria"]["counted_experience_types"], [
+            "employment", "internship", "apprenticeship", "trainee",
+        ])
+
+    def test_ats_configuration_rejects_positive_weights_without_requirements(self):
+        job_id = self.add_job(ats_config=None)
+        payload = {
+            "weights": ATSWeights().model_dump(),
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": self.JD_ROLE,
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": 2,
                 "minimum_education_level": None,
                 "relevant_education_fields": [],
                 "project_keywords": [],
@@ -220,16 +348,18 @@ class CandidateATSFlowTests(unittest.TestCase):
             },
         }
         with patch("jd_routes.get_latest_approved_jd", return_value={
-            "role": self.JD_ROLE, "version_number": "1", "content": self.JD_TEXT, "content_sha256": self.JD_HASH,
+            "role": self.JD_ROLE,
+            "version_number": "1",
+            "content": self.JD_TEXT + " 2+ years of Java experience.",
+            "content_sha256": calculate_content_hash(self.JD_TEXT + " 2+ years of Java experience."),
         }):
-            response = self.client.put(f"/api/v1/jobs/{job_id}/ats-config", json=payload, headers=self.login())
-        self.assertEqual(response.status_code, 200, response.text)
-        saved = response.json()
-        self.assertTrue(saved["configured"])
-        self.assertEqual(saved["approval_status"], "HR_APPROVED")
-        self.assertEqual(saved["version"], 1)
-        self.assertEqual(saved["jd_version_number"], 1)
-        self.assertEqual(len(saved["fingerprint"]), 64)
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Projects has 20% weight", response.json()["detail"])
 
     def test_ats_configuration_saves_when_zero_weight_categories_are_retained(self):
         job_id = self.add_job(ats_config=None)
@@ -295,7 +425,10 @@ class CandidateATSFlowTests(unittest.TestCase):
     def test_remote_ats_configuration_discards_location_requirements(self):
         job_id = self.add_job(ats_config=None)
         payload = {
-            "weights": ATSWeights().model_dump(),
+            "weights": ATSWeights(
+                skills=100, experience=0, education=0, projects=0,
+                certifications=0, location=0,
+            ).model_dump(),
             "thresholds": ATSThresholds().model_dump(),
             "criteria": {
                 "jd_role": self.JD_ROLE,
@@ -344,6 +477,14 @@ class CandidateATSFlowTests(unittest.TestCase):
         candidate_id, application_id = self.add_application(job_id)
 
         context_path = f"/api/v1/internal/ats/applications/{application_id}/context"
+        with TestSessionLocal() as db:
+            screening_application = db.query(Application).filter(Application.id == application_id).one()
+            screening_application.work_preferences = {
+                "current_location": "Pune",
+                "willing_to_relocate": True,
+                "preferred_locations": ["Hyderabad"],
+            }
+            db.commit()
         with patch("jd_routes.get_approved_jd_version", return_value={
             "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
         }):
@@ -353,6 +494,30 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(context.status_code, 200, context.text)
         self.assertEqual(context.json()["application_id"], application_id)
         self.assertEqual(context.json()["ats_config"]["weights"]["experience"], 0)
+        self.assertEqual(context.json()["candidate_work_preferences"], {
+            "current_location": "Pune",
+            "willing_to_relocate": True,
+            "preferred_locations": ["Hyderabad"],
+        })
+        with TestSessionLocal() as db:
+            screening_application = db.query(Application).filter(Application.id == application_id).one()
+            started_events = db.query(ApplicationEvent).filter(
+                ApplicationEvent.application_id == application_id,
+                ApplicationEvent.event_type == "ATS_PROCESSING_STARTED",
+            ).all()
+            self.assertEqual(screening_application.processing_status, "PROCESSING")
+            self.assertEqual(len(started_events), 1)
+            self.assertEqual(started_events[0].details["source"], "aws_lambda")
+
+        processing_filter = self.client.get(
+            "/api/v1/candidates/?processing_status=PROCESSING",
+            headers=self.login(),
+        )
+        self.assertEqual(processing_filter.status_code, 200, processing_filter.text)
+        self.assertEqual(
+            [row["application_id"] for row in processing_filter.json()["candidates"]],
+            [application_id],
+        )
 
         result_identity = build_result_identity(
             application_id=application_id, resume_fingerprint="a" * 64,
@@ -452,10 +617,12 @@ class CandidateATSFlowTests(unittest.TestCase):
             events = db.query(ApplicationEvent).filter(ApplicationEvent.application_id == application_id).all()
             self.assertEqual(saved.overall_score, 100)
             self.assertEqual(application.processing_status, "COMPLETED")
+            self.assertIn("ATS_PROCESSING_STARTED", [event.event_type for event in events])
+            self.assertIn("ATS_RESULT_SYNCHRONIZED", [event.event_type for event in events])
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
-            self.assertEqual(len(events), 1)
+            self.assertEqual(len(events), 2)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
         self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
@@ -626,6 +793,85 @@ class CandidateATSFlowTests(unittest.TestCase):
         blocked = self.client.get("/api/v1/candidate-assessments/invitation", headers=declined_headers)
         self.assertEqual(blocked.status_code, 404)
 
+
+
+    def test_ats_configuration_rejects_java_intern_jd_for_general_java_job(self):
+        job_id = self.add_job(
+            ats_config=None,
+            title="Java Developer",
+            employment_type="FULL_TIME",
+        )
+        payload = {
+            "weights": {
+                "skills": 100, "experience": 0, "education": 0,
+                "projects": 0, "certifications": 0, "location": 0,
+            },
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": "java_developer_intern",
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": "java_developer_intern",
+            "version_number": "3",
+            "content": self.JD_TEXT,
+            "content_sha256": self.JD_HASH,
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Java Developer (General)", response.json()["detail"])
+
+    def test_ats_configuration_rejects_general_java_jd_for_internship_job(self):
+        job_id = self.add_job(
+            ats_config=None,
+            title="Java Developer Intern",
+            employment_type="INTERNSHIP",
+        )
+        payload = {
+            "weights": {
+                "skills": 100, "experience": 0, "education": 0,
+                "projects": 0, "certifications": 0, "location": 0,
+            },
+            "thresholds": ATSThresholds().model_dump(),
+            "criteria": {
+                "jd_role": "java_developer",
+                "required_skills": [{"name": "Python", "aliases": [], "importance": 5}],
+                "minimum_experience_years": None,
+                "minimum_education_level": None,
+                "relevant_education_fields": [],
+                "project_keywords": [],
+                "required_certifications": [],
+                "location": None,
+                "allowed_locations": [],
+                "remote_allowed": False,
+            },
+        }
+        with patch("jd_routes.get_latest_approved_jd", return_value={
+            "role": "java_developer",
+            "version_number": "3",
+            "content": self.JD_TEXT,
+            "content_sha256": self.JD_HASH,
+        }):
+            response = self.client.put(
+                f"/api/v1/jobs/{job_id}/ats-config",
+                json=payload,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("Java Developer Intern", response.json()["detail"])
 
 
 if __name__ == "__main__":

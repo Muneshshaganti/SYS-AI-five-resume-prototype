@@ -173,6 +173,67 @@ class InterviewWorkflowTests(unittest.TestCase):
         with TestSessionLocal() as db:
             self.assertEqual(db.query(Interview).count(), 1)
 
+    def test_reschedule_rejects_interviewer_overlap_and_accepts_open_slot(self):
+        first = self.create_interview()
+        self.assertEqual(first.status_code, 201, first.text)
+        first_id = first.json()["id"]
+        first_start = datetime.fromisoformat(first.json()["scheduled_at"])
+
+        with TestSessionLocal() as db:
+            first_application = db.query(Application).filter(Application.id == self.application_id).one()
+            candidate = Candidate(
+                full_name="Second Candidate",
+                email="second-interview-candidate@example.com",
+                phone="9111111111",
+                location="Hyderabad",
+            )
+            db.add(candidate)
+            db.flush()
+            second_application = Application(
+                candidate_id=candidate.id,
+                job_id=first_application.job_id,
+                status="APPLIED",
+                processing_status="PENDING",
+            )
+            db.add(second_application)
+            db.commit()
+            second_application_id = second_application.id
+
+        second_start = first_start + timedelta(hours=3)
+        second = self.client.post(
+            "/api/v1/interviews/",
+            headers=self.headers,
+            json={
+                "application_id": second_application_id,
+                "interviewer_id": self.interviewer_id,
+                "interview_type": "HR",
+                "scheduled_at": second_start.isoformat(),
+                "duration_minutes": 60,
+            },
+        )
+        self.assertEqual(second.status_code, 201, second.text)
+
+        overlap = self.client.patch(
+            f"/api/v1/interviews/{first_id}",
+            headers=self.headers,
+            json={
+                "scheduled_at": (second_start + timedelta(minutes=15)).isoformat(),
+                "duration_minutes": 60,
+            },
+        )
+        self.assertEqual(overlap.status_code, 409, overlap.text)
+
+        available_slot = self.client.patch(
+            f"/api/v1/interviews/{first_id}",
+            headers=self.headers,
+            json={
+                "scheduled_at": (second_start + timedelta(hours=2)).isoformat(),
+                "duration_minutes": 45,
+            },
+        )
+        self.assertEqual(available_slot.status_code, 200, available_slot.text)
+        self.assertEqual(available_slot.json()["duration_minutes"], 45)
+
     def test_scorecard_is_saved_with_submitter_audit(self):
         created = self.create_interview()
         self.assertEqual(created.status_code, 201, created.text)

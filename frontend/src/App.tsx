@@ -19,6 +19,7 @@ const Invitations = lazy(() => import("./pages/invitations/Invitations.tsx"));
 const LiveMonitoring = lazy(() => import("./pages/monitoring/LiveMonitoring.tsx"));
 const ProctoringReview = lazy(() => import("./pages/proctoring/ProctoringReview.tsx"));
 const FinalReview = lazy(() => import("./pages/review/FinalReview.tsx"));
+const FinalScoring = lazy(() => import("./pages/review/FinalScoring.tsx"));
 const HRInterviews = lazy(() => import("./pages/interviews/HRInterviews.tsx"));
 const Decisions = lazy(() => import("./pages/decisions/Decisions.tsx"));
 const Analytics = lazy(() => import("./pages/analytics/Analytics.tsx"));
@@ -96,6 +97,7 @@ function App() {
           <Route path="live-monitoring" element={<LiveMonitoring />} />
           <Route path="proctoring-review" element={<ProctoringReview />} />
           <Route path="final-review" element={<FinalReview />} />
+          <Route path="final-scoring" element={<FinalScoring />} />
           <Route path="hr-interviews" element={<HRInterviews />} />
           <Route path="decisions" element={<Decisions />} />
           <Route path="analytics" element={<Analytics />} />

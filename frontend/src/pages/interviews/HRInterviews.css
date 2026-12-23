@@ -1,0 +1,14 @@
+.interview-reschedule {
+  min-width: 250px;
+  max-width: 360px;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.interview-reschedule .field {
+  margin-bottom: 9px;
+}
+.interview-reschedule input {
+  width: 100%;
+}

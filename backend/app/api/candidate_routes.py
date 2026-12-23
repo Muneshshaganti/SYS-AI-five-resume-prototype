@@ -133,6 +133,7 @@ def _serialize_application(application: Application, job: Job, include_history: 
         "resume_file_name": application.resume_file_name,
         "resume_preview_available": bool(application.resume_s3_key),
         "candidate_reported_experience": application.candidate_reported_experience,
+        "work_preferences": application.work_preferences,
         "created_at": application.created_at,
         "updated_at": application.updated_at,
         "ats_score": _serialize_result(result),
@@ -162,7 +163,14 @@ def _serialize_application(application: Application, job: Job, include_history: 
     return payload
 
 
-def _candidate_query(db: Session, search: str | None, job_id: int | None, status: str | None, screening_status: str | None):
+def _candidate_query(
+    db: Session,
+    search: str | None,
+    job_id: int | None,
+    status: str | None,
+    screening_status: str | None,
+    processing_status: str | None = None,
+):
     latest = (
         db.query(ATSResult.application_id, func.max(ATSResult.id).label("latest_id"))
         .group_by(ATSResult.application_id)
@@ -191,6 +199,8 @@ def _candidate_query(db: Session, search: str | None, job_id: int | None, status
         query = query.filter(Application.status == status.upper())
     if screening_status:
         query = query.filter(ATSResult.screening_status == screening_status.upper())
+    if processing_status:
+        query = query.filter(Application.processing_status == processing_status.upper())
     return query
 
 
@@ -202,6 +212,8 @@ def submit_application(
     phone: str = Form(min_length=5, max_length=40),
     location: str = Form(min_length=2, max_length=255),
     experience: str | None = Form(default=None, max_length=120),
+    willing_to_relocate: bool | None = Form(default=None),
+    preferred_locations: str | None = Form(default=None, max_length=2000),
     identity_verification_consent: bool = Form(),
     resume: UploadFile = File(),
     photo: UploadFile = File(),
@@ -251,6 +263,15 @@ def submit_application(
             job_id=job.id,
             resume_file_name=resume_name,
             candidate_reported_experience=experience.strip() if experience and experience.strip() else None,
+            work_preferences={
+                "current_location": location.strip(),
+                "willing_to_relocate": willing_to_relocate,
+                "preferred_locations": [
+                    value.strip()
+                    for value in re.split(r"[,;]", preferred_locations or "")
+                    if value.strip()
+                ][:20],
+            },
             identity_verification_consented=True,
             identity_verification_consent_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
@@ -423,10 +444,11 @@ def export_candidates(
     job_id: int | None = Query(default=None, gt=0),
     status: str | None = None,
     screening_status: str | None = None,
+    processing_status: str | None = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*HR_ROLES)),
 ):
-    rows = _candidate_query(db, search, job_id, status, screening_status).order_by(Application.created_at.desc()).all()
+    rows = _candidate_query(db, search, job_id, status, screening_status, processing_status).order_by(Application.created_at.desc()).all()
     stream = StringIO()
     writer = csv.writer(stream)
     writer.writerow([
@@ -465,6 +487,7 @@ def list_candidates(
     job_id: int | None = Query(default=None, gt=0),
     status: str | None = None,
     screening_status: str | None = None,
+    processing_status: str | None = None,
     sort_by: str = Query(default="created_at", pattern="^(created_at|name|score)$"),
     sort_order: str = Query(default="desc", pattern="^(asc|desc)$"),
     page: int = Query(default=1, ge=1),
@@ -472,7 +495,7 @@ def list_candidates(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(*HR_ROLES)),
 ):
-    query = _candidate_query(db, search, job_id, status, screening_status)
+    query = _candidate_query(db, search, job_id, status, screening_status, processing_status)
     order_column = Candidate.full_name if sort_by == "name" else ATSResult.overall_score if sort_by == "score" else Application.created_at
     ordering = order_column.asc().nullslast() if sort_order == "asc" else order_column.desc().nullslast()
     query = query.order_by(ordering, Application.id.desc())

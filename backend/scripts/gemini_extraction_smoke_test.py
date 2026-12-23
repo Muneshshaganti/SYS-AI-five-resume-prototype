@@ -14,8 +14,13 @@ import os
 import sys
 from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT_DIR))
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+ROOT_DIR = BACKEND_DIR.parent
+
+for import_root in (ROOT_DIR, BACKEND_DIR):
+    import_path = str(import_root)
+    if import_path not in sys.path:
+        sys.path.insert(0, import_path)
 
 from app.schemas.ats import ATSJobCriteria, SkillRequirement  # noqa: E402
 from app.services.ats_scoring import SCORING_VERSION  # noqa: E402
@@ -38,6 +43,10 @@ Professional Experience
 Python Developer at Example Systems from January 2022 to December 2024.
 Three years of full-time experience building Python REST APIs and backend services.
 Responsibilities included API development, PostgreSQL integration, and Docker deployments.
+
+Internship Experience
+Java Developer Intern at Example Labs from June 2021 to August 2021.
+Built Java REST endpoints and integrated PostgreSQL during the internship.
 
 Education
 B.Tech in Computer Science and Engineering from Example Institute of Technology.
@@ -86,11 +95,33 @@ def main() -> int:
         checks = {
             "technical_skills": bool(evidence.skills),
             "experience": bool(evidence.experience and evidence.experience.positions),
+            "internship_experience": bool(
+                evidence.experience
+                and any(
+                    "intern" in (position.role_title + " " + " ".join(q.text for q in position.evidence)).lower()
+                    for position in evidence.experience.positions
+                )
+            ),
             "education": bool(evidence.education and evidence.education.records),
             "projects": bool(evidence.projects),
             "certifications": bool(evidence.certifications),
             "location": bool(evidence.location),
         }
+        internship_positions = [
+            position for position in (evidence.experience.positions if evidence.experience else [])
+            if "intern" in position.role_title.lower()
+        ]
+        checks["internship_type"] = any(
+            position.experience_type == "internship" for position in internship_positions
+        )
+        checks["internship_dates"] = any(
+            position.start_date and position.end_date
+            and all(
+                token in " ".join(quote.text for quote in position.evidence)
+                for token in ("June 2021", "August 2021")
+            )
+            for position in internship_positions
+        )
         failed = [name for name, passed in checks.items() if not passed]
         for name, passed in checks.items():
             print(f"{name}: {'OK' if passed else 'MISSING'}")
@@ -101,7 +132,7 @@ def main() -> int:
         print("Gemini live extraction: OK")
         print(f"Scoring version: {SCORING_VERSION}")
         print("Citation validation: OK")
-        print("All six categories were extracted from the synthetic resume.")
+        print("All evidence categories, including internship type and source-backed dates, were extracted from the synthetic resume.")
         return 0
     except Exception as exc:
         print(f"Gemini live extraction: FAILED ({type(exc).__name__})", file=sys.stderr)

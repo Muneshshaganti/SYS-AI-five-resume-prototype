@@ -228,6 +228,7 @@ export default function AssessmentSetup() {
   const [roleTitle, setRoleTitle] = useState('Senior Business Analyst');
   const [sections, setSections] = useState<SectionBlueprint[]>(() => copyTemplate('Mid Level'));
   const [blueprint, setBlueprint] = useState<AssessmentBlueprint | null>(null);
+  const [blueprintDirty, setBlueprintDirty] = useState(false);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -260,6 +261,7 @@ export default function AssessmentSetup() {
     setSelectedLevel(levelFromTitle);
     setRoleTitle(activeJob?.title || roleTitle);
     setBlueprint(mapBlueprint(payload));
+    setBlueprintDirty(false);
     setSections(payload.sections.map((section, index) => decodeSection(section, levelFromTitle, index)));
   };
 
@@ -274,8 +276,10 @@ export default function AssessmentSetup() {
   };
 
   const openSavedBlueprint = async (id: string) => {
+    if (blueprintDirty && !window.confirm('Discard unsaved assessment draft changes and switch assessments?')) return;
     if (!id) {
       setBlueprint(null);
+      setBlueprintDirty(false);
       setSections(copyTemplate(selectedLevel));
       return;
     }
@@ -321,7 +325,8 @@ export default function AssessmentSetup() {
   }, [selectedJobId]);
 
   const updateSection = (localId: string, patch: Partial<SectionBlueprint>) => {
-    if (blueprint) return;
+    if (blueprint?.status === 'PUBLISHED') return;
+    if (blueprint) setBlueprintDirty(true);
     setSections((current) => current.map((section) => section.localId === localId ? { ...section, ...patch } : section));
   };
 
@@ -344,7 +349,7 @@ export default function AssessmentSetup() {
   };
 
   const addSection = () => {
-    if (!newSectionType || blueprint) return;
+    if (!newSectionType || blueprint?.status === 'PUBLISHED') return;
     const name = newSectionType;
     if (sections.some((section) => section.name.toLowerCase() === name.toLowerCase())) {
       toast.error('This section is already included.');
@@ -355,6 +360,7 @@ export default function AssessmentSetup() {
       : name.toLowerCase().includes('communication') || name.toLowerCase().includes('behavioral')
         ? ['SITUATIONAL', 'SUBJECTIVE']
         : ['MCQ', 'SCENARIO'];
+    if (blueprint) setBlueprintDirty(true);
     setSections((current) => [...current, {
       localId: 'custom-' + String(Date.now()),
       name,
@@ -371,7 +377,31 @@ export default function AssessmentSetup() {
   };
 
   const ensureBlueprint = async (): Promise<AssessmentBlueprint | null> => {
-    if (blueprint) return blueprint;
+    if (blueprint?.status === 'PUBLISHED') return blueprint;
+
+    const sectionsPayload = sections.map((section) => ({
+      name: section.name,
+      description: encodeSectionDescription(section, selectedLevel),
+      duration_minutes: Math.max(1, section.durationMinutes),
+      questions: [],
+    }));
+
+    if (blueprint) {
+      if (!blueprintDirty) return blueprint;
+      const response = await api.put('/assessments/' + blueprint.id, {
+        title: blueprint.title,
+        description: blueprint.description || '',
+        duration_minutes: Math.max(1, totalDuration),
+        passing_score: blueprint.passing_score,
+        sections: sectionsPayload,
+      });
+      const updated: AssessmentBlueprint = response.data;
+      applyBlueprint(updated);
+      await loadBlueprints(selectedJobId);
+      toast.success('Assessment draft changes saved as version ' + updated.version + '.');
+      return updated;
+    }
+
     if (!selectedJobId || !activeJob) {
       toast.error('Select an available job opening before saving or generating a live assessment.');
       return null;
@@ -384,16 +414,10 @@ export default function AssessmentSetup() {
       description,
       duration_minutes: Math.max(1, totalDuration),
       passing_score: 70,
-      sections: sections.map((section) => ({
-        name: section.name,
-        description: encodeSectionDescription(section, selectedLevel),
-        duration_minutes: Math.max(1, section.durationMinutes),
-        questions: [],
-      })),
+      sections: sectionsPayload,
     });
     const created: AssessmentBlueprint = response.data;
-    setBlueprint(created);
-    setSections(created.sections.map((section, index) => decodeSection(section, selectedLevel, index)));
+    applyBlueprint(created);
     await loadBlueprints(selectedJobId);
     return created;
   };
@@ -682,11 +706,11 @@ export default function AssessmentSetup() {
           </div>
 
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-            <select aria-label="Available section types" value={newSectionType} onChange={(event) => setNewSectionType(event.target.value)} disabled={!!blueprint} style={{ ...fieldStyle, flex: 1, minWidth: 150 }}>
+            <select aria-label="Available section types" value={newSectionType} onChange={(event) => setNewSectionType(event.target.value)} disabled={isPublished || busy} style={{ ...fieldStyle, flex: 1, minWidth: 150 }}>
               <option value="">Choose a section type to add</option>
               {AVAILABLE_SECTION_TYPES.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
-            <button type="button" className="btn btn-outline" onClick={addSection} disabled={!!blueprint || !newSectionType}>+ Add Section</button>
+            <button type="button" className="btn btn-outline" onClick={addSection} disabled={isPublished || busy || !newSectionType}>+ Add Section</button>
           </div>
 
           {sections.map((section, index) => (
@@ -703,26 +727,26 @@ export default function AssessmentSetup() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 2, alignItems: 'center', flexShrink: 0 }}>
-                  <button type="button" title="Move section up" aria-label="Move section up" onClick={() => setSections((current) => current.map((item, i) => i === index ? current[index - 1] : i === index - 1 ? current[index] : item))} disabled={!!blueprint || index === 0} style={{ border: 0, background: 'transparent', color: blueprint || index === 0 ? '#c7ccd5' : '#303b4d', cursor: 'pointer', fontSize: 16 }}>▲</button>
-                  <button type="button" title="Move section down" aria-label="Move section down" onClick={() => setSections((current) => current.map((item, i) => i === index ? current[index + 1] : i === index + 1 ? current[index] : item))} disabled={!!blueprint || index === sections.length - 1} style={{ border: 0, background: 'transparent', color: blueprint || index === sections.length - 1 ? '#c7ccd5' : '#303b4d', cursor: 'pointer', fontSize: 16 }}>▼</button>
-                  <button type="button" title={section.isMandatory ? 'Make optional' : 'Make mandatory'} onClick={() => updateSection(section.localId, { isMandatory: !section.isMandatory })} disabled={!!blueprint} style={{ border: 0, background: 'transparent', color: blueprint ? '#c7ccd5' : '#667085', cursor: 'pointer', fontSize: 12 }}>◉</button>
+                  <button type="button" title="Move section up" aria-label="Move section up" onClick={() => { setSections((current) => current.map((item, i) => i === index ? current[index - 1] : i === index - 1 ? current[index] : item)); if (blueprint) setBlueprintDirty(true); }} disabled={isPublished || busy || index === 0} style={{ border: 0, background: 'transparent', color: blueprint || index === 0 ? '#c7ccd5' : '#303b4d', cursor: 'pointer', fontSize: 16 }}>▲</button>
+                  <button type="button" title="Move section down" aria-label="Move section down" onClick={() => { setSections((current) => current.map((item, i) => i === index ? current[index + 1] : i === index + 1 ? current[index] : item)); if (blueprint) setBlueprintDirty(true); }} disabled={isPublished || busy || index === sections.length - 1} style={{ border: 0, background: 'transparent', color: blueprint || index === sections.length - 1 ? '#c7ccd5' : '#303b4d', cursor: 'pointer', fontSize: 16 }}>▼</button>
+                  <button type="button" title={section.isMandatory ? 'Make optional' : 'Make mandatory'} onClick={() => updateSection(section.localId, { isMandatory: !section.isMandatory })} disabled={isPublished || busy} style={{ border: 0, background: 'transparent', color: isPublished || busy ? '#c7ccd5' : '#667085', cursor: 'pointer', fontSize: 12 }}>◉</button>
                   <button type="button" title="Remove section" aria-label="Remove section" onClick={() => setSections((current) => current.filter((item) => item.localId !== section.localId))} disabled={!!blueprint || sections.length === 1} style={{ border: 0, background: 'transparent', color: blueprint || sections.length === 1 ? '#c7ccd5' : '#c45c5c', cursor: 'pointer', fontSize: 16 }}>×</button>
                 </div>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 8, marginTop: 12 }}>
                 <label style={{ fontSize: 10, color: '#737f91', fontWeight: 700 }}>Question Count
-                  <input type="number" min={1} max={10} value={section.questionCount} disabled={!!blueprint} onChange={(event) => updateSection(section.localId, { questionCount: Math.min(10, Math.max(1, Number(event.target.value) || 1)) })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }} />
+                  <input type="number" min={1} max={10} value={section.questionCount} disabled={isPublished || busy} onChange={(event) => updateSection(section.localId, { questionCount: Math.min(10, Math.max(1, Number(event.target.value) || 1)) })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }} />
                 </label>
                 <label style={{ fontSize: 10, color: '#737f91', fontWeight: 700 }}>Difficulty Override
-                  <select value={section.difficulty} disabled={!!blueprint} onChange={(event) => updateSection(section.localId, { difficulty: event.target.value as Difficulty })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }}>
+                  <select value={section.difficulty} disabled={isPublished || busy} onChange={(event) => updateSection(section.localId, { difficulty: event.target.value as Difficulty })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }}>
                     {['Level-Default', 'Easy', 'Medium', 'Hard', 'Advanced'].map((value) => <option key={value}>{value}</option>)}
                   </select>
                 </label>
                 <label style={{ fontSize: 10, color: '#737f91', fontWeight: 700 }}>Marks
-                  <input type="number" min={1} max={100} value={section.marks} disabled={!!blueprint} onChange={(event) => updateSection(section.localId, { marks: Math.min(100, Math.max(1, Number(event.target.value) || 1)) })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }} />
+                  <input type="number" min={1} max={100} value={section.marks} disabled={isPublished || busy} onChange={(event) => updateSection(section.localId, { marks: Math.min(100, Math.max(1, Number(event.target.value) || 1)) })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }} />
                 </label>
                 <label style={{ fontSize: 10, color: '#737f91', fontWeight: 700 }}>Duration (min)
-                  <input type="number" min={1} max={240} value={section.durationMinutes} disabled={!!blueprint} onChange={(event) => updateSection(section.localId, { durationMinutes: Math.min(240, Math.max(1, Number(event.target.value) || 1)) })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }} />
+                  <input type="number" min={1} max={240} value={section.durationMinutes} disabled={isPublished || busy} onChange={(event) => updateSection(section.localId, { durationMinutes: Math.min(240, Math.max(1, Number(event.target.value) || 1)) })} style={{ ...fieldStyle, marginTop: 5, padding: '7px 8px' }} />
                 </label>
               </div>
               <div style={{ marginTop: 9, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -730,7 +754,7 @@ export default function AssessmentSetup() {
                 {QUESTION_TYPE_OPTIONS.map((type) => {
                   const active = section.questionTypes.includes(type.value);
                   return (
-                    <button key={type.value} type="button" disabled={!!blueprint} onClick={() => updateSection(section.localId, { questionTypes: active ? section.questionTypes.filter((value) => value !== type.value) : [...section.questionTypes, type.value] })} style={{ border: active ? '1px solid #8bc6d8' : '1px solid #e1e5eb', borderRadius: 20, padding: '3px 7px', fontSize: 9, color: active ? '#126b88' : '#8992a1', background: active ? '#edf8fb' : '#fff', cursor: blueprint ? 'not-allowed' : 'pointer' }}>
+                    <button key={type.value} type="button" disabled={isPublished || busy} onClick={() => updateSection(section.localId, { questionTypes: active ? section.questionTypes.filter((value) => value !== type.value) : [...section.questionTypes, type.value] })} style={{ border: active ? '1px solid #8bc6d8' : '1px solid #e1e5eb', borderRadius: 20, padding: '3px 7px', fontSize: 9, color: active ? '#126b88' : '#8992a1', background: active ? '#edf8fb' : '#fff', cursor: blueprint ? 'not-allowed' : 'pointer' }}>
                       {type.label}
                     </button>
                   );
@@ -738,11 +762,21 @@ export default function AssessmentSetup() {
               </div>
             </article>
           ))}
-          {blueprint && <div style={{ borderRadius: 8, background: '#f5f8fb', color: '#64748b', fontSize: 11, padding: 10 }}>The saved blueprint structure is locked so question, section and version history remain consistent.</div>}
-          {!blueprint && (
+          {blueprint && blueprint.status === 'DRAFT' && (
+            <div style={{ borderRadius: 8, background: '#f5f8fb', color: '#64748b', fontSize: 11, padding: 10, marginBottom: 10 }}>
+              Saved drafts remain editable. Section removal stays disabled after the first save so existing question and version history is retained.
+            </div>
+          )}
+          {(!blueprint || blueprint.status === 'DRAFT') && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 9, flexWrap: 'wrap', paddingTop: 3 }}>
-              <span style={{ color: '#7b8495', fontSize: 10 }}>Configuration is saved when you generate questions or add a manual question.</span>
-              <button type="button" className="btn btn-outline" onClick={() => void ensureBlueprint().then((saved) => { if (saved) toast.success('Assessment draft saved.'); }).catch((requestError: any) => toast.error(requestError?.response?.data?.detail || 'Draft could not be saved.'))} disabled={busy || demoMode}>Save Draft</button>
+              <span style={{ color: '#7b8495', fontSize: 10 }}>
+                {blueprintDirty ? 'You have unsaved changes to this draft.' : blueprint ? 'Draft changes are saved.' : 'Save the structure before generating questions or adding manual questions.'}
+              </span>
+              <button type="button" className="btn btn-outline"
+                onClick={() => void ensureBlueprint().then((saved) => { if (saved && !blueprint) toast.success('Assessment draft saved.'); }).catch((requestError: any) => toast.error(requestError?.response?.data?.detail || 'Draft could not be saved.'))}
+                disabled={busy || demoMode || (Boolean(blueprint) && !blueprintDirty)}>
+                {busy ? 'Saving…' : blueprint ? (blueprintDirty ? 'Save Draft Changes' : 'Draft Saved') : 'Save Draft'}
+              </button>
             </div>
           )}
         </section>

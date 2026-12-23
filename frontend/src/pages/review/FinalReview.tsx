@@ -97,6 +97,7 @@ export default function FinalReview() {
       <div className="flex gap-8">
         <button className="btn btn-outline" onClick={exportCsv} disabled={!visible.length}>Export CSV</button>
         <button className="btn btn-outline" onClick={() => void loadResults()} disabled={loading}>Refresh</button>
+        <button className="btn btn-outline" onClick={() => navigate('/final-scoring')}>Combined Final Scoring</button>
         <button className="btn btn-primary" onClick={() => navigate('/decisions')}>Proceed to Decisions</button>
       </div>
     </div>

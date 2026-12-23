@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
 import toast from 'react-hot-toast';
+import './HRInterviews.css';
 
 type Application = {
   id: number;
@@ -22,6 +23,9 @@ type Interview = {
   scheduled_at: string;
   duration_minutes: number;
   meeting_url?: string | null;
+  calendar_status?: string | null;
+  calendar_provider?: string | null;
+  calendar_last_error?: string | null;
   status: string;
   overall_score?: number | null;
   recommendation?: string | null;
@@ -31,6 +35,12 @@ type Interview = {
 
 const localDateTime = () => {
   const date = new Date(Date.now() + 60 * 60 * 1000);
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 16);
+};
+
+const toLocalDateTimeInput = (value: string) => {
+  const date = new Date(value);
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
   return date.toISOString().slice(0, 16);
 };
@@ -53,6 +63,10 @@ export default function HRInterviews() {
   const [recommendation, setRecommendation] = useState('HOLD');
   const [strengths, setStrengths] = useState('');
   const [notes, setNotes] = useState('');
+  const [rescheduleId, setRescheduleId] = useState<number | null>(null);
+  const [rescheduleAt, setRescheduleAt] = useState(localDateTime());
+  const [rescheduleDuration, setRescheduleDuration] = useState(60);
+  const [statusFilter, setStatusFilter] = useState('ALL');
 
   const load = useCallback(async () => {
     setError('');
@@ -91,6 +105,11 @@ export default function HRInterviews() {
     [interviews],
   );
 
+  const visibleInterviews = useMemo(
+    () => interviews.filter((item) => statusFilter === 'ALL' || item.status === statusFilter),
+    [interviews, statusFilter],
+  );
+
   const schedule = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true); setError('');
@@ -125,6 +144,32 @@ export default function HRInterviews() {
     }
   };
 
+  const openReschedule = (item: Interview) => {
+    setRescheduleId(item.id);
+    setRescheduleAt(toLocalDateTimeInput(item.scheduled_at));
+    setRescheduleDuration(item.duration_minutes);
+  };
+
+  const saveReschedule = async (event: React.FormEvent, item: Interview) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await api.patch('/interviews/' + item.id, {
+        scheduled_at: new Date(rescheduleAt).toISOString(),
+        duration_minutes: rescheduleDuration,
+      });
+      toast.success('Interview rescheduled.');
+      setRescheduleId(null);
+      await load();
+    } catch (requestError: any) {
+      const message = requestError?.response?.data?.detail || 'Interview could not be rescheduled.';
+      setError(message);
+      toast.error(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const submitScorecard = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!scorecardId) return;
@@ -149,8 +194,8 @@ export default function HRInterviews() {
   return (
     <div className="w-full">
       <div className="page-header">
-        <div><h1>HR & Technical Interviews</h1><div className="sub">Schedule interviews against real applications, prevent interviewer overlaps, and persist scorecards.</div></div>
-        <button className="btn btn-outline" onClick={() => void load()}>Refresh</button>
+        <div><h1>HR & Technical Interviews</h1><div className="sub">Schedule interviews against real applications, prevent interviewer overlaps, reschedule appointments and persist scorecards.</div></div>
+        <button className="btn btn-outline" type="button" onClick={() => void load()} disabled={loading}>Refresh</button>
       </div>
       {error && <div className="alert alert-amber mb-16" role="alert">{error}</div>}
       <div className="grid-3 mb-20">
@@ -197,18 +242,54 @@ export default function HRInterviews() {
       </form>}
 
       <section className="card card-pad">
-        <div className="section-title">Interview schedule</div>
-        {interviews.length === 0 ? <p className="text-sm text-slate">No interviews have been scheduled yet.</p> : <div className="table-wrap"><table>
+        <div className="flex justify-between items-center gap-8 flex-wrap mb-12">
+          <div className="section-title">Interview schedule</div>
+          <div className="field" style={{ width: 190, margin: 0 }}>
+            <label htmlFor="interview-status-filter">Status</label>
+            <select id="interview-status-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="ALL">All statuses</option>
+              <option value="SCHEDULED">Scheduled</option>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+          </div>
+        </div>
+        {visibleInterviews.length === 0 ? <p className="text-sm text-slate">{interviews.length ? 'No interviews match this status.' : 'No interviews have been scheduled yet.'}</p> : <div className="table-wrap"><table>
           <thead><tr><th>Candidate / Role</th><th>Interviewer</th><th>Schedule</th><th>Status</th><th>Scorecard</th><th>Actions</th></tr></thead>
-          <tbody>{interviews.map((item) => <tr key={item.id}>
-            <td><b>{item.candidate_name}</b><div className="text-xs text-slate">{item.job_title} · {item.interview_type}</div></td>
+          <tbody>{visibleInterviews.map((item) => <tr key={item.id}>
+            <td><b>{item.candidate_name}</b><div className="text-xs text-slate">{item.job_title} · {item.interview_type}</div><div className="text-xs text-slate">Application #{item.application_id}</div></td>
             <td>{item.interviewer_name}</td>
-            <td>{new Date(item.scheduled_at).toLocaleString('en-IN')}<div className="text-xs text-slate">{item.duration_minutes} min</div>{item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}</td>
+            <td>{new Date(item.scheduled_at).toLocaleString('en-IN')}<div className="text-xs text-slate">{item.duration_minutes} min</div>{item.meeting_url && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}<div className="text-xs text-slate">Calendar: {item.calendar_status || "NOT_CONFIGURED"}</div>{item.calendar_last_error && <div className="text-xs text-amber-700">{item.calendar_last_error}</div>}</td>
             <td><span className="badge badge-indigo">{item.status}</span></td>
             <td>{item.overall_score == null ? 'Pending' : <><b>{item.overall_score}/100</b><div className="text-xs">{item.recommendation}</div></>}</td>
-            <td><div className="flex gap-6 flex-wrap">
-              {['SCHEDULED', 'CONFIRMED'].includes(item.status) && <><button className="btn btn-outline btn-sm" onClick={() => void updateStatus(item, item.status === 'SCHEDULED' ? 'CONFIRMED' : 'SCHEDULED')}>{item.status === 'SCHEDULED' ? 'Confirm' : 'Mark scheduled'}</button><button className="btn btn-ghost btn-sm" onClick={() => { setScorecardId(item.id); setScore(item.overall_score || 0); setRecommendation(item.recommendation || 'HOLD'); setStrengths((item.strengths || []).join('\n')); setNotes(item.scorecard_notes || ''); }}>Scorecard</button><button className="btn btn-ghost btn-sm" onClick={() => void updateStatus(item, 'CANCELLED')}>Cancel</button></>}
-            </div></td>
+            <td>
+              <div className="flex gap-6 flex-wrap">
+                {['SCHEDULED', 'CONFIRMED'].includes(item.status) && <>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => void updateStatus(item, item.status === 'SCHEDULED' ? 'CONFIRMED' : 'SCHEDULED')}>{item.status === 'SCHEDULED' ? 'Confirm' : 'Mark scheduled'}</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => openReschedule(item)}>Reschedule</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setScorecardId(item.id); setScore(item.overall_score || 0); setRecommendation(item.recommendation || 'HOLD'); setStrengths((item.strengths || []).join('\n')); setNotes(item.scorecard_notes || ''); }}>Scorecard</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => void updateStatus(item, 'CANCELLED')}>Cancel</button>
+                </>}
+              </div>
+              {rescheduleId === item.id && (
+                <form className="interview-reschedule mt-8" onSubmit={(event) => void saveReschedule(event, item)}>
+                  <div className="field">
+                    <label htmlFor={'reschedule-at-' + item.id}>New date and time (local)</label>
+                    <input id={'reschedule-at-' + item.id} type="datetime-local" required value={rescheduleAt} onChange={(event) => setRescheduleAt(event.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={'reschedule-duration-' + item.id}>Duration (minutes)</label>
+                    <input id={'reschedule-duration-' + item.id} type="number" min={15} max={240} step={15} required value={rescheduleDuration} onChange={(event) => setRescheduleDuration(Number(event.target.value))} />
+                  </div>
+                  <div className="flex gap-6 flex-wrap">
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => setRescheduleId(null)} disabled={saving}>Close</button>
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>{saving ? 'Saving…' : 'Save new time'}</button>
+                  </div>
+                  <p className="text-xs text-slate mt-6">Interviewer conflicts and past dates are validated by the API.</p>
+                </form>
+              )}
+            </td>
           </tr>)}</tbody>
         </table></div>}
       </section>

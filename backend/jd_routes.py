@@ -32,45 +32,73 @@ def get_jd_table() -> Any:
 SUPPORTED_ROLES = {
     "devops_engineer_intern",
     "manual_automation_testing_intern",
+    "java_developer",
     "java_developer_intern",
     "ui_ux_designer_intern",
     "ai_tester_intern",
+    "aws_devops_engineer",
 }
 
 
 def get_latest_approved_jd(role: str) -> dict:
     """Return the latest non-empty approved JD for the configured role."""
     role = role.strip().lower()
+
     if role not in SUPPORTED_ROLES:
         raise ValueError("Unsupported approved JD role.")
-    response = get_jd_table().query(KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"))
+
+    response = get_jd_table().query(
+        KeyConditionExpression=Key("PK").eq(f"ROLE#{role}")
+    )
+
     items = list(response.get("Items", []))
+
     while response.get("LastEvaluatedKey"):
         response = get_jd_table().query(
             KeyConditionExpression=Key("PK").eq(f"ROLE#{role}"),
             ExclusiveStartKey=response["LastEvaluatedKey"],
         )
         items.extend(response.get("Items", []))
+
     approved = [
         item for item in items
         if item.get("status") == "approved"
         and isinstance(item.get("content"), str)
         and item["content"].strip()
     ]
+
     if not approved:
         raise ValueError(f"No approved JD version found for role {role}.")
-    return max(approved, key=lambda item: int(item.get("version_number", 0)))
+
+    return max(
+        approved,
+        key=lambda item: int(item.get("version_number", 0))
+    )
 
 
 def get_approved_jd_version(role: str, version_number: int) -> dict:
     """Load a specific approved JD version bound to an ATS configuration."""
     role = role.strip().lower()
+
     if role not in SUPPORTED_ROLES:
         raise ValueError("Unsupported approved JD role.")
-    response = get_jd_table().get_item(Key={"PK": f"ROLE#{role}", "SK": f"VERSION#{version_number:06d}"})
+
+    response = get_jd_table().get_item(
+        Key={
+            "PK": f"ROLE#{role}",
+            "SK": f"VERSION#{version_number:06d}"
+        }
+    )
+
     item = response.get("Item")
-    if not item or item.get("status") != "approved" or not str(item.get("content", "")).strip():
+
+    if (
+        not item
+        or item.get("status") != "approved"
+        or not str(item.get("content", "")).strip()
+    ):
         raise ValueError("The configured approved JD version is unavailable.")
+
     return item
 
 
@@ -211,20 +239,37 @@ def get_jd_versions(
         )
 
 
+# --------------------------------
+# 3. Get Latest Approved JD Preview
+# HR Admin and Recruiter
+# --------------------------------
+
 @router.get("/{role}/latest-approved")
 def get_latest_approved_jd_preview(
     role: str,
     current_user: User = Depends(require_roles("HR Admin", "Recruiter")),
 ):
-    """Return only the latest approved JD for read-only ATS configuration preview."""
+    """Return the latest approved JD for read-only ATS configuration preview."""
+
+    role = role.strip().lower()
+
     try:
         jd = get_latest_approved_jd(role)
+
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=404,
+            detail=str(exc)
+        ) from exc
+
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="The approved JD could not be loaded.") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="The approved JD could not be loaded."
+        ) from exc
+
     return {
-        "role": jd["role"],
+        "role": role,
         "version_number": jd["version_number"],
         "status": jd["status"],
         "approved_at": jd.get("approved_at"),
@@ -235,6 +280,11 @@ def get_latest_approved_jd_preview(
 class JDUpdateRequest(BaseModel):
     content: str = Field(min_length=20)
 
+
+# --------------------------------
+# 4. Update JD
+# HR Admin only
+# --------------------------------
 
 @router.put("/{role}/{version_number}")
 def update_jd(
@@ -336,7 +386,7 @@ def update_jd(
 
 
 # --------------------------------
-# 4. Approve JD
+# 5. Approve JD
 # HR Admin only
 # --------------------------------
 
@@ -353,24 +403,24 @@ def approve_jd(
     if role not in SUPPORTED_ROLES:
         raise HTTPException(
             status_code=400,
-            detail="Unsupported JD role.",
+            detail="Unsupported JD role."
         )
 
     key = {
         "PK": f"ROLE#{role}",
-        "SK": f"VERSION#{version_number:06d}",
+        "SK": f"VERSION#{version_number:06d}"
     }
 
     try:
         existing = get_jd_table().get_item(
             Key=key,
-            ConsistentRead=True,
+            ConsistentRead=True
         ).get("Item")
 
         if not existing:
             raise HTTPException(
                 status_code=404,
-                detail="JD version not found.",
+                detail="JD version not found."
             )
 
         if (
@@ -379,14 +429,14 @@ def approve_jd(
         ):
             raise HTTPException(
                 status_code=409,
-                detail="An empty JD cannot be approved.",
+                detail="An empty JD cannot be approved."
             )
 
         if existing.get("status") == "approved":
             return {
                 "status": "approved",
                 "role": role,
-                "version_number": version_number,
+                "version_number": version_number
             }
 
         get_jd_table().update_item(
@@ -398,7 +448,7 @@ def approve_jd(
             ),
             ConditionExpression="#status = :draft",
             ExpressionAttributeNames={
-                "#status": "status",
+                "#status": "status"
             },
             ExpressionAttributeValues={
                 ":approved": "approved",
@@ -411,7 +461,7 @@ def approve_jd(
         return {
             "status": "approved",
             "role": role,
-            "version_number": version_number,
+            "version_number": version_number
         }
 
     except HTTPException:
@@ -421,10 +471,10 @@ def approve_jd(
         if error.__class__.__name__ == "ConditionalCheckFailedException":
             raise HTTPException(
                 status_code=409,
-                detail="JD status changed; refresh before approval.",
+                detail="JD status changed; refresh before approval."
             ) from error
 
         raise HTTPException(
             status_code=503,
-            detail="Unable to approve the JD version.",
+            detail="Unable to approve the JD version."
         ) from error
