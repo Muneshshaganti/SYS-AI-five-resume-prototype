@@ -47,6 +47,31 @@ class EvidenceQuote(StrictSchema):
     section: str | None = Field(default=None, max_length=120)
 
 
+class EvidenceValidationDiagnostic(StrictSchema):
+    category: Literal["skills", "experience", "education", "projects", "certifications", "location"]
+    evidence_kind: Literal["candidate_evidence", "job_fit_assessment"]
+    requirement: str = Field(min_length=1, max_length=160)
+    quote_index: int | None = Field(default=None, ge=0)
+    reason_code: Literal[
+        "SOURCE_NOT_RESUME",
+        "QUOTE_NOT_FOUND_IN_RESUME",
+        "PAGE_OUT_OF_RANGE",
+        "PAGE_REQUIRED_FOR_PDF",
+        "PAGE_NOT_ALLOWED_FOR_DOCX",
+        "QUOTE_NOT_FOUND_ON_CITED_PAGE",
+        "PDF_PAGE_CITATION_RECOVERED",
+        "PDF_PAGE_MATCH_AMBIGUOUS",
+        "UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT",
+        "PROJECT_QUOTE_NOT_LINKED_TO_EXTRACTED_PROJECT",
+        "CERTIFICATION_QUOTE_NOT_LINKED_TO_EXTRACTED_CREDENTIAL",
+        "NO_VALID_SOURCE_CITATION",
+        "ROLE_DATES_NOT_SUPPORTED_BY_CITATION",
+    ]
+    action: Literal["QUOTE_DROPPED", "ASSESSMENT_DOWNGRADED", "DATE_VALUE_CLEARED"]
+
+
+
+
 class SkillRequirement(StrictSchema):
     name: str = Field(min_length=1, max_length=120)
     aliases: list[str] = Field(default_factory=list)
@@ -350,6 +375,7 @@ class ATSResultSyncRequest(StrictSchema):
     evidence_based_reasoning: str = Field(min_length=1, max_length=4000)
     candidate_evidence: CandidateEvidence | None = None
     job_fit_assessment: JobFitAssessment | None = None
+    evidence_validation_diagnostics: list[EvidenceValidationDiagnostic] = Field(default_factory=list, max_length=250)
     # Rolling-deployment compatibility only. ATS no longer emits, stores, or
     # exposes recommendations; any legacy Lambda value is deliberately ignored.
     recommendation: Literal[
@@ -404,6 +430,14 @@ class ATSResultSyncRequest(StrictSchema):
 class ATSProcessingFailureRequest(StrictSchema):
     application_id: int = Field(gt=0)
     resume_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    # Failures raised after a validated context is available must be fenced to
+    # that exact run. Context-fetch failures may omit these fields.
+    scoring_version: str | None = Field(default=None, min_length=1, max_length=40)
+    config_version: int | None = Field(default=None, ge=1)
+    config_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    jd_role: str | None = Field(default=None, min_length=1, max_length=80)
+    jd_version_number: int | None = Field(default=None, ge=1)
+    jd_content_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     failure_stage: Literal[
         "CONTEXT", "CONFIGURATION", "RESUME_DOWNLOAD", "RESUME_EXTRACTION",
         "MODEL", "MODEL_RESPONSE", "SCORING", "PERSISTENCE", "SYNCHRONIZATION",
@@ -419,3 +453,21 @@ class ATSProcessingFailureRequest(StrictSchema):
         "RESULT_SYNC_FAILED", "PROCESSING_FAILED",
     ]
     retryable: bool = True
+
+    @model_validator(mode="after")
+    def failure_run_identity_is_complete(self):
+        identity_fields = (
+            self.scoring_version,
+            self.config_version,
+            self.config_fingerprint,
+            self.jd_role,
+            self.jd_version_number,
+            self.jd_content_sha256,
+        )
+        if any(value is not None for value in identity_fields) and not all(
+            value is not None for value in identity_fields
+        ):
+            raise ValueError("A screening failure must include the complete run identity or omit it entirely.")
+        if all(value is not None for value in identity_fields) and self.resume_fingerprint is None:
+            raise ValueError("A screening failure run identity requires its resume fingerprint.")
+        return self

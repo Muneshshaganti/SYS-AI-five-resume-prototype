@@ -1223,7 +1223,7 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["invalid_categories"], [])
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Microservices")
 
-    def test_pdf_citation_must_match_its_claimed_physical_page(self):
+    def test_pdf_wrong_page_is_repaired_only_when_exact_quote_is_unique(self):
         resume = "Page one: Built Python APIs.\n\fPage two: Designed React components."
         payload = {
             "candidate_evidence": {
@@ -1301,6 +1301,52 @@ class DeterministicATSScoringTests(unittest.TestCase):
             resume_pages=["Page one: Built Python APIs.", "Page two: Designed React components."],
         )
         self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(parsed["candidate_evidence"].skills[0].evidence[0].page, 1)
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence[0].page, 1)
+        self.assertTrue(any(
+            item["reason_code"] == "PDF_PAGE_CITATION_RECOVERED"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
+
+    def test_pdf_quote_repeated_on_multiple_pages_is_not_guessed(self):
+        resume = "Page one: Built Python APIs.\n\fPage two: Built Python APIs."
+        pages = ["Page one: Built Python APIs.", "Page two: Built Python APIs."]
+        payload = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": None, "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "The resume shows Python API implementation.",
+                    "evidence": [{
+                        "source": "Resume", "text": "Built Python APIs.",
+                        "page": None, "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+        parsed = parse_evidence_response(json.dumps(payload), resume, resume_pages=pages)
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence, [])
+        self.assertTrue(any(
+            item["reason_code"] == "PDF_PAGE_MATCH_AMBIGUOUS"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
 
     def test_non_resume_source_label_is_rejected_even_when_text_appears_in_resume(self):
         resume = "Built Python APIs for the recruitment platform."
@@ -1634,8 +1680,10 @@ class DeterministicATSScoringTests(unittest.TestCase):
         self.assertEqual(parsed["candidate_evidence"].experience.positions[0].company, "Acme")
         payload["candidate_evidence"]["education"]["records"][0]["evidence"][0]["text"] = "An invented university excerpt"
         invalid = parse_evidence_response(json.dumps(payload), resume)
-        self.assertEqual(invalid["invalid_categories"], ["education"])
-        self.assertIsNone(invalid["candidate_evidence"].education)
+        self.assertEqual(invalid["invalid_categories"], [])
+        self.assertIsNotNone(invalid["candidate_evidence"].education)
+        self.assertEqual(invalid["candidate_evidence"].education.qualification, "B.Tech")
+        self.assertEqual(invalid["candidate_evidence"].education.records, [])
 
     def test_parser_recovers_explicit_education_and_dated_internships_from_resume(self):
         resume = """PRATAPA V N SIDDHARDHA
@@ -2458,6 +2506,266 @@ UI/UX Design | 2D & 3D Game Design"""
             ),
         })
         self.assertNotEqual(original, changed)
+
+
+
+    def test_invalid_quote_downgrades_only_its_requirement_and_preserves_valid_peer(self):
+        resume = "Built Python APIs for reporting."
+        response = {
+            "candidate_evidence": {
+                "skills": [
+                    {"name": "Python", "evidence": [{"source": "Resume", "text": "Built Python APIs for reporting.", "page": None, "section": "Experience"}]},
+                    {"name": "Java", "evidence": [{"source": "Resume", "text": "Invented Java production work.", "page": None, "section": "Experience"}]},
+                ],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [
+                    {"requirement": "Python", "status": "MATCH", "rationale": "Supported by the resume.", "evidence": [{"source": "Resume", "text": "Built Python APIs for reporting.", "page": None, "section": "Experience"}]},
+                    {"requirement": "Java", "status": "MATCH", "rationale": "Claimed Java experience.", "evidence": [{"source": "Resume", "text": "Invented Java production work.", "page": None, "section": "Experience"}]},
+                ],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(json.dumps(response), resume)
+
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual([item.name for item in parsed["candidate_evidence"].skills], ["Python"])
+        assessments = parsed["job_fit_assessment"].skills
+        self.assertEqual(assessments[0].status, "MATCH")
+        self.assertEqual(assessments[1].status, "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(assessments[1].evidence, [])
+        self.assertTrue(any(
+            item["requirement"] == "Java"
+            and item["reason_code"] == "QUOTE_NOT_FOUND_IN_RESUME"
+            and item["action"] == "QUOTE_DROPPED"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
+
+        criteria = ATSJobCriteria(required_skills=[
+            SkillRequirement(name="Python"),
+            SkillRequirement(name="Java"),
+        ])
+        weights = ATSWeights(
+            skills=100, experience=0, education=0,
+            projects=0, certifications=0, location=0,
+        )
+        result = calculate_ats_score(
+            criteria,
+            parsed["candidate_evidence"],
+            weights,
+            job_fit_assessment=parsed["job_fit_assessment"],
+        )
+        self.assertEqual(result["category_scores"]["skills"]["verified_weight_pct"], 50.0)
+        self.assertEqual(result["coverage_weight_pct"], 50.0)
+        self.assertIsNone(result["overall_score"])
+        self.assertEqual(result["screening_status"], "MANUAL_REVIEW")
+
+    def test_mixed_valid_and_invalid_quotes_keep_the_valid_citation(self):
+        resume = "Built Python APIs for reporting."
+        response = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [
+                        {"source": "Resume", "text": "Built Python APIs for reporting.", "page": None, "section": "Experience"},
+                        {"source": "Candidate profile", "text": "Built Python APIs for reporting.", "page": None, "section": "Summary"},
+                    ],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "Python API development is demonstrated.",
+                    "evidence": [
+                        {"source": "Resume", "text": "Built Python APIs for reporting.", "page": None, "section": "Experience"},
+                        {"source": "CV", "text": "Built Python APIs for reporting.", "page": None, "section": "Summary"},
+                    ],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(json.dumps(response), resume)
+
+        self.assertEqual(parsed["invalid_categories"], [])
+        self.assertEqual(len(parsed["candidate_evidence"].skills[0].evidence), 1)
+        self.assertEqual(len(parsed["job_fit_assessment"].skills[0].evidence), 1)
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "MATCH")
+        self.assertTrue(any(
+            item["reason_code"] == "SOURCE_NOT_RESUME"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
+        self.assertTrue(all("text" not in item for item in parsed["evidence_validation_diagnostics"]))
+
+    def test_pdf_page_mismatch_recovers_unique_quote_and_preserves_valid_peer(self):
+        resume = "Built Python APIs.\n\nBuilt Java microservices."
+        pages = ["Built Python APIs.", "Built Java microservices."]
+        response = {
+            "candidate_evidence": {
+                "skills": [
+                    {"name": "Python", "evidence": [{"source": "Resume", "text": "Built Python APIs.", "page": 2, "section": "Skills"}]},
+                    {"name": "Java", "evidence": [{"source": "Resume", "text": "Built Java microservices.", "page": 2, "section": "Projects"}]},
+                ],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [
+                    {"requirement": "Python", "status": "MATCH", "rationale": "Python APIs are present.", "evidence": [{"source": "Resume", "text": "Built Python APIs.", "page": 2, "section": "Skills"}]},
+                    {"requirement": "Java", "status": "MATCH", "rationale": "Java microservices are present.", "evidence": [{"source": "Resume", "text": "Built Java microservices.", "page": 2, "section": "Projects"}]},
+                ],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(json.dumps(response), resume, resume_pages=pages)
+
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].status, "MATCH")
+        self.assertEqual(parsed["job_fit_assessment"].skills[1].status, "MATCH")
+        self.assertEqual(parsed["job_fit_assessment"].skills[0].evidence[0].page, 1)
+        self.assertEqual(len(parsed["job_fit_assessment"].skills[1].evidence), 1)
+        self.assertTrue(any(
+            item["reason_code"] == "PDF_PAGE_CITATION_RECOVERED"
+            and item["requirement"] == "Python"
+            and item["action"] == "PAGE_CITATION_CORRECTED"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
+
+    def test_pdf_missing_page_is_recovered_and_non_positive_evidence_is_dropped(self):
+        resume = "Built Python APIs. Built Java applications."
+        response = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built Python APIs.",
+                        "page": None,
+                        "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [
+                    {
+                        "requirement": "Python",
+                        "status": "MATCH",
+                        "rationale": "Python API work is stated.",
+                        "evidence": [{
+                            "source": "Resume",
+                            "text": "Built Python APIs.",
+                            "page": None,
+                            "section": "Experience",
+                        }],
+                    },
+                    {
+                        "requirement": "Java",
+                        "status": "NO_MATCH",
+                        "rationale": "No qualifying Java evidence is assessed.",
+                        "evidence": [{
+                            "source": "Resume",
+                            "text": "Built Java applications.",
+                            "page": 1,
+                            "section": "Projects",
+                        }],
+                    },
+                ],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(
+            json.dumps(response),
+            resume,
+            resume_pages=["Built Python APIs. Built Java applications."],
+        )
+
+        assessments = parsed["job_fit_assessment"].skills
+        self.assertEqual(assessments[0].status, "MATCH")
+        self.assertEqual(assessments[0].evidence[0].page, 1)
+        self.assertEqual(assessments[1].status, "NO_MATCH")
+        self.assertEqual(assessments[1].evidence, [])
+        reason_codes = {
+            item["reason_code"]
+            for item in parsed["evidence_validation_diagnostics"]
+        }
+        self.assertIn("PDF_PAGE_CITATION_RECOVERED", reason_codes)
+        self.assertIn("UNEXPECTED_EVIDENCE_FOR_NON_POSITIVE_ASSESSMENT", reason_codes)
+
+    def test_docx_citations_cannot_claim_unstable_physical_page_numbers(self):
+        resume = "Built Python APIs."
+        response = {
+            "candidate_evidence": {
+                "skills": [{
+                    "name": "Python",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built Python APIs.",
+                        "page": 1,
+                        "section": "Experience",
+                    }],
+                }],
+                "experience": None,
+                "education": None,
+                "projects": [],
+                "certifications": [],
+                "location": None,
+            },
+            "job_fit_assessment": {
+                "skills": [{
+                    "requirement": "Python",
+                    "status": "MATCH",
+                    "rationale": "Python API work is stated.",
+                    "evidence": [{
+                        "source": "Resume",
+                        "text": "Built Python APIs.",
+                        "page": 1,
+                        "section": "Experience",
+                    }],
+                }],
+                "projects": [],
+                "certifications": [],
+            },
+        }
+
+        parsed = parse_evidence_response(
+            json.dumps(response),
+            resume,
+            resume_pages=[],
+        )
+
+        self.assertEqual(
+            parsed["job_fit_assessment"].skills[0].status,
+            "INSUFFICIENT_EVIDENCE",
+        )
+        self.assertTrue(any(
+            item["reason_code"] == "PAGE_NOT_ALLOWED_FOR_DOCX"
+            for item in parsed["evidence_validation_diagnostics"]
+        ))
 
 if __name__ == "__main":
     unittest.main()

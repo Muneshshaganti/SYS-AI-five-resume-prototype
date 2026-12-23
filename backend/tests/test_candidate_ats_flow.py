@@ -542,16 +542,19 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(response.json()["criteria"]["allowed_locations"], [])
 
     def test_internal_result_sync_persists_all_gemini_evidence_with_zero_weight_categories(self):
-        jd_text = self.JD_TEXT + " Minimum education: B.Tech in Computer Science. Work location: Hyderabad."
+        jd_text = self.JD_TEXT + " Required skill: Java. Minimum education: B.Tech in Computer Science. Work location: Hyderabad."
         jd_hash = calculate_content_hash(jd_text)
         config = self.approved_config()
         config["weights"] = {
-            "skills": 80, "experience": 0, "education": 10,
+            "skills": 90, "experience": 0, "education": 0,
             "projects": 0, "certifications": 0, "location": 10,
         }
         config["criteria"] = ATSJobCriteria(
             jd_role=self.JD_ROLE,
-            required_skills=[SkillRequirement(name="Python")],
+            required_skills=[
+                SkillRequirement(name="Python", importance=4),
+                SkillRequirement(name="Java", importance=1),
+            ],
             minimum_experience_years=2,
             minimum_education_level="B.Tech",
             relevant_education_fields=["Computer Science"],
@@ -639,6 +642,8 @@ class CandidateATSFlowTests(unittest.TestCase):
             [row["application_id"] for row in processing_filter.json()["candidates"]],
             [application_id],
         )
+        # The older scorer result remains in history but is not the active ATS card.
+        self.assertIsNone(processing_filter.json()["candidates"][0]["ats_score"])
 
         result_identity = build_result_identity(
             application_id=application_id, resume_fingerprint="a" * 64,
@@ -660,9 +665,11 @@ class CandidateATSFlowTests(unittest.TestCase):
                 "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
             },
             "education": {
-                "score": None, "weight": 10, "weighted_points": None,
-                "evidence_status": "INVALID_EVIDENCE",
-                "explanation": "No qualification value could be verified against its cited education record.",
+                "score": None, "weight": 0, "weighted_points": None,
+                "verified_weight_pct": 0, "verified_weighted_points": 0,
+                "verified_requirement_count": 0, "total_requirement_count": 0,
+                "evidence_status": "NOT_APPLICABLE",
+                "explanation": "Education scoring is disabled at 0% weight.",
                 "evidence": [],
             },
             "location": {
@@ -732,12 +739,20 @@ class CandidateATSFlowTests(unittest.TestCase):
             "category_scores": category_scores, "matched_skills": ["Python"], "missing_skills": [],
             "candidate_evidence": candidate_evidence,
             "job_fit_assessment": {
-                "skills": [{
-                    "requirement": "Python",
-                    "status": "MATCH",
-                    "rationale": "The resume directly demonstrates Python API work.",
-                    "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
-                }],
+                "skills": [
+                    {
+                        "requirement": "Python",
+                        "status": "MATCH",
+                        "rationale": "The resume directly demonstrates Python API work.",
+                        "evidence": [{"source": "Resume", "text": "Built Python APIs", "page": None, "section": "Skills"}],
+                    },
+                    {
+                        "requirement": "Java",
+                        "status": "INSUFFICIENT_EVIDENCE",
+                        "rationale": "The source does not verify Java experience.",
+                        "evidence": [],
+                    },
+                ],
                 "projects": [
                     {"requirement": "Role relevance", "status": "MATCH", "rationale": "The test resume identifies this project as relevant.", "evidence": [{"source": "Resume", "text": "Built a RAG Recruitment Portal", "page": None, "section": "Projects"}]},
                     {"requirement": "Individual contribution", "status": "NO_MATCH", "rationale": "No project scoring is active for this zero-weight category.", "evidence": []},
@@ -752,6 +767,14 @@ class CandidateATSFlowTests(unittest.TestCase):
                     "evidence": [{"source": "Resume", "text": "AWS Certified Developer", "page": None, "section": "Certifications"}],
                 }],
             },
+            "evidence_validation_diagnostics": [{
+                "category": "skills",
+                "evidence_kind": "job_fit_assessment",
+                "requirement": "Java",
+                "quote_index": 0,
+                "reason_code": "QUOTE_NOT_FOUND_IN_RESUME",
+                "action": "QUOTE_DROPPED",
+            }],
             "explanation": "Deterministic score. Human review is required.",
             "evidence_based_reasoning": "The cited resume excerpts support the active skills and location requirements.",
             "recommendation": "Strong match; HR review required",
@@ -764,6 +787,10 @@ class CandidateATSFlowTests(unittest.TestCase):
             "role": self.JD_ROLE, "version_number": "1", "content": jd_text, "content_sha256": jd_hash, "status": "approved",
         }):
             response = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
+            with TestSessionLocal() as db:
+                stale_state = db.query(Application).filter(Application.id == application_id).one()
+                stale_state.processing_status = "PROCESSING"
+                db.commit()
             duplicate = self.client.post("/api/v1/internal/ats/results", content=body, headers=headers)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["status"], "synchronized")
@@ -780,22 +807,28 @@ class CandidateATSFlowTests(unittest.TestCase):
             self.assertEqual(saved.category_scores["skills"]["evidence_status"], "MANUAL_REVIEW")
             self.assertEqual(saved.category_scores["skills"]["verified_weight_pct"], 72)
             self.assertEqual(saved.screening_status, "MANUAL_REVIEW")
-            self.assertEqual(saved.category_scores["education"]["evidence_status"], "INVALID_EVIDENCE")
+            self.assertEqual(saved.category_scores["education"]["evidence_status"], "NOT_APPLICABLE")
             self.assertEqual(application.processing_status, "MANUAL_REVIEW")
             self.assertIn("ATS_PROCESSING_STARTED", [event.event_type for event in events])
             self.assertIn("ATS_RESULT_SYNCHRONIZED", [event.event_type for event in events])
+            self.assertIn("ATS_RESULT_STATE_RECONCILED", [event.event_type for event in events])
             self.assertEqual(saved.evidence["candidate_evidence"]["experience"]["positions"][0]["role_title"], "Python Developer")
             self.assertEqual(saved.evidence["candidate_evidence"]["education"]["records"][0]["institution"], "Example University")
             self.assertEqual(saved.evidence["candidate_evidence"]["projects"][0]["title"], "RAG Recruitment Portal")
             self.assertEqual(saved.evidence["job_fit_assessment"]["skills"][0]["status"], "MATCH")
+            self.assertEqual(saved.evidence["evidence_validation_diagnostics"][0]["requirement"], "Java")
             self.assertIsNone(saved.recommendation)
             self.assertNotIn("recommendation", saved.evidence)
             self.assertEqual(application.status, "APPLIED")
-            self.assertEqual(len(events), 2)
+            self.assertEqual(len(events), 3)
 
         candidate_response = self.client.get(f"/api/v1/candidates/{candidate_id}", headers=self.login())
         self.assertEqual(candidate_response.status_code, 200, candidate_response.text)
         candidate_payload = candidate_response.json()
+        self.assertEqual(
+            candidate_payload["applications"][0]["ats_score"]["evidence_validation_diagnostics"][0]["requirement"],
+            "Java",
+        )
         saved_profile = candidate_payload["applications"][0]["ats_score"]["candidate_evidence"]
         self.assertEqual(saved_profile["location"]["location"], "Hyderabad")
         self.assertEqual(saved_profile["certifications"][0]["name"], "AWS Certified Developer")
@@ -804,9 +837,136 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertEqual(saved_fit["certifications"][0]["status"], "MATCH")
         self.assertNotIn("recommendation", candidate_payload["applications"][0]["ats_score"])
 
+    def test_processing_failure_is_not_blocked_by_an_old_scorer_result(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            job = db.query(Job).filter(Job.id == job_id).one()
+            config = job.ats_config
+            db.add(ATSResult(
+                application_id=application_id,
+                overall_score=72.0,
+                screening_status="MANUAL_REVIEW",
+                coverage_weight_pct=90.0,
+                scoring_version="2.12.0",
+                config_version=config["version"],
+                result_identity="d" * 64,
+                resume_fingerprint="a" * 64,
+                config_fingerprint=config["fingerprint"],
+                jd_role=config["criteria"]["jd_role"],
+                jd_version_number=config["jd_version_number"],
+                jd_content_sha256=config["jd_content_sha256"],
+                applicable_weight_pct=100.0,
+                human_review_required=True,
+                category_scores={},
+                matched_skills=[],
+                missing_skills=[],
+                evidence={},
+                explanation="Legacy scorer result.",
+            ))
+            db.commit()
+
+        path = "/api/v1/internal/ats/failures"
+        payload = {
+            "application_id": application_id,
+            "resume_fingerprint": "a" * 64,
+            "failure_stage": "MODEL",
+            "failure_code": "MODEL_UNAVAILABLE",
+            "retryable": True,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        headers = {
+            **self.signed_headers("POST", path, body),
+            "Content-Type": "application/json",
+        }
+        response = self.client.post(path, content=body, headers=headers)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "failure_recorded")
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            self.assertEqual(application.processing_status, "FAILED")
+            legacy = db.query(ATSResult).filter(
+                ATSResult.application_id == application_id,
+                ATSResult.scoring_version == "2.12.0",
+            ).one()
+            self.assertEqual(legacy.overall_score, 72.0)
+
+        dashboard = self.client.get("/api/v1/dashboard/stats", headers=self.login())
+        self.assertEqual(dashboard.status_code, 200, dashboard.text)
+        self.assertEqual(dashboard.json()["ats_completed"], 0)
+
+    def test_outdated_worker_failure_is_ignored_for_a_newer_scorer_run(self):
+        job_id = self.add_job()
+        _candidate_id, application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            application.processing_status = "PROCESSING"
+            job = db.query(Job).filter(Job.id == job_id).one()
+            config = job.ats_config
+            db.commit()
+
+        path = "/api/v1/internal/ats/failures"
+        payload = {
+            "application_id": application_id,
+            "resume_fingerprint": "a" * 64,
+            "scoring_version": "2.12.0",
+            "config_version": config["version"],
+            "config_fingerprint": config["fingerprint"],
+            "jd_role": config["criteria"]["jd_role"],
+            "jd_version_number": config["jd_version_number"],
+            "jd_content_sha256": config["jd_content_sha256"],
+            "failure_stage": "MODEL",
+            "failure_code": "MODEL_UNAVAILABLE",
+            "retryable": True,
+        }
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        headers = {
+            **self.signed_headers("POST", path, body),
+            "Content-Type": "application/json",
+        }
+        response = self.client.post(path, content=body, headers=headers)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "stale_failure_ignored")
+        with TestSessionLocal() as db:
+            application = db.query(Application).filter(Application.id == application_id).one()
+            self.assertEqual(application.processing_status, "PROCESSING")
+            self.assertEqual(
+                db.query(ApplicationEvent).filter(
+                    ApplicationEvent.application_id == application_id
+                ).count(),
+                0,
+            )
+
     def test_processing_failure_updates_dashboard_state_and_application_history(self):
         job_id = self.add_job()
         _candidate_id, application_id = self.add_application(job_id)
+        with TestSessionLocal() as db:
+            job = db.query(Job).filter(Job.id == job_id).one()
+            config = job.ats_config
+            db.add(ATSResult(
+                application_id=application_id,
+                overall_score=72.0,
+                screening_status="MANUAL_REVIEW",
+                coverage_weight_pct=90.0,
+                scoring_version="2.12.0",
+                config_version=config["version"],
+                result_identity="e" * 64,
+                resume_fingerprint="a" * 64,
+                config_fingerprint=config["fingerprint"],
+                jd_role=config["criteria"]["jd_role"],
+                jd_version_number=config["jd_version_number"],
+                jd_content_sha256=config["jd_content_sha256"],
+                applicable_weight_pct=100.0,
+                human_review_required=True,
+                category_scores={},
+                matched_skills=[],
+                missing_skills=[],
+                evidence={},
+                explanation="Legacy scorer result.",
+            ))
+            db.commit()
         path = "/api/v1/internal/ats/failures"
         payload = {
             "application_id": application_id,
