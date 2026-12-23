@@ -419,6 +419,230 @@ def submit_application(
         raise HTTPException(status_code=503, detail="Application submission is temporarily unavailable.") from exc
 
 
+
+
+@router.post("/applications/bulk-submit", status_code=201)
+def bulk_submit_applications(
+    job_id: int = Form(gt=0),
+    full_names: list[str] = Form(...),
+    emails: list[EmailStr] = Form(...),
+    phones: list[str] = Form(...),
+    locations: list[str] = Form(...),
+    identity_verification_consents: list[bool] = Form(...),
+    resumes: list[UploadFile] = File(...),
+    experiences: list[str] | None = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("HR Admin", "Recruiter")),
+):
+    """Create HR-assisted applications through the same pipeline as public intake.
+
+    All records are committed together. If any upload fails, database changes
+    are rolled back and already-uploaded S3 objects are removed.
+    """
+    total = len(resumes)
+    if total < 1:
+        raise HTTPException(status_code=422, detail="Upload at least one resume.")
+    if total > 25:
+        raise HTTPException(status_code=422, detail="A bulk upload can contain at most 25 resumes.")
+
+    expected_lengths = {
+        "candidate names": len(full_names),
+        "email addresses": len(emails),
+        "phone numbers": len(phones),
+        "locations": len(locations),
+        "identity-verification consents": len(identity_verification_consents),
+    }
+    mismatches = [label for label, count in expected_lengths.items() if count != total]
+    if mismatches:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Resume count must match the count of: {', '.join(mismatches)}.",
+        )
+    if experiences is not None and len(experiences) not in {0, total}:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide either no experience values or one experience value per resume.",
+        )
+
+    normalized_emails = [str(value).strip().casefold() for value in emails]
+    if len(set(normalized_emails)) != total:
+        raise HTTPException(status_code=409, detail="A candidate email can appear only once in a bulk upload.")
+
+    candidate_details = []
+    for index in range(total):
+        full_name = full_names[index].strip()
+        phone = phones[index].strip()
+        location = locations[index].strip()
+        experience = (experiences[index].strip() if experiences else "") or None
+        if not 2 <= len(full_name) <= 150:
+            raise HTTPException(status_code=422, detail=f"Candidate {index + 1} must have a name between 2 and 150 characters.")
+        if not 5 <= len(phone) <= 40:
+            raise HTTPException(status_code=422, detail=f"Candidate {index + 1} must have a phone number between 5 and 40 characters.")
+        if not 2 <= len(location) <= 255:
+            raise HTTPException(status_code=422, detail=f"Candidate {index + 1} must have a location between 2 and 255 characters.")
+        if experience and len(experience) > 120:
+            raise HTTPException(status_code=422, detail=f"Candidate {index + 1} experience must not exceed 120 characters.")
+        if not identity_verification_consents[index]:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Identity-verification consent is required for candidate {index + 1}.",
+            )
+        candidate_details.append({
+            "full_name": full_name,
+            "email": normalized_emails[index],
+            "phone": phone,
+            "location": location,
+            "experience": experience,
+        })
+
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if (job.status or "").casefold() not in {"open", "published", "active"}:
+        raise HTTPException(status_code=409, detail="This job is not accepting applications.")
+    if not is_hr_approved_config(job.ats_config or {}):
+        raise HTTPException(status_code=409, detail="This job is not ready to accept applications.")
+
+    prepared_uploads = []
+    total_bytes = 0
+    for index, upload in enumerate(resumes):
+        filename, content_type, file_bytes = _read_upload(
+            upload,
+            kind="resume",
+            maximum_bytes=10 * 1024 * 1024,
+        )
+        total_bytes += len(file_bytes)
+        if total_bytes > 100 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="The combined bulk resume upload must not exceed 100 MB.")
+        prepared_uploads.append({
+            "filename": filename,
+            "content_type": content_type,
+            "content": file_bytes,
+            "sha256": hashlib.sha256(file_bytes).hexdigest(),
+        })
+
+    uploaded_keys: list[str] = []
+    created_applications = []
+    try:
+        for details, upload in zip(candidate_details, prepared_uploads):
+            candidate = (
+                db.query(Candidate)
+                .filter(func.lower(Candidate.email) == details["email"])
+                .first()
+            )
+            if candidate is None:
+                candidate = Candidate(
+                    full_name=details["full_name"],
+                    email=details["email"],
+                    phone=details["phone"],
+                    location=details["location"],
+                )
+                db.add(candidate)
+                db.flush()
+
+            existing_application = (
+                db.query(Application)
+                .filter(
+                    Application.candidate_id == candidate.id,
+                    Application.job_id == job.id,
+                )
+                .first()
+            )
+            if existing_application:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"An application for this job already exists for {details['email']}.",
+                )
+
+            application = Application(
+                candidate_id=candidate.id,
+                job_id=job.id,
+                resume_file_name=upload["filename"],
+                candidate_reported_experience=details["experience"],
+                work_preferences={"current_location": details["location"]},
+                identity_verification_consented=True,
+                identity_verification_consent_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            )
+            db.add(application)
+            db.flush()
+
+            resume_key = (
+                f"applications/{application.id}/resumes/"
+                f"{uuid.uuid4().hex}{Path(upload['filename']).suffix.casefold()}"
+            )
+            storage.put_private_object(
+                resume_key,
+                upload["content"],
+                upload["content_type"],
+                {
+                    "application-id": str(application.id),
+                    "job-id": str(job.id),
+                    "sha256": upload["sha256"],
+                    "document-kind": "resume",
+                    "intake-source": "hr-bulk-upload",
+                },
+            )
+            uploaded_keys.append(resume_key)
+            application.resume_s3_key = resume_key
+            application.resume_sha256 = upload["sha256"]
+
+            db.add(ApplicationEvent(
+                application_id=application.id,
+                event_type="APPLICATION_SUBMITTED",
+                status=application.status,
+                actor_user_id=current_user.id,
+                message="HR recorded a candidate application and uploaded the resume.",
+                details={
+                    "resume_file_name": upload["filename"],
+                    "resume_sha256": upload["sha256"],
+                    "identity_verification_consented": True,
+                    "intake_source": "HR_BULK_UPLOAD",
+                },
+            ))
+            created_applications.append({
+                "application_id": application.id,
+                "candidate_id": candidate.id,
+                "candidate_name": candidate.full_name,
+                "email": candidate.email,
+                "resume_file_name": upload["filename"],
+                "processing_status": application.processing_status,
+            })
+
+        db.commit()
+        return {
+            "message": "Bulk candidate applications submitted successfully.",
+            "job_id": job.id,
+            "job_title": job.title,
+            "total_submitted": len(created_applications),
+            "applications": created_applications,
+        }
+    except HTTPException:
+        db.rollback()
+        for key in uploaded_keys:
+            try:
+                storage.delete_private_object(key)
+            except Exception:
+                logger.warning("Failed to clean up an uncommitted bulk resume upload.")
+        raise
+    except IntegrityError as exc:
+        db.rollback()
+        for key in uploaded_keys:
+            try:
+                storage.delete_private_object(key)
+            except Exception:
+                logger.warning("Failed to clean up an uncommitted bulk resume upload.")
+        raise HTTPException(status_code=409, detail="A candidate application already exists.") from exc
+    except Exception as exc:
+        db.rollback()
+        for key in uploaded_keys:
+            try:
+                storage.delete_private_object(key)
+            except Exception:
+                logger.warning("Failed to clean up an uncommitted bulk resume upload.")
+        logger.exception("Bulk candidate application upload failed.")
+        raise HTTPException(status_code=503, detail="Bulk application submission is temporarily unavailable.") from exc
+
+
 @router.get("/applications/receipt")
 def get_application_receipt(
     receipt_token: str = Header(..., alias="X-Application-Receipt"),
