@@ -85,8 +85,12 @@ def detect_role(key):
         return "ai_tester_intern"
     if "manual" in name and "automation" in name:
         return "manual_automation_testing_intern"
-    if name.startswith("java resumes/") or any(k in name for k in ("java developer", "java backend", "java engineer")):
-        return "java_developer_intern"
+    if "java" in name:
+        # Keep the historical prefix as the internship contract. Explicit
+        # internship filenames are also internships; generic Java roles are not.
+        if "intern" in name or name.startswith("java resumes/"):
+            return "java_developer_intern"
+        return "java_developer"
     if "ui ux" in name or "ui/ux" in name:
         return "ui_ux_designer_intern"
     raise ValueError("Cannot identify JD role from S3 prefix or filename. Use a role-specific prefix or filename; refusing to guess.")
@@ -169,6 +173,7 @@ def to_dynamodb_compatible(value):
 def get_results_table(role):
     """Use the configured existing role table; Lambda never creates DynamoDB resources."""
     role_to_table = {
+        "java_developer": "sys-ai-java-results",
         "java_developer_intern": "sys-ai-java-results",
         "devops_engineer_intern": "sys-ai-devops-results",
         "ai_tester_intern": "sys-ai-ai-tester-results",
@@ -360,7 +365,7 @@ def build_evidence_extraction_prompt(criteria, jd_text, resume_text):
         "Return only the exact JSON schema. Extract evidence only. Never score, rank, recommend, hire, reject, or infer a missing fact.",
         "Every evidence.text value must be an exact verbatim excerpt from RESUME TEXT. Do not paraphrase, combine separate excerpts, or invent a quote.",
         "For skills, extract distinct technical languages, frameworks, tools, platforms, and databases explicitly named in the resume.",
-        "For experience, extract each employment/role entry with its title, employer, start/end dates when stated, and a short factual summary. Set total years only when the resume explicitly states a verifiable total. If it only lists dates, set years to null rather than estimating a score.",
+        "For experience, extract each employment, internship, apprenticeship, trainee, freelance, contract, or volunteer role with its title, employer, start/end dates when stated, and a short factual summary. Set total years only when the resume explicitly states a verifiable total. If it only lists dates, set years to null rather than estimating a score.",
         "For education, identify the highest completed qualification and extract every clearly stated education record, including field, institution, graduation year, and supporting excerpts when available.",
         "For projects, extract every clearly described project with its title, concise factual summary, and cited excerpts.",
         "For certifications, extract only named certifications or credentials stated as earned. Do not convert ordinary skills, training topics, or coursework into certifications.",
