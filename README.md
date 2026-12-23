@@ -4,14 +4,18 @@ The repository contains the React recruitment portal, FastAPI API, PostgreSQL mo
 
 ## ATS screening flow
 
+HR controls the scoring mix per job. The six supported categories are technical skills, relevant experience, education, projects, certifications and location. HR can choose a preset or set any custom percentage distribution; the total must equal 100%, and the saved percentages are preserved exactly. Skills and certifications use source-backed JD-fit assessment when exact titles/skills are not configured; projects use a separate five-dimension rubric (role relevance, individual contribution, technical depth, problem-solving and outcomes). Positive Experience, Education and Location weights require explicit HR-approved criteria: a years/months target (including practical internship months), a minimum qualification or relevant field, and eligible work regions (including for remote roles). Without those rules, configuration cannot be approved; set a category to 0% when it is not being assessed. Profile presence alone never earns points. Presets are starting points, not fixed scoring rules.
+
 1. A candidate applies to a public open job with an explicitly HR-approved ATS configuration. The API stores a private resume at `applications/{application_id}/resumes/…` and stores identity-reference photos under a separate prefix.
 2. S3 sends object-created events through SQS. Lambda processes only application resume keys; identity photos and unlinked legacy uploads are not screened.
 3. Lambda retrieves the application, saved ATS configuration, and the approved JD version pinned to that configuration through the signed FastAPI integration.
 4. Gemini extracts candidate details and verbatim resume evidence. The response schema rejects scores, rankings, recommendations, and unexpected fields. Evidence excerpts and experience figures are checked against the extracted resume text.
-5. The shared Python scoring service calculates all six category results, weighted contributions, applicable weight, evidence coverage, and overall score. Pending or ambiguous evidence produces no overall score. Every outcome requires HR review.
+5. The shared Python scoring service calculates all six category results, weighted contributions, evidence coverage, and overall score from the exact HR-approved weights. Explicit HR criteria take precedence; categories without named sub-criteria use evidence-backed profile assessment against the approved JD. A readable resume with no evidence for a weighted category receives 0 points for that category; missing or ambiguous source evidence is routed to HR review. Every outcome requires HR review.
 6. Lambda stores the result JSON in private S3 and the existing role-specific DynamoDB results table, then synchronizes it to PostgreSQL over a timestamped HMAC-authenticated API call. Results are idempotent across retries and scoring/configuration/JD changes.
 
-The scorer handles PDF and DOCX text. Scanned/image-only PDFs require a separately configured OCR workflow and currently fail without a score.
+The decision boundary is strict: Gemini understands and classifies candidate evidence; Python validates the cited resume excerpts and computes the weighted ATS score; HR alone makes the final recruitment decision. The HR portal may show a potential role-mismatch signal and an editable decision summary only when source-backed evidence verifies that every configured technical requirement is a NO_MATCH. Missing or invalid evidence is shown as “role alignment cannot be determined” and is never treated as proof of mismatch. ATS processing never changes the application hiring status or rejects a candidate. Only the HR decision endpoints can change that status.
+
+The scorer handles selectable PDF and DOCX text. Empty/unreadable PDF text is a processing failure, not a zero-score candidate. Scanned/image-only PDFs require a separately configured OCR workflow and currently fail without a score.
 
 Review [RELIABILITY_NOTES.md](RELIABILITY_NOTES.md) before packaging or deploying Lambda. This branch does not deploy or change AWS resources.
 

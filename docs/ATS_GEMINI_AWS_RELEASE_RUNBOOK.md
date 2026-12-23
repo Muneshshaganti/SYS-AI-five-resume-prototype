@@ -1,6 +1,6 @@
 # ATS Gemini and AWS Lambda Release Runbook
 
-This release updates the existing S3 → SQS → Lambda → Gemini → deterministic Python ATS pipeline. It also adds full resume evidence to the PostgreSQL ATS result so HR can inspect all six extracted categories.
+This release updates the existing S3 → SQS → Lambda → Gemini → deterministic Python ATS pipeline. It adds semantic skill, project and certification profile assessments and persists the full candidate profile and source evidence in the PostgreSQL ATS result.
 
 ## Release contract
 
@@ -21,7 +21,7 @@ Lambda calls the internal ATS API over HTTPS. A FastAPI process running at `127.
 
 Before updating Lambda, deploy the matching FastAPI branch to the existing HTTPS API host and verify:
 
-- `SCORING_VERSION` is `2.6.0`.
+- `SCORING_VERSION` is `2.14.0`.
 - `ATS_SYNC_SECRET` matches the value stored in the Lambda synchronization secret.
 - The API can read the pinned approved JD version from the existing JD-version DynamoDB table.
 - The API database is reachable and the readiness endpoint is healthy.
@@ -200,15 +200,25 @@ Keep the previous ZIP object and record the previous Lambda `CodeSha256`, `Revis
 
 ### Reprocessing applications after a scorer upgrade
 
-Deploy the FastAPI service and Lambda package with the same `SCORING_VERSION` before replaying old applications. For production, set `RESUME_QUEUE_URL` and `S3_BUCKET_NAME`, run `python scripts/requeue_stale_ats_applications.py` to inspect stale application IDs, then run it again with `--apply` to enqueue normal S3-shaped SQS events. The Lambda's existing idempotency identity includes scorer version, resume SHA-256, approved JD version/hash and ATS configuration fingerprint, so the new scorer creates a new result without overwriting the prior history. The API context endpoint must treat a result from an older scorer as stale and mark the application as processing while the replay runs.
+Deploy the FastAPI service and Lambda package with the same `SCORING_VERSION` before replaying old applications. For production, set `RESUME_QUEUE_URL` and `S3_BUCKET_NAME`, run `python scripts/requeue_stale_ats_applications.py` to inspect stale application IDs, then run it again with `--apply` to enqueue normal S3-shaped SQS events. The Lambda's existing idempotency identity includes scorer version, resume SHA-256, approved JD version/hash and ATS configuration fingerprint, so the new scorer creates a new result without overwriting the prior history. The API context, candidate list/detail, receipt, CSV export and dashboard endpoints must expose only the result matching the current resume fingerprint, scorer version, HR-approved configuration fingerprint and approved JD role/version/content hash. Older results remain available in history. A replay must not be blocked by a result from a previous scorer/configuration.
 
 For local development, use `APP_ENV=development LOCAL_ATS_WORKER_ENABLED=true` for new pending submissions, and use `python scripts/process_pending_application.py --all-stale` followed by `--all-stale --apply` to reprocess older local results. Do not run the local polling worker against a production database or alongside the AWS production pipeline.
 
 ### Local validation before deployment
 
-- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.6.0`.
+- Confirm FastAPI and Lambda both report `SCORING_VERSION` `2.14.0`.
 - Run `PYTHONPATH="$PWD" python -m pytest tests/test_ats_scoring.py tests/test_lambda_handler.py tests/test_candidate_ats_flow.py -v` from `backend/`.
 - Run `PYTHONPATH="$PWD:$PWD/.." python scripts/gemini_extraction_smoke_test.py` with the local Gemini key configured.
 - Apply the new migration locally and confirm the application work-preferences field is persisted.
 - Approve a new JD version containing the same practical-experience month target and location policy saved in ATS Configuration. Reprocess a test application; do not overwrite prior result history.
 - Verify category breakdown and evidence in Candidate Detail before any AWS deployment.
+
+
+## ATS scorer 2.14.0: granular evidence validation and score publication
+
+- PDF citations with a missing or incorrect page are repaired only when the exact normalized excerpt occurs on one unique physical page. Repeated or otherwise ambiguous excerpts remain unresolved; no page is guessed.
+- The scorer validates every MATCH/PARTIAL requirement independently. A malformed source, missing PDF page, wrong cited page, or unlinked project/certification excerpt removes only that quote; a requirement with no remaining valid evidence becomes `INSUFFICIENT_EVIDENCE`. Other verified requirements and citations are preserved. Evidence attached to `NO_MATCH` or `INSUFFICIENT_EVIDENCE` is stripped.
+- Incomplete categories do not publish a full category score. Their determinately verified requirement weight and weighted contribution are tracked separately. Once verified coverage reaches the unchanged 80% gate, an overall provisional score may be published using only verified requirement contributions; unresolved/invalid evidence keeps the result in `REVIEW_REQUIRED` or `MANUAL_REVIEW` as appropriate.
+- The evidence-coverage threshold gates overall score publication. Below the gate, the API returns no overall score; it must not display a verified contribution subtotal as an ATS score. If sufficient coverage exists while some requirements remain unresolved, the normalized verified-only score is explicitly provisional and HR review remains required.
+- HR must not treat a withheld score or invalid/missing evidence as an automatic rejection. Review source evidence, the saved JD/configuration version and processing history before recording a decision.
+- The extraction parser now recovers only explicit, source-verifiable education qualifications and month-dated work/internship entries when the model omits those structured sections. It does not infer degree completion, employers, dates, duration, skills or outcomes.

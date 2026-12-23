@@ -24,14 +24,26 @@ from app.schemas.ats import (  # noqa: E402
     ATSWeights,
     CandidateEvidence,
     CandidateWorkPreferences,
+    EducationEvidence,
+    EducationRecord,
+    EvidenceQuote,
+    ExperienceEvidence,
+    ExperienceRecord,
+    JobFitAssessment,
+    _normalize_source,
+    _source_contains_excerpt,
 )
+
 from app.services.ats_scoring import (  # noqa: E402
     SCORING_VERSION,
     build_result_identity,
     calculate_ats_score as _calculate_ats_score,
     configuration_fingerprint,
     validate_criteria_against_jd,
-    experience_position_dates_are_evidence_backed,
+    validate_weighted_criteria_defined,
+    _date_tokens_in_text,
+    _parse_experience_month,
+    EDUCATION_EVIDENCE_PATTERNS,
 )
 
 
@@ -76,6 +88,9 @@ def parse_evidence_response(
         evidence = evidence.model_copy(update={"semantic_assessments_required": True})
     source = re.sub(r"\s+", " ", resume_text).strip().casefold()
     invalid_categories: list[str] = []
+    updates: dict[str, Any] = {}
+    semantic_categories = {"skills", "projects", "certifications"}
+
     for category in ("skills", "experience", "education", "projects", "certifications", "location"):
         value = getattr(evidence, category)
         items = (value if isinstance(value, list) else [value]) if value is not None else []
@@ -133,7 +148,9 @@ def parse_evidence_response(
         evidence = CandidateEvidence.model_validate(sanitized)
     return {
         "candidate_evidence": evidence,
+        "job_fit_assessment": fit_assessment,
         "invalid_categories": invalid_categories,
+        "evidence_validation_diagnostics": diagnostics,
     }
 
 
@@ -144,6 +161,7 @@ def calculate_ats_score(
     thresholds: ATSThresholds | dict[str, Any] | None = None,
     invalid_categories: list[str] | tuple[str, ...] | set[str] | None = None,
     candidate_work_preferences: CandidateWorkPreferences | dict[str, Any] | None = None,
+    job_fit_assessment: JobFitAssessment | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Use the API's canonical scoring function for Lambda and backend results."""
     return _calculate_ats_score(
@@ -155,6 +173,11 @@ def calculate_ats_score(
         candidate_work_preferences=(
             CandidateWorkPreferences.model_validate(candidate_work_preferences)
             if candidate_work_preferences is not None
+            else None
+        ),
+        job_fit_assessment=(
+            JobFitAssessment.model_validate(job_fit_assessment)
+            if job_fit_assessment is not None
             else None
         ),
     )

@@ -33,7 +33,7 @@ for root in (REPO_ROOT, BACKEND_DIR):
 # Gemini client lifecycle, and strict evidence citation validator.
 from lambda_function import (  # noqa: E402
     build_evidence_extraction_prompt,
-    extract_text,
+    extract_resume_document,
     generate_evidence_content,
     parse_response,
 )
@@ -51,19 +51,11 @@ from app.services.ats_scoring import (  # noqa: E402
     configuration_fingerprint,
     is_hr_approved_config,
     validate_criteria_against_jd,
+    validate_weighted_criteria_defined,
 )
 
 class ApplicationAlreadyProcessing(RuntimeError):
     """Raised when another worker already owns this application."""
-
-
-RECOMMENDATIONS = {
-    "STRONG_MATCH": "Strong match; HR review required",
-    "REVIEW_REQUIRED": "Review required by HR",
-    "BELOW_THRESHOLD": "Below threshold; HR review required",
-    "PENDING_EVIDENCE": "Evidence pending; HR review required",
-    "MANUAL_REVIEW": "Manual review required",
-}
 
 
 def _record_failure(db, application_id: int, stage: str, error: Exception) -> None:
@@ -160,6 +152,7 @@ def process_application(application_id: int) -> int:
         if jd_hash != config.get("jd_content_sha256"):
             raise ValueError("The approved JD version no longer matches the saved ATS configuration fingerprint.")
 
+        stage = "VALIDATE_ATS_CONFIGURATION"
         # The saved HR-approved configuration describes criteria, weights and
         # thresholds; it is not tied to the scorer implementation version.
         # Re-score older approved configurations with the current deterministic
@@ -171,6 +164,7 @@ def process_application(application_id: int) -> int:
         criteria = ATSJobCriteria.model_validate(criteria_data)
         weights = ATSWeights.model_validate(config.get("weights") or {})
         thresholds = ATSThresholds.model_validate(config.get("thresholds") or {})
+        validate_weighted_criteria_defined(criteria, weights)
         criteria = validate_criteria_against_jd(criteria, jd_text, weights)
 
         result_identity = build_result_identity(
@@ -182,11 +176,6 @@ def process_application(application_id: int) -> int:
             scoring_version=SCORING_VERSION,
             config_version=int(config["version"]),
             config_fingerprint=config["fingerprint"],
-            candidate_work_preferences=application.work_preferences or {
-                "current_location": application.candidate.location if application.candidate else None,
-                "willing_to_relocate": None,
-                "preferred_locations": [],
-            },
         )
         existing = (
             db.query(ATSResult)
@@ -237,10 +226,10 @@ def process_application(application_id: int) -> int:
             raise ValueError("The downloaded resume does not match the fingerprint stored with the application.")
 
         stage = "EXTRACT_RESUME_TEXT"
-        max_chars = int(os.getenv("MAX_TEXT_CHARS", "30000"))
-        resume_text = extract_text(application.resume_file_name or application.resume_s3_key, resume_bytes)[:max_chars]
-        if not resume_text.strip():
-            raise ValueError("No selectable text was extracted. This resume may be scanned and require OCR.")
+        resume_text, resume_pages = extract_resume_document(
+            application.resume_file_name or application.resume_s3_key,
+            resume_bytes,
+        )
 
         stage = "GEMINI_EXTRACTION"
         prompt = build_evidence_extraction_prompt(criteria, jd_text, resume_text)
@@ -250,7 +239,9 @@ def process_application(application_id: int) -> int:
             raise ValueError("Gemini returned an empty evidence extraction.")
 
         stage = "VALIDATE_EVIDENCE_AND_SCORE"
-        extracted = parse_response(response_text, resume_text, jd_text)
+        extracted = parse_response(response_text, resume_text, jd_text, resume_pages=resume_pages)
+        if extracted.get("job_fit_assessment") is None:
+            raise ValueError("Gemini response is missing the required semantic skill and project assessments.")
         scored = calculate_ats_score(
             criteria,
             extracted["candidate_evidence"],
@@ -262,6 +253,7 @@ def process_application(application_id: int) -> int:
                 "willing_to_relocate": None,
                 "preferred_locations": [],
             },
+            job_fit_assessment=extracted.get("job_fit_assessment"),
         )
         created_at = datetime.now(timezone.utc)
         candidate_evidence = extracted["candidate_evidence"].model_dump()
@@ -273,8 +265,13 @@ def process_application(application_id: int) -> int:
             },
             "category_evaluations": category_scores,
             "candidate_evidence": candidate_evidence,
+            "job_fit_assessment": (
+                extracted["job_fit_assessment"].model_dump()
+                if extracted.get("job_fit_assessment") is not None
+                else None
+            ),
+            "evidence_validation_diagnostics": extracted.get("evidence_validation_diagnostics") or [],
             "evidence_based_reasoning": scored["explanation"],
-            "recommendation": RECOMMENDATIONS[scored["screening_status"]],
             "jd_role": jd_role,
             "jd_version_number": jd_version_number,
             "jd_content_sha256": jd_hash,
@@ -297,7 +294,6 @@ def process_application(application_id: int) -> int:
             jd_version_number=jd_version_number,
             jd_content_sha256=jd_hash,
             human_review_required=True,
-            recommendation=RECOMMENDATIONS[scored["screening_status"]],
             result_s3_key=None,
             category_scores=category_scores,
             matched_skills=scored["matched_skills"],
