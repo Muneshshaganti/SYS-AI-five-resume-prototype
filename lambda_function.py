@@ -919,15 +919,17 @@ def _claim(processing_id):
         ":new_lease": now + LEASE_SECONDS,
         ":now": now,
     }
-    names = {"#state": "state", "#status": "status"}
+    names = {"#state": "state"}
 
     if item.get("state"):
         state_condition = "#state = :observed_state"
         values[":observed_state"] = item["state"]
     elif item.get("status"):
+        names["#status"] = "status"
         state_condition = "attribute_not_exists(#state) AND #status = :observed_state"
         values[":observed_state"] = item["status"]
     else:
+        names["#status"] = "status"
         state_condition = "attribute_not_exists(#state) AND attribute_not_exists(#status)"
 
     if item.get("owner_token") is not None:
