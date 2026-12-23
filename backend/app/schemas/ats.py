@@ -391,7 +391,7 @@ class ATSResultSyncRequest(StrictSchema):
 
     @model_validator(mode="after")
     def result_contract_is_consistent(self):
-        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0", "2.13.0", "2.14.0"} and (
+        if self.scoring_version in {"2.7.0", "2.8.0", "2.9.0", "2.11.0", "2.12.0", "2.13.0", "2.14.0", "2.15.0"} and (
             self.candidate_evidence is None or self.job_fit_assessment is None
         ):
             raise ValueError(

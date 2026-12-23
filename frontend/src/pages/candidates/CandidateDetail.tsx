@@ -477,8 +477,22 @@ export default function CandidateDetail() {
     .filter((item) => Boolean(item.name?.trim()) && item.evidence?.some((quote) => Boolean(quote.text?.trim())))
     .map((item) => item.name);
   const skillCategoryStatus = breakdown.skills?.evidence_status;
-  const skillAssessmentAvailable = skillCategoryStatus === 'SCORED'
-    || (skillCategoryStatus === 'MANUAL_REVIEW' && breakdown.skills?.score != null);
+  const hasRequirementLevelSkillAssessments = skillFitAssessments.length > 0;
+  const matchedSkillRequirements = hasRequirementLevelSkillAssessments
+    ? skillFitAssessments.filter((item) => item.status === 'MATCH').map((item) => item.requirement)
+    : (result?.matched_skills || []);
+  const partialSkillRequirements = skillFitAssessments
+    .filter((item) => item.status === 'PARTIAL')
+    .map((item) => item.requirement);
+  const missingSkillRequirements = hasRequirementLevelSkillAssessments
+    ? skillFitAssessments.filter((item) => item.status === 'NO_MATCH').map((item) => item.requirement)
+    : (result?.missing_skills || []);
+  const unresolvedSkillRequirements = skillFitAssessments
+    .filter((item) => item.status === 'INSUFFICIENT_EVIDENCE')
+    .map((item) => item.requirement);
+  const skillAssessmentAvailable = hasRequirementLevelSkillAssessments
+    || matchedSkillRequirements.length > 0
+    || missingSkillRequirements.length > 0;
   const skillAssessmentIsComplete = skillFitAssessments.length > 0
     && skillFitAssessments.every((item) => ['MATCH', 'PARTIAL', 'NO_MATCH'].includes(item.status));
   const potentialRoleMismatch = Boolean(
@@ -646,7 +660,10 @@ export default function CandidateDetail() {
                 ? `Provisional score calculated from ${result.coverage_weight_pct.toFixed(1)}% verified evidence coverage. Unresolved categories are excluded from the score and remain visible for HR verification. Do not make a rejection decision from missing or invalid evidence.`
                 : 'HR review is required for the hiring decision. Manual review is a separate status used only when specific resume evidence cannot be verified.'}</p>
           </div>
-          <p className="cp-muted cp-small mt-8">{result.explanation}</p>
+          <details className="cp-review-callout cp-review-callout--details">
+            <summary>Full scoring explanation</summary>
+            <p>{result.explanation}</p>
+          </details>
         </>
       )}
     </section>
@@ -912,14 +929,14 @@ export default function CandidateDetail() {
               <p>These categories contain evidence that could not be validated automatically. The system has not treated that uncertainty as a confirmed skill or qualification.</p>
               <ul>
                 {manualReviewCategories.map(({ key, label, category }) => (
-                  <li key={key}><b>{label}:</b> {category?.explanation}</li>
+                  <li key={key}><b>{label}:</b> {formatStatus(category?.evidence_status)}. Open Category-wise scoring for the detailed reason.</li>
                 ))}
               </ul>
             </div>
           )}
           {(result?.evidence_validation_diagnostics?.length || 0) > 0 && (
-            <div className="cp-review-callout">
-              <strong>Evidence validation details</strong>
+            <details className="cp-review-callout cp-review-callout--details">
+              <summary>Evidence validation details ({result?.evidence_validation_diagnostics?.length || 0})</summary>
               <p>These checks explain why a citation was accepted, corrected or withheld. Resume excerpts are not stored in this diagnostic list.</p>
               <ul>
                 {result?.evidence_validation_diagnostics?.map((item, index) => (
@@ -933,7 +950,7 @@ export default function CandidateDetail() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </details>
           )}
           {pendingEvidenceCategories.length > 0 && (
             <div className="cp-pending-callout">
@@ -954,20 +971,41 @@ export default function CandidateDetail() {
       <SectionHeading icon={<Sparkles size={17} />} title="Skill match summary" description="Matched and missing skills from the approved screening criteria." />
       {result ? (
         skillAssessmentAvailable ? (
-          <div className="cp-skill-groups">
-            <div>
-              <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Matched skills <b>{result.matched_skills?.length || 0}</b></div>
-              <div className="cp-chip-list">
-                {result.matched_skills?.length ? result.matched_skills.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No verified matches.</span>}
+          <>
+            <div className="cp-skill-groups">
+              <div>
+                <div className="cp-skill-group-heading cp-skill-group-heading--success"><CheckCircle2 size={16} /> Verified matches <b>{matchedSkillRequirements.length}</b></div>
+                <div className="cp-chip-list">
+                  {matchedSkillRequirements.length ? matchedSkillRequirements.map((skill) => <span className="cp-chip cp-chip--success" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No verified full matches.</span>}
+                </div>
               </div>
-            </div>
-            <div>
-              <div className="cp-skill-group-heading cp-skill-group-heading--danger"><XCircle size={16} /> Missing skills <b>{result.missing_skills?.length || 0}</b></div>
-              <div className="cp-chip-list">
-                {result.missing_skills?.length ? result.missing_skills.map((skill) => <span className="cp-chip cp-chip--danger" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No verified no-matches.</span>}
+              <div>
+                <div className="cp-skill-group-heading cp-skill-group-heading--warning">Partial matches <b>{partialSkillRequirements.length}</b></div>
+                <div className="cp-chip-list">
+                  {partialSkillRequirements.length ? partialSkillRequirements.map((skill) => <span className="cp-chip cp-chip--warning" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No partial matches.</span>}
+                </div>
               </div>
+              <div>
+                <div className="cp-skill-group-heading cp-skill-group-heading--danger"><XCircle size={16} /> No resume match <b>{missingSkillRequirements.length}</b></div>
+                <div className="cp-chip-list">
+                  {missingSkillRequirements.length ? missingSkillRequirements.map((skill) => <span className="cp-chip cp-chip--danger" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No verified no-matches.</span>}
+                </div>
+              </div>
+              {hasRequirementLevelSkillAssessments && (
+                <div>
+                  <div className="cp-skill-group-heading cp-skill-group-heading--review">Needs HR verification <b>{unresolvedSkillRequirements.length}</b></div>
+                  <div className="cp-chip-list">
+                    {unresolvedSkillRequirements.length ? unresolvedSkillRequirements.map((skill) => <span className="cp-chip cp-chip--review" key={skill}>{skill}</span>) : <span className="cp-muted cp-small">No unresolved requirements.</span>}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
+            {hasRequirementLevelSkillAssessments && unresolvedSkillRequirements.length > 0 && (
+              <div className="cp-pending-callout">
+                <p>These unresolved requirements are not counted as matches or no-matches. HR must verify their resume evidence.</p>
+              </div>
+            )}
+          </>
         ) : (
           <div className="cp-role-fit-callout cp-role-fit-callout--review">
             <strong>
@@ -1012,7 +1050,9 @@ export default function CandidateDetail() {
                     </details>
                   ))}
                 </div>
-              ) : <p className="cp-muted cp-small">No technical skills were found.</p>}
+              ) : <p className="cp-muted cp-small">{skillFitAssessments.length > 0
+                ? 'No profile-level skill entries passed source verification. Requirement-level outcomes remain available in Skill match summary.'
+                : 'No technical skills were found in the readable resume.'}</p>}
             </EvidenceCategory>
 
             <EvidenceCategory title="Relevant experience" count={evidence.experience?.positions?.length ?? 0}>

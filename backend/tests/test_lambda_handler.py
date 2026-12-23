@@ -52,6 +52,8 @@ class TestLambdaHandler(unittest.TestCase):
             self.assertIn(category, prompt.lower())
         self.assertIn("scoring weight is 0", prompt)
         self.assertIn("verbatim excerpt", prompt)
+        self.assertIn("source span, not a summary", prompt)
+        self.assertIn("one contiguous substring", prompt)
         self.assertIn("source field to exactly 'Resume'", prompt)
         self.assertIn("internship", prompt.lower())
         self.assertIn("apprenticeship", prompt.lower())
@@ -338,6 +340,18 @@ class TestLambdaHandler(unittest.TestCase):
         payload = self.evidence_payload()
         parsed = lambda_function.parse_response(json.dumps(payload), "Built Python APIs for the customer platform")
         self.assertEqual(parsed["candidate_evidence"].skills[0].name, "Python")
+
+    def test_parse_strips_only_balanced_outer_quote_wrappers_from_verbatim_citations(self):
+        payload = self.evidence_payload()
+        payload["candidate_evidence"]["skills"][0]["evidence"][0]["text"] = (
+            '"Built Python APIs for the customer platform"'
+        )
+        parsed = lambda_function.parse_response(
+            json.dumps(payload), "Built Python APIs for the customer platform"
+        )
+        quote = parsed["candidate_evidence"].skills[0].evidence[0]
+        self.assertEqual(quote.text, "Built Python APIs for the customer platform")
+        self.assertEqual(parsed["invalid_categories"], [])
 
     def test_parse_markdown_fenced_json(self):
         payload = self.evidence_payload()

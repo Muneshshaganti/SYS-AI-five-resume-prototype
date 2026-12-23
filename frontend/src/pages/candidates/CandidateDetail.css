@@ -165,10 +165,14 @@
 .cp-skill-group-heading b { margin-left: auto; font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 11px; }
 .cp-skill-group-heading--success { color: #14734c; }
 .cp-skill-group-heading--danger { color: #b23b38; }
+.cp-skill-group-heading--warning { color: #946215; }
+.cp-skill-group-heading--review { color: #476a90; }
 .cp-chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
 .cp-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 9px; font-size: 10px; font-weight: 650; }
 .cp-chip--success { background: #e9f8f0; color: #166b49; }
 .cp-chip--danger { background: #fff0ef; color: #ad3535; }
+.cp-chip--warning { background: #fff6df; color: #855b13; }
+.cp-chip--review { background: #eef4fb; color: #3e6289; }
 .cp-explanation { display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px; border: 1px solid #d7e8fb; border-radius: 10px; background: #f3f8ff; color: #365879; }
 .cp-explanation svg { flex: 0 0 16px; margin-top: 1px; }
 .cp-explanation p { margin: 0; font-size: 11px; line-height: 1.5; }
@@ -288,6 +292,8 @@
 .cp-fit-record span { color: #66778b; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .cp-review-callout { margin-top: 13px; padding: 12px 13px; border-left: 3px solid #d99a37; border-radius: 7px; background: #fff9ec; color: #6e4a13; }
 .cp-review-callout > strong { font-size: 11px; }
+.cp-review-callout > summary { cursor: pointer; font-size: 11px; font-weight: 800; }
+.cp-review-callout--details[open] > summary { margin-bottom: 7px; }
 .cp-review-callout p, .cp-review-callout li { font-size: 10px; line-height: 1.55; }
 .cp-review-callout p { margin: 5px 0; }
 .cp-review-callout ul { margin: 6px 0 0; padding-left: 18px; }
