@@ -1203,5 +1203,145 @@ class CandidateATSFlowTests(unittest.TestCase):
         self.assertIn("Java Developer Intern", response.json()["detail"])
 
 
+
+    def test_hr_bulk_resume_intake_creates_applications_in_current_candidate_pipeline(self):
+        job_id = self.add_job()
+        with TestSessionLocal() as db:
+            db.add(Candidate(
+                full_name="Existing Candidate Profile",
+                email="existing@example.com",
+                phone="5550100",
+                location="Hyderabad",
+            ))
+            db.commit()
+
+        form = [
+            ("job_id", str(job_id)),
+            ("full_names", "Submitted Existing Name"),
+            ("full_names", "New Candidate"),
+            ("emails", "existing@example.com"),
+            ("emails", "new@example.com"),
+            ("phones", "5550111"),
+            ("phones", "5550222"),
+            ("locations", "Bengaluru"),
+            ("locations", "Hyderabad"),
+            ("identity_verification_consents", "true"),
+            ("identity_verification_consents", "true"),
+            ("experiences", "3 years"),
+            ("experiences", "6 months"),
+        ]
+        files = [
+            ("resumes", ("existing.pdf", b"%PDF-1.7\nexisting resume", "application/pdf")),
+            ("resumes", ("new.pdf", b"%PDF-1.7\nnew resume", "application/pdf")),
+        ]
+        with patch("app.api.candidate_routes.storage.put_private_object") as put_object:
+            response = self.client.post(
+                "/api/v1/candidates/applications/bulk-submit",
+                data=form,
+                files=files,
+                headers=self.login(email="recruiter@example.com"),
+            )
+
+        self.assertEqual(response.status_code, 201, response.text)
+        payload = response.json()
+        self.assertEqual(payload["total_submitted"], 2)
+        self.assertEqual(put_object.call_count, 2)
+        self.assertTrue(all(item["processing_status"] == "PENDING" for item in payload["applications"]))
+
+        with TestSessionLocal() as db:
+            existing = db.query(Candidate).filter(Candidate.email == "existing@example.com").one()
+            new_candidate = db.query(Candidate).filter(Candidate.email == "new@example.com").one()
+            applications = (
+                db.query(Application)
+                .filter(Application.job_id == job_id)
+                .order_by(Application.id.asc())
+                .all()
+            )
+            events = (
+                db.query(ApplicationEvent)
+                .filter(ApplicationEvent.application_id.in_([item.id for item in applications]))
+                .all()
+            )
+            self.assertEqual(existing.full_name, "Existing Candidate Profile")
+            self.assertEqual(existing.location, "Hyderabad")
+            self.assertEqual(new_candidate.full_name, "New Candidate")
+            self.assertEqual(len(applications), 2)
+            self.assertEqual({item.event_type for item in events}, {"APPLICATION_SUBMITTED"})
+            self.assertEqual({item.details["intake_source"] for item in events}, {"HR_BULK_UPLOAD"})
+            self.assertTrue(all(item.identity_verification_consented for item in applications))
+            self.assertTrue(all(item.resume_s3_key.startswith("applications/") for item in applications))
+            self.assertEqual(
+                {item.candidate_reported_experience for item in applications},
+                {"3 years", "6 months"},
+            )
+
+    def test_hr_bulk_resume_intake_rejects_mismatched_candidate_fields_before_storage(self):
+        job_id = self.add_job()
+        form = [
+            ("job_id", str(job_id)),
+            ("full_names", "Candidate One"),
+            ("full_names", "Candidate Two"),
+            ("emails", "one@example.com"),
+            ("phones", "5550100"),
+            ("locations", "Hyderabad"),
+            ("identity_verification_consents", "true"),
+        ]
+        files = [
+            ("resumes", ("one.pdf", b"%PDF-1.7\nresume", "application/pdf")),
+        ]
+        with patch("app.api.candidate_routes.storage.put_private_object") as put_object:
+            response = self.client.post(
+                "/api/v1/candidates/applications/bulk-submit",
+                data=form,
+                files=files,
+                headers=self.login(),
+            )
+        self.assertEqual(response.status_code, 422, response.text)
+        put_object.assert_not_called()
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Candidate).count(), 0)
+            self.assertEqual(db.query(Application).count(), 0)
+
+    def test_hr_bulk_resume_intake_cleans_up_uploaded_objects_when_a_later_upload_fails(self):
+        job_id = self.add_job()
+        form = [
+            ("job_id", str(job_id)),
+            ("full_names", "Candidate One"),
+            ("full_names", "Candidate Two"),
+            ("emails", "one@example.com"),
+            ("emails", "two@example.com"),
+            ("phones", "5550100"),
+            ("phones", "5550200"),
+            ("locations", "Hyderabad"),
+            ("locations", "Bengaluru"),
+            ("identity_verification_consents", "true"),
+            ("identity_verification_consents", "true"),
+        ]
+        files = [
+            ("resumes", ("one.pdf", b"%PDF-1.7\nresume one", "application/pdf")),
+            ("resumes", ("two.pdf", b"%PDF-1.7\nresume two", "application/pdf")),
+        ]
+        with (
+            patch(
+                "app.api.candidate_routes.storage.put_private_object",
+                side_effect=[None, RuntimeError("simulated S3 failure")],
+            ),
+            patch("app.api.candidate_routes.storage.delete_private_object") as delete_object,
+        ):
+            response = self.client.post(
+                "/api/v1/candidates/applications/bulk-submit",
+                data=form,
+                files=files,
+                headers=self.login(),
+            )
+
+        self.assertEqual(response.status_code, 503, response.text)
+        delete_object.assert_called_once()
+        with TestSessionLocal() as db:
+            self.assertEqual(db.query(Candidate).count(), 0)
+            self.assertEqual(db.query(Application).count(), 0)
+            self.assertEqual(db.query(ApplicationEvent).count(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
