@@ -200,15 +200,28 @@ class APIFoundationTests(unittest.TestCase):
         response = self.client.get("/api/v1/jobs/", headers={"Authorization": f"Bearer {token}"})
         self.assertEqual(response.status_code, 403)
 
-    def test_migration_graph_is_a_single_linear_chain(self) -> None:
+    def test_migration_graph_has_one_head_and_merges_feature_revisions(self) -> None:
         backend_root = Path(__file__).resolve().parents[1]
         config = Config(str(backend_root / "alembic.ini"))
         script = ScriptDirectory.from_config(config)
-        self.assertEqual(len(script.get_heads()), 1)
-        revisions = list(script.walk_revisions())
-        self.assertEqual(len(revisions), 13)
-        self.assertEqual(revisions[0].revision, "f3a9c6d12e80")
-        self.assertEqual(revisions[-1].revision, "cbb606f98889")
+
+        heads = script.get_heads()
+        self.assertEqual(heads, ["b8f3d91a6c20"])
+
+        revisions = {revision.revision: revision for revision in script.walk_revisions()}
+        self.assertIn("5e6075eb1a6e", revisions)
+        self.assertIn("94afc67907f0", revisions)
+        self.assertEqual(
+            set(revisions["b8f3d91a6c20"].down_revision),
+            {"5e6075eb1a6e", "94afc67907f0"},
+        )
+
+        base_revisions = [
+            revision.revision
+            for revision in revisions.values()
+            if revision.down_revision is None
+        ]
+        self.assertEqual(base_revisions, ["cbb606f98889"])
 
 
 if __name__ == "__main__":
