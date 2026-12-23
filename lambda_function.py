@@ -880,21 +880,87 @@ def _failure_details(exc):
 def _claim(processing_id):
     now, owner = int(time.time()), str(uuid.uuid4())
     try:
-        idempotency_table.put_item(Item={"processing_id": processing_id, "state": "PROCESSING", "owner_token": owner, "lease_until": now + LEASE_SECONDS}, ConditionExpression="attribute_not_exists(processing_id)")
+        idempotency_table.put_item(
+            Item={
+                "processing_id": processing_id,
+                "state": "PROCESSING",
+                "owner_token": owner,
+                "lease_until": now + LEASE_SECONDS,
+            },
+            ConditionExpression="attribute_not_exists(processing_id)",
+        )
         return owner
     except ClientError as exc:
         if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
             raise
-        item = idempotency_table.get_item(Key={"processing_id": processing_id}, ConsistentRead=True).get("Item")
-        if not item:
-            raise RuntimeError("Item is already being processed.")
-        state = item.get("state") or item.get("status")
-        if state == "COMPLETED":
-            return False
-        if state in ("PROCESSING", "IN_PROGRESS") and int(item.get("lease_until") or item.get("lease_expires_at") or 0) > now:
-            raise RuntimeError("Item is already being processed.")
-        idempotency_table.update_item(Key={"processing_id": processing_id}, UpdateExpression="SET #state = :p, owner_token = :o, lease_until = :e", ExpressionAttributeNames={"#state": "state"}, ExpressionAttributeValues={":p": "PROCESSING", ":o": owner, ":e": now + LEASE_SECONDS})
-        return owner
+
+    item = idempotency_table.get_item(
+        Key={"processing_id": processing_id},
+        ConsistentRead=True,
+    ).get("Item")
+    if not item:
+        raise RuntimeError("Item is already being processed.")
+
+    state = item.get("state") or item.get("status")
+    if state == "COMPLETED":
+        return False
+    if state in ("PROCESSING", "IN_PROGRESS") and int(
+        item.get("lease_until") or item.get("lease_expires_at") or 0
+    ) > now:
+        raise RuntimeError("Item is already being processed.")
+
+    # Reclaim with a compare-and-swap condition. A consistent read alone is
+    # not enough: two Lambda invocations can both observe the same expired
+    # lease. The first update must change the owner/lease so every competing
+    # update based on that stale snapshot fails atomically in DynamoDB.
+    values = {
+        ":processing": "PROCESSING",
+        ":new_owner": owner,
+        ":new_lease": now + LEASE_SECONDS,
+        ":now": now,
+    }
+    names = {"#state": "state"}
+
+    if item.get("state"):
+        state_condition = "#state = :observed_state"
+        values[":observed_state"] = item["state"]
+    elif item.get("status"):
+        names["#status"] = "status"
+        state_condition = "attribute_not_exists(#state) AND #status = :observed_state"
+        values[":observed_state"] = item["status"]
+    else:
+        names["#status"] = "status"
+        state_condition = "attribute_not_exists(#state) AND attribute_not_exists(#status)"
+
+    if item.get("owner_token") is not None:
+        owner_condition = "owner_token = :observed_owner"
+        values[":observed_owner"] = item["owner_token"]
+    else:
+        owner_condition = "attribute_not_exists(owner_token)"
+
+    lease_conditions = []
+    for lease_attribute in ("lease_until", "lease_expires_at"):
+        if item.get(lease_attribute) is not None:
+            lease_conditions.append(f"{lease_attribute} <= :now")
+        else:
+            lease_conditions.append(f"attribute_not_exists({lease_attribute})")
+
+    condition = " AND ".join(
+        [state_condition, owner_condition, *lease_conditions]
+    )
+    try:
+        idempotency_table.update_item(
+            Key={"processing_id": processing_id},
+            UpdateExpression="SET #state = :processing, owner_token = :new_owner, lease_until = :new_lease",
+            ConditionExpression=condition,
+            ExpressionAttributeNames=names,
+            ExpressionAttributeValues=values,
+        )
+    except ClientError as reclaim_error:
+        if reclaim_error.response["Error"]["Code"] == "ConditionalCheckFailedException":
+            raise RuntimeError("Item is already being processed.") from reclaim_error
+        raise
+    return owner
 
 def _mark_complete(processing_id, owner_token, result_key=None):
     expr = "SET #state = :c, result_s3_key = :r REMOVE owner_token, lease_until" if result_key else "SET #state = :c REMOVE owner_token, lease_until"
