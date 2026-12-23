@@ -61,6 +61,7 @@ class TestIdempotencyTableKeySchema(unittest.TestCase):
         self.assertIn("owner_token", update_item.call_args.kwargs["ConditionExpression"])
         self.assertIn("lease_until <= :now", update_item.call_args.kwargs["ConditionExpression"])
         self.assertEqual(update_item.call_args.kwargs["ExpressionAttributeValues"][":observed_state"], "FAILED")
+        self.assertEqual(update_item.call_args.kwargs["ExpressionAttributeNames"], {"#state": "state"})
 
     def test_claim_uses_compare_and_swap_when_another_worker_reclaims_expired_lease(self):
         with (
