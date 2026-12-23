@@ -115,13 +115,13 @@ class FresherATSProfileRepairTests(unittest.TestCase):
             "criteria": {
                 **self.current_config["criteria"],
                 "remote_allowed": True,
-                "location": None,
-                "allowed_locations": [],
+                "location": "India",
+                "allowed_locations": ["India"],
             },
         }
         remote_jd = {
             **self.approved_jd,
-            "content": self.approved_jd["content"] + " Remote work is available.",
+            "content": self.approved_jd["content"] + " Remote work is available to candidates located in India.",
         }
         payload = build_fresher_payload(
             job_title="Java developer",
@@ -131,7 +131,7 @@ class FresherATSProfileRepairTests(unittest.TestCase):
             approved_jd=remote_jd,
         )
         self.assertTrue(payload["criteria"]["remote_allowed"])
-        self.assertEqual(payload["criteria"]["allowed_locations"], [])
+        self.assertEqual(payload["criteria"]["allowed_locations"], ["India"])
         self.assertEqual(payload["weights"]["location"], 10.0)
 
     def test_repair_rejects_missing_location(self):
@@ -143,7 +143,7 @@ class FresherATSProfileRepairTests(unittest.TestCase):
                 "allowed_locations": [],
             },
         }
-        with self.assertRaisesRegex(ValueError, "No job location"):
+        with self.assertRaisesRegex(ValueError, "No eligible work region"):
             build_fresher_payload(
                 job_title="Java developer",
                 employment_type="full_time",
