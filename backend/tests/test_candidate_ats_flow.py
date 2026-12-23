@@ -1215,30 +1215,27 @@ class CandidateATSFlowTests(unittest.TestCase):
             ))
             db.commit()
 
-        form = [
-            ("job_id", str(job_id)),
-            ("full_names", "Submitted Existing Name"),
-            ("full_names", "New Candidate"),
-            ("emails", "existing@example.com"),
-            ("emails", "new@example.com"),
-            ("phones", "5550111"),
-            ("phones", "5550222"),
-            ("locations", "Bengaluru"),
-            ("locations", "Hyderabad"),
-            ("identity_verification_consents", "true"),
-            ("identity_verification_consents", "true"),
-            ("experiences", "3 years"),
-            ("experiences", "6 months"),
-        ]
-        files = [
+        multipart = [
+            ("job_id", (None, str(job_id))),
+            ("full_names", (None, "Submitted Existing Name")),
+            ("full_names", (None, "New Candidate")),
+            ("emails", (None, "existing@example.com")),
+            ("emails", (None, "new@example.com")),
+            ("phones", (None, "5550111")),
+            ("phones", (None, "5550222")),
+            ("locations", (None, "Bengaluru")),
+            ("locations", (None, "Hyderabad")),
+            ("identity_verification_consents", (None, "true")),
+            ("identity_verification_consents", (None, "true")),
+            ("experiences", (None, "3 years")),
+            ("experiences", (None, "6 months")),
             ("resumes", ("existing.pdf", b"%PDF-1.7\nexisting resume", "application/pdf")),
             ("resumes", ("new.pdf", b"%PDF-1.7\nnew resume", "application/pdf")),
         ]
         with patch("app.api.candidate_routes.storage.put_private_object") as put_object:
             response = self.client.post(
                 "/api/v1/candidates/applications/bulk-submit",
-                data=form,
-                files=files,
+                files=multipart,
                 headers=self.login(email="recruiter@example.com"),
             )
 
@@ -1277,23 +1274,20 @@ class CandidateATSFlowTests(unittest.TestCase):
 
     def test_hr_bulk_resume_intake_rejects_mismatched_candidate_fields_before_storage(self):
         job_id = self.add_job()
-        form = [
-            ("job_id", str(job_id)),
-            ("full_names", "Candidate One"),
-            ("full_names", "Candidate Two"),
-            ("emails", "one@example.com"),
-            ("phones", "5550100"),
-            ("locations", "Hyderabad"),
-            ("identity_verification_consents", "true"),
-        ]
-        files = [
+        multipart = [
+            ("job_id", (None, str(job_id))),
+            ("full_names", (None, "Candidate One")),
+            ("full_names", (None, "Candidate Two")),
+            ("emails", (None, "one@example.com")),
+            ("phones", (None, "5550100")),
+            ("locations", (None, "Hyderabad")),
+            ("identity_verification_consents", (None, "true")),
             ("resumes", ("one.pdf", b"%PDF-1.7\nresume", "application/pdf")),
         ]
         with patch("app.api.candidate_routes.storage.put_private_object") as put_object:
             response = self.client.post(
                 "/api/v1/candidates/applications/bulk-submit",
-                data=form,
-                files=files,
+                files=multipart,
                 headers=self.login(),
             )
         self.assertEqual(response.status_code, 422, response.text)
@@ -1304,20 +1298,18 @@ class CandidateATSFlowTests(unittest.TestCase):
 
     def test_hr_bulk_resume_intake_cleans_up_uploaded_objects_when_a_later_upload_fails(self):
         job_id = self.add_job()
-        form = [
-            ("job_id", str(job_id)),
-            ("full_names", "Candidate One"),
-            ("full_names", "Candidate Two"),
-            ("emails", "one@example.com"),
-            ("emails", "two@example.com"),
-            ("phones", "5550100"),
-            ("phones", "5550200"),
-            ("locations", "Hyderabad"),
-            ("locations", "Bengaluru"),
-            ("identity_verification_consents", "true"),
-            ("identity_verification_consents", "true"),
-        ]
-        files = [
+        multipart = [
+            ("job_id", (None, str(job_id))),
+            ("full_names", (None, "Candidate One")),
+            ("full_names", (None, "Candidate Two")),
+            ("emails", (None, "one@example.com")),
+            ("emails", (None, "two@example.com")),
+            ("phones", (None, "5550100")),
+            ("phones", (None, "5550200")),
+            ("locations", (None, "Hyderabad")),
+            ("locations", (None, "Bengaluru")),
+            ("identity_verification_consents", (None, "true")),
+            ("identity_verification_consents", (None, "true")),
             ("resumes", ("one.pdf", b"%PDF-1.7\nresume one", "application/pdf")),
             ("resumes", ("two.pdf", b"%PDF-1.7\nresume two", "application/pdf")),
         ]
@@ -1330,8 +1322,7 @@ class CandidateATSFlowTests(unittest.TestCase):
         ):
             response = self.client.post(
                 "/api/v1/candidates/applications/bulk-submit",
-                data=form,
-                files=files,
+                files=multipart,
                 headers=self.login(),
             )
 
