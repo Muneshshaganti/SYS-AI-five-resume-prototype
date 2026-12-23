@@ -66,6 +66,16 @@ def _decode_json(response_text: str) -> dict[str, Any]:
     return data
 
 
+def _strip_outer_quote_delimiters(value: str) -> str:
+    """Remove only balanced wrapper quotes added around a verbatim model citation."""
+    candidate = (value or "").strip()
+    pairs = {'"': '"', "“": "”", "‘": "’", "`": "`"}
+    if len(candidate) >= 2 and candidate[0] in pairs and candidate[-1] == pairs[candidate[0]]:
+        inner = candidate[1:-1].strip()
+        return inner or candidate
+    return candidate
+
+
 def _validate_quote_with_page_recovery(
     source: str,
     quote: Any,
@@ -80,6 +90,12 @@ def _validate_quote_with_page_recovery(
     """
     if (getattr(quote, "source", "") or "").strip().casefold() != "resume":
         return quote, "SOURCE_NOT_RESUME", False
+    # Gemini sometimes wraps an otherwise verbatim source span in quotation
+    # marks. Remove only a balanced outer pair; the remaining text must still
+    # occur verbatim in the extracted resume and on the cited physical page.
+    unwrapped_text = _strip_outer_quote_delimiters(quote.text)
+    if unwrapped_text != quote.text:
+        quote = quote.model_copy(update={"text": unwrapped_text})
     if not _source_contains_excerpt(source, quote.text):
         return quote, "QUOTE_NOT_FOUND_IN_RESUME", False
 
