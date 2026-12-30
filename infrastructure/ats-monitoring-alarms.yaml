@@ -1,0 +1,108 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: "Monitoring alarms for the existing SYS-AI ATS SQS-to-Lambda processing pipeline."
+
+Parameters:
+  LambdaFunctionName:
+    Type: String
+    Default: sys-ai-resume-processor
+    Description: Existing Lambda function name for ATS resume processing.
+  MainQueueName:
+    Type: String
+    Description: Existing source SQS queue name (not its URL or ARN).
+  DeadLetterQueueName:
+    Type: String
+    Description: Existing SQS dead-letter queue name.
+  NotificationTopicArn:
+    Type: String
+    Description: Existing SNS topic ARN with a confirmed production operator subscription.
+    AllowedPattern: "^arn:[^:]+:sns:[^:]+:[0-9]{12}:.+$"
+
+Resources:
+  LambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sys-ai-ats-lambda-errors
+      AlarmDescription: ATS Lambda reported one or more failed invocations in a five-minute period.
+      ActionsEnabled: true
+      AlarmActions:
+        - !Ref NotificationTopicArn
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref LambdaFunctionName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  LambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sys-ai-ats-lambda-throttles
+      AlarmDescription: ATS Lambda invocations are being throttled.
+      ActionsEnabled: true
+      AlarmActions:
+        - !Ref NotificationTopicArn
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref LambdaFunctionName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  QueueOldestMessageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sys-ai-ats-queue-oldest-message
+      AlarmDescription: ATS source-queue messages are waiting for more than five minutes.
+      ActionsEnabled: true
+      AlarmActions:
+        - !Ref NotificationTopicArn
+      Namespace: AWS/SQS
+      MetricName: ApproximateAgeOfOldestMessage
+      Dimensions:
+        - Name: QueueName
+          Value: !Ref MainQueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 300
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+  DeadLetterQueueVisibleMessagesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: sys-ai-ats-dlq-visible-messages
+      AlarmDescription: One or more ATS messages have reached the dead-letter queue.
+      ActionsEnabled: true
+      AlarmActions:
+        - !Ref NotificationTopicArn
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !Ref DeadLetterQueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+
+Outputs:
+  AlarmNames:
+    Description: CloudWatch alarm names created by this stack.
+    Value: "sys-ai-ats-lambda-errors,sys-ai-ats-lambda-throttles,sys-ai-ats-queue-oldest-message,sys-ai-ats-dlq-visible-messages"
