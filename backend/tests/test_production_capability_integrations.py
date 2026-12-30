@@ -51,7 +51,7 @@ class ProductionCapabilityIntegrationTests(unittest.TestCase):
 
     def test_missing_or_weak_redrive_policy_fails_preflight(self):
         self.assertFalse(parse_redrive_policy(None)[0])
-        policy = {"deadLetterTargetArn": "arn:aws:sqs:ap-south-1:123456789012:sys-ai-dlq", "maxReceiveCount": "2"}
+        policy = {"deadLetterTargetArn": "arn:aws:sqs:ap-south-1:123456789012:sys-ai-dlq", "maxReceiveCount": "4"}
         self.assertFalse(parse_redrive_policy(policy)[0])
         policy["maxReceiveCount"] = "5"
         ok, _, parsed = parse_redrive_policy(policy)
