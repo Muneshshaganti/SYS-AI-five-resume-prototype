@@ -74,8 +74,8 @@ def parse_redrive_policy(value: str | dict | None) -> tuple[bool, str, dict | No
         max_receive_count = 0
     if not target:
         return False, "Queue redrive policy has no deadLetterTargetArn.", None
-    if max_receive_count < 3:
-        return False, f"maxReceiveCount is {max_receive_count}; configure at least 3 receives before DLQ redrive.", None
+    if max_receive_count < 5:
+        return False, f"maxReceiveCount is {max_receive_count}; configure at least 5 receives before DLQ redrive.", None
     return True, f"Dead-letter target configured with maxReceiveCount={max_receive_count}.", policy
 
 
